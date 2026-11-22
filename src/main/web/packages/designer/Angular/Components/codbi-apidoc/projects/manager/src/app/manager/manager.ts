@@ -2155,14 +2155,21 @@ export class Manager implements AfterViewInit {
   }
 
   /**
-   * Removes every entry of the converted (yet to be stored/exported) documentation that carries no
-   * code body.
+   * Removes the pure PATH SEGMENTS of the converted documentation: entries that neither carry a code
+   * body nor a description.
    *
-   * A local element is only applicable to a form element if it REALLY contains JavaScript — the parent
-   * / container nodes (e.g. the `Lokaler` of `Lokaler.Rechner`) are pure path segments without code and
-   * must not be stored, exported or listed as an applicable functionality.
+   * Parent / container nodes (e.g. the `Lokaler` of `Lokaler.Rechner`) only exist to structure the
+   * tree, so they must not be offered as applicable functionalities nor exported.
    *
-   * @param localNodeData The freshly converted entries that are about to be stored / exported.
+   * An entry with a DESCRIPTION is a real, documented element and is NEVER dropped - even when its
+   * `Code` is not inlined in the JSON, because the JavaScript may live in the separate
+   * `<detail>_<element>` code row (see `preserveCodeInSync`). Deleting on "no code" alone treated such
+   * an element as garbage and destroyed it. `enrichData` uses the very same predicate (empty
+   * `Description`) to keep path segments out of the option lists.
+   *
+   * Only the EXPORT path may call this; the write path must never prune (see `enSync`).
+   *
+   * @param localNodeData The freshly converted entries that are about to be exported.
    */
   private dropCodeLess(localNodeData: {
     detFunctionalities: object;
@@ -2173,12 +2180,15 @@ export class Manager implements AfterViewInit {
       if (entries === undefined) {
         return;
       }
-      const record = entries as Record<string, Record<string, unknown>>;
+      // Typed as a two-property shape rather than a plain index signature, so the two flags can be
+      // read with dot-notation (TS4111 forbids that on an index signature).
+      const record = entries as Record<string, { Code?: unknown; Description?: unknown } | undefined>;
       for (const key of Object.keys(record)) {
-        // The record is reached through an index signature, so `Code` must be read with bracket
-        // access (TS4111) even though the rest of the codebase sometimes uses dot-notation.
-        const code = record[key]?.["Code"];
-        if (typeof code !== "string" || code.trim() === "") {
+        const entry = record[key];
+        const hasCode = typeof entry?.Code === "string" && entry.Code.trim() !== "";
+        const isPathSegment = typeof entry?.Description !== "string" || entry.Description.trim() === "";
+
+        if (!hasCode && isPathSegment) {
           delete record[key];
         }
       }
@@ -2200,59 +2210,124 @@ export class Manager implements AfterViewInit {
       detStandards: this.convertStandardNodes(this.itemsStandard),
     };
 
-    // A local element is only applicable to a form element if it REALLY carries a code body. Parent
-    // / container nodes (e.g. the `Lokaler` of `Lokaler.Rechner`) are pure path segments without code
-    // and must not be stored, exported or listed as an applicable functionality — see `dropCodeLess`.
-    this.dropCodeLess(localNodeData);
-
-    // The stored documentation must keep the JavaScript of every element, otherwise the manager's code
-    // editor (and Export) lose it on the next sync — see `preserveCodeInSync`.
+    // The stored documentation must keep the JavaScript of every element, otherwise the manager's
+    // code editor (and Export) lose it on the next sync — see `preserveCodeInSync`.
+    //
+    // ORDER IS CRITICAL: it MUST run BEFORE `dropCodeLess`. The code of an element is not always
+    // inlined in the stored documentation — older builds (and everything the plugin stored before
+    // `preserveCodeInSync` existed) keep it in the separate `<detail>_<element>` code rows and only
+    // materialise it into the designer's live registry (`window.CodbiPluginData.det*[key].Code`,
+    // filled by the per-element `X-Action: Code` fetch). Dropping the code-less entries FIRST
+    // deleted exactly those elements and `preserveCodeInSync` could no longer restore them, because
+    // it only fills in codes of keys that still exist — so a single "Sync" wiped every element whose
+    // code lived in the code rows, and `Update` then OVERWROTE the installation-wide documentation
+    // with the pruned result. (The export path below already used this safe order.)
     this.preserveCodeInSync(localNodeData);
 
-    const fileListings = this.enrichData(window[this.docPath], localNodeData);
+    // Deliberately NO `dropCodeLess` on the write path.
+    //
+    // It drops every entry whose `Code` is not INLINED in the JSON, which is NOT the same as "has no
+    // code": the JavaScript of an element may live only in its `<detail>_<element>` code row and reach
+    // `localNodeData` only through `preserveCodeInSync` (from the designer's live registry). Pruning
+    // here therefore deleted real elements - and because `Update` overwrites the installation-wide
+    // documentation, one Sync destroyed them for every installation sharing the database.
+    //
+    // Path segments are kept out of the LISTS instead, which is all the original report asked for:
+    // `enrichData` below omits every entry with an empty `Description`, and the designer's
+    // `LocalDocInterface` filters the stored listings the same way. Storing a harmless path segment is
+    // cosmetic; deleting a real element is data loss. `onExport` may still prune - an export is a
+    // copy, not the source of truth.
+    //
+    // Side effect: this also (re)applies the freshly stored entries to the live registry and the
+    // element panel's option lists.
+    this.enrichData(window[this.docPath], localNodeData);
     // #endregion Generate data to sync.
     const $ = getJQuery();
 
     this.synchronizing = true;
     // #region Sync
-    await $.ajax({
-      url: `${this.baseurl}plugin?name=CodBi_LocalAPIDoc`,
-      type: "POST",
-      headers: {
-        "X-Action": "Update",
-      },
-      data: {
-        ToWrite: JSON.stringify({
-          fslFunctionalities: window.CodbiPluginData.fslFunctionalities,
-          detFunctionalities: localNodeData.detFunctionalities,
-          fslElementplaceholder: window.CodbiPluginData.fslElementplaceholder,
-          detElementplaceholder: localNodeData.detElementplaceholder,
-          detStandards: localNodeData.detStandards,
-          fileListing: window.CodbiPluginData.fileListing,
-        }),
-      },
-      success: (response) => {
-        this.synchronizing = false;
-        this.synchronized = true;
-
-        // Reflect the just-synced functionality types into the designer's LIVE registry so the element
-        // config panel's applicability listing picks them up on its next render, instead of only after
-        // a full designer reload (which is where the stored doc is merged into `detFunctionalities`).
-        this.applyTypesToLiveRegistry(localNodeData.detFunctionalities);
-        // ...and re-render the panel right away, so the change is visible on the spot rather than
-        // after re-selecting the element. The hook is published by the per-element config editor.
-        window.CodbiPluginData?.refreshElementConfig?.();
-
-        this.cdr.markForCheck();
-      },
-      error: () => {
-        this.synchronizing = false;
-
-        this.cdr.markForCheck();
-
-        alert(this.translocoService.translate("RP.Tabs.Header.Functions.Sync.NotAllowed"));
-      },
+    const documentation = JSON.stringify({
+      fslFunctionalities: window.CodbiPluginData.fslFunctionalities,
+      detFunctionalities: localNodeData.detFunctionalities,
+      fslElementplaceholder: window.CodbiPluginData.fslElementplaceholder,
+      detElementplaceholder: localNodeData.detElementplaceholder,
+      detStandards: localNodeData.detStandards,
+      fileListing: window.CodbiPluginData.fileListing,
     });
+
+    /**
+     * Uploads the documentation to the plugin.
+     *
+     * The server refuses a TOTAL wipe (HTTP 409 `EMPTY_OVERWRITE`) when the incoming document carries
+     * no element with a code body at all while the stored one still has elements - that is almost
+     * always a lost client state or a failed read, not an intentional purge. The user is asked once
+     * and the upload is repeated with `ForceEmpty=true` on confirmation.
+     *
+     * @param forceEmpty Override the server's wipe guard.
+     */
+    const uploadDocumentation = (forceEmpty = false): Promise<void> =>
+      new Promise<void>((resolve) => {
+        $.ajax({
+          url: `${this.baseurl}plugin?name=CodBi_LocalAPIDoc`,
+          type: "POST",
+          headers: {
+            "X-Action": "Update",
+          },
+          data: forceEmpty ? { ToWrite: documentation, ForceEmpty: "true" } : { ToWrite: documentation },
+          success: (response) => {
+            this.synchronizing = false;
+            this.synchronized = true;
+
+            // Reflect the just-synced functionality types into the designer's LIVE registry so the element
+            // config panel's applicability listing picks them up on its next render, instead of only after
+            // a full designer reload (which is where the stored doc is merged into `detFunctionalities`).
+            this.applyTypesToLiveRegistry(localNodeData.detFunctionalities);
+            // ...and re-render the panel right away, so the change is visible on the spot rather than
+            // after re-selecting the element. The hook is published by the per-element config editor.
+            window.CodbiPluginData?.refreshElementConfig?.();
+
+            this.cdr.markForCheck();
+            resolve();
+          },
+          error: (xhr: unknown) => {
+            const response = xhr as
+              | { status?: number; responseJSON?: { reason?: string; storedElements?: number } }
+              | undefined;
+            const storedElements = response?.responseJSON?.storedElements ?? 0;
+
+            if (response?.status === 409 && response.responseJSON?.reason === "EMPTY_OVERWRITE") {
+              const proceed = confirm(
+                `${this.translocoService.translate("RP.Tabs.Header.Functions.Sync.WipeGuard")}\n\n` +
+                  `(${storedElements})`,
+              );
+
+              if (proceed) {
+                void uploadDocumentation(true).then(resolve);
+
+                return;
+              }
+
+              this.synchronizing = false;
+              this.synchronized = false;
+
+              this.cdr.markForCheck();
+              alert(this.translocoService.translate("RP.Tabs.Header.Functions.Sync.WipeGuardAborted"));
+              resolve();
+
+              return;
+            }
+
+            this.synchronizing = false;
+
+            this.cdr.markForCheck();
+
+            alert(this.translocoService.translate("RP.Tabs.Header.Functions.Sync.NotAllowed"));
+            resolve();
+          },
+        });
+      });
+
+    await uploadDocumentation();
     // #endregion Sync
     // #region Imported Code Upload.
     for (const key of this.importedCodeToUpload.keys()) {

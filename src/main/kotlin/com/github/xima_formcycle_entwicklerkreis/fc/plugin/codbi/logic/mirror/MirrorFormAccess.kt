@@ -1673,6 +1673,280 @@ object MirrorFormAccess {
 
   // endregion Rendering
 
+  // region Version history
+
+  /** One published form version with its attribution. */
+  data class FormVersionInfo(
+      val id: Long,
+      val versionNumber: Long,
+      val createdAt: String?,
+      val createdBy: String?,
+      val modifiedAt: String?,
+      val modifiedBy: String?,
+      /** Whether this is the currently active (published) version. */
+      val active: Boolean = false
+  )
+
+  /** One backup row (`file_form_version_bak` / `file_wf_version_bak`) with its attribution. */
+  data class VersionBackupInfo(
+      val id: Long,
+      val createdAt: String?,
+      val createdBy: String?,
+      val name: String?
+  )
+
+  /**
+   * Every published version of the referenced form, oldest first. Author/editor/timestamps come
+   * from the version's `FormVersionDatei` (the `AFileEntity` columns), which is where FORMCYCLE
+   * stores them — `FormVersion` itself has no user columns.
+   */
+  fun formVersions(
+      userContext: Any?,
+      formKey: String?,
+      formName: String? = null
+  ): List<FormVersionInfo> {
+    val resolved = resolveForm(userContext, formKey, formName) ?: return emptyList()
+    return try {
+      val versions =
+          apiCall("FORMVERSION", "getByProjekt", userContext, resolved.project) as? List<*>
+              ?: return emptyList()
+      versions
+          .filterNotNull()
+          .mapNotNull { v ->
+            val id = invoke(v, "getId") as? Long ?: return@mapNotNull null
+            val number =
+                ((invoke(v, "getVersionsNummer") as? Number)?.toLong()
+                    ?: (invoke(v, "getVersionNumber") as? Number)?.toLong()
+                    ?: id)
+            FormVersionInfo(
+                id = id,
+                versionNumber = number,
+                createdAt = isoOf(invoke(v, "getAngelegtAm")),
+                createdBy = invoke(v, "getErsteller") as? String,
+                modifiedAt = isoOf(invoke(v, "getLetzteAenderungAm")),
+                modifiedBy = invoke(v, "getBearbeiter") as? String,
+                active = invoke(v, "isActiveVersion") as? Boolean ?: false)
+          }
+          .sortedBy { it.id }
+    } catch (x: Exception) {
+      logger.warn("[MirrorFormAccess] formVersions failed for '{}': {}", formKey, x.message)
+      emptyList()
+    }
+  }
+
+  /** The persist JSON (the `items` document) of one specific form version. */
+  fun formJsonForVersion(
+      userContext: Any?,
+      formKey: String?,
+      versionId: Long,
+      formName: String? = null
+  ): JSONObject? {
+    val resolved = resolveForm(userContext, formKey, formName) ?: return null
+    return try {
+      val versions =
+          apiCall("FORMVERSION", "getByProjekt", userContext, resolved.project) as? List<*>
+              ?: return null
+      val target =
+          versions.filterNotNull().firstOrNull { (invoke(it, "getId") as? Long) == versionId }
+              ?: return null
+      apiCall("FORMVERSION", "getFormAsJSON", userContext, target) as? JSONObject
+    } catch (x: Exception) {
+      logger.warn(
+          "[MirrorFormAccess] formJsonForVersion({}) failed for '{}': {}",
+          versionId,
+          formKey,
+          x.message)
+      null
+    }
+  }
+
+  /**
+   * The backup rows attached to one form version (the saves between two publishes). Metadata only —
+   * the payload is the encrypted file data, which the version history does not diff.
+   */
+  fun formVersionBackups(userContext: Any?, versionId: Long): List<VersionBackupInfo> =
+      nativeBackupRows(
+          userContext,
+          "SELECT id, date_created, user_name_created, name FROM file_form_version_bak " +
+              "WHERE entity_id = ? ORDER BY id",
+          versionId)
+
+  /**
+   * The persisted form JSON of one form-version backup.
+   *
+   * `FormVersionBackupDao.doBackup` copies the FormVersion's file data byte-for-byte (filename
+   * `perstist.fcp`) and `FormVersionAPI.getFormAsString` proves that data is UTF-8 JSON — so a
+   * backup can be diffed exactly like a published version. This is what gives the report a real
+   * per-SAVE history: FORMCYCLE updates the same `FormVersion` in place on publish, so the version
+   * rows alone cannot show "the save before the last one".
+   */
+  fun formVersionBackupJson(userContext: Any?, backupId: Long): String? =
+      jpaSingle(
+          userContext,
+          "SELECT b FROM de.xima.fc.entities.FormVersionBackup b WHERE b.id = ?1",
+          backupId) { backup ->
+            runCatching { invoke(backup, "getDaten") as? ByteArray }
+                .getOrNull()
+                ?.toString(Charsets.UTF_8)
+                ?.takeIf { it.isNotBlank() }
+          }
+
+  /** The project's ACTIVE workflow version id, or `null` when the form has no workflow. */
+  fun activeWorkflowVersionId(
+      userContext: Any?,
+      formKey: String?,
+      formName: String? = null
+  ): Long? {
+    val resolved = resolveForm(userContext, formKey, formName) ?: return null
+    return try {
+      val version =
+          apiCall("WORKFLOW_VERSION_API", "getActiveByProject", userContext, resolved.project)
+      (version?.let { invoke(it, "getId") as? Long })
+    } catch (x: Exception) {
+      logger.warn(
+          "[MirrorFormAccess] activeWorkflowVersionId failed for '{}': {}", formKey, x.message)
+      null
+    }
+  }
+
+  /**
+   * The rotated workflow backups of the active workflow version (`file_wf_version_bak`), oldest
+   * first. FORMCYCLE caps them at `workflow_version.max_backups` (default 10).
+   */
+  fun workflowVersionBackups(userContext: Any?, workflowVersionId: Long): List<VersionBackupInfo> =
+      nativeBackupRows(
+          userContext,
+          "SELECT id, date_created, user_name_created, name FROM file_wf_version_bak " +
+              "WHERE entity_id = ? ORDER BY id",
+          workflowVersionId)
+
+  /** The persisted JSON of one workflow backup, or `null` when it cannot be read. */
+  fun workflowBackupJson(userContext: Any?, backupId: Long): String? =
+      jpaSingle(
+          userContext,
+          "SELECT b FROM de.xima.fc.entities.WorkflowVersionBackup b WHERE b.id = ?1",
+          backupId) { backup ->
+            runCatching { invoke(backup, "getPersistJson") as? String }
+                .getOrElse {
+                  logger.warn(
+                      "[MirrorFormAccess] workflowBackupJson({}) failed: {}", backupId, it.message)
+                  null
+                }
+          }
+
+  /**
+   * Loads one entity by id and maps it to [T] **inside the open entity context**.
+   *
+   * The extraction MUST happen before the context is closed: `getDaten()` / `getPersistJson()`
+   * traverse the entity's lazily loaded file-data collection, which a detached entity cannot
+   * initialise ("could not initialize proxy – no Session").
+   */
+  private fun <T> jpaSingle(
+      userContext: Any?,
+      jpql: String,
+      idParam: Long,
+      extract: (Any) -> T?
+  ): T? {
+    if (userContext == null) return null
+    return try {
+      val factoryClass = Class.forName("de.xima.fc.jpa.context.EntityContextFactory")
+      val ucClass = Class.forName("de.xima.fc.user.UserContext")
+      val entityContext =
+          factoryClass.getMethod("newEntityContext", ucClass).invoke(null, userContext)
+              ?: return null
+      try {
+        val em = entityContext.javaClass.getMethod("getEm").invoke(entityContext) ?: return null
+        val query =
+            em.javaClass.getMethod("createQuery", String::class.java).invoke(em, jpql)
+                ?: return null
+        val setter =
+            query.javaClass.methods.firstOrNull {
+              it.name == "setParameter" &&
+                  it.parameterCount == 2 &&
+                  (it.parameterTypes[0] == Integer.TYPE ||
+                      it.parameterTypes[0] == Integer::class.java)
+            }
+                ?: query.javaClass.methods.firstOrNull {
+                  it.name == "setParameter" && it.parameterCount == 2
+                }
+                ?: return null
+        setter.invoke(query, 1, idParam)
+        @Suppress("UNCHECKED_CAST")
+        val rows =
+            query.javaClass.getMethod("getResultList").invoke(query) as? List<*> ?: emptyList<Any>()
+        rows.filterNotNull().firstOrNull()?.let(extract)
+      } finally {
+        runCatching { entityContext.javaClass.getMethod("close").invoke(entityContext) }
+      }
+    } catch (x: Exception) {
+      logger.warn("[MirrorFormAccess] history query failed ({}): {}", jpql, x.message)
+      null
+    }
+  }
+
+  /** Native query over a backup table (only simple, portable column types are selected). */
+  private fun nativeBackupRows(
+      userContext: Any?,
+      sql: String,
+      entityId: Long
+  ): List<VersionBackupInfo> {
+    if (userContext == null) return emptyList()
+    return try {
+      val factoryClass = Class.forName("de.xima.fc.jpa.context.EntityContextFactory")
+      val ucClass = Class.forName("de.xima.fc.user.UserContext")
+      val entityContext =
+          factoryClass.getMethod("newEntityContext", ucClass).invoke(null, userContext)
+              ?: return emptyList()
+      try {
+        val em =
+            entityContext.javaClass.getMethod("getEm").invoke(entityContext) ?: return emptyList()
+        val query =
+            em.javaClass.getMethod("createNativeQuery", String::class.java).invoke(em, sql)
+                ?: return emptyList()
+        val setter =
+            query.javaClass.methods.firstOrNull {
+              it.name == "setParameter" &&
+                  it.parameterCount == 2 &&
+                  (it.parameterTypes[0] == Integer.TYPE ||
+                      it.parameterTypes[0] == Integer::class.java)
+            }
+                ?: query.javaClass.methods.firstOrNull {
+                  it.name == "setParameter" && it.parameterCount == 2
+                }
+                ?: return emptyList()
+        setter.invoke(query, 1, entityId)
+        @Suppress("UNCHECKED_CAST")
+        val rows =
+            query.javaClass.getMethod("getResultList").invoke(query) as? List<*> ?: emptyList<Any>()
+        rows.filterNotNull().mapNotNull { row ->
+          val values = if (row is Array<*>) row.toList() else listOf(row)
+          val id = (values.getOrNull(0) as? Number)?.toLong() ?: return@mapNotNull null
+          VersionBackupInfo(
+              id = id,
+              createdAt = isoOf(values.getOrNull(1)),
+              createdBy = values.getOrNull(2)?.toString(),
+              name = values.getOrNull(3)?.toString())
+        }
+      } finally {
+        runCatching { entityContext.javaClass.getMethod("close").invoke(entityContext) }
+      }
+    } catch (x: Exception) {
+      logger.warn("[MirrorFormAccess] backup query failed: {}", x.message)
+      emptyList()
+    }
+  }
+
+  private fun isoOf(value: Any?): String? =
+      when (value) {
+        null -> null
+        is java.util.Date ->
+            java.time.format.DateTimeFormatter.ISO_INSTANT.format(value.toInstant())
+        is java.time.Instant -> java.time.format.DateTimeFormatter.ISO_INSTANT.format(value)
+        else -> value.toString().ifBlank { null }
+      }
+
+  // endregion Version history
+
   // region Reflection helpers
 
   /** Returns the static API object of [de.xima.fc.api.APIProvider] by its field name. */

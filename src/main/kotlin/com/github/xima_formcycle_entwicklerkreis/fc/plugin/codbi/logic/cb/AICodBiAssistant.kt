@@ -20,6 +20,7 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.lla
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.llama.commons.repairAiJson
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.llama.commons.salvageTruncatedItems
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.llama.commons.stripThinkTags
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.history.FormHistoryReport
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.AiMirrorNodeParams
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.MirrorFormAccess
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.MirrorPushService
@@ -3664,6 +3665,47 @@ class AICodBiAssistant : IPluginServletAction {
                       "form pages, or whether more pages exist, and never ask the user to send the " +
                       "document or parts of it again: build from the pages that are attached.")
             }
+    // The extracted TEXT of a text-only attachment (xlsx/csv/docx/pdf-with-text). It is sent to the
+    // CLASSIFIER (so workflow behaviour described only in the document is routed to "both"), to the
+    // WORKFLOW AI (so it can build the mail/PDF lane the document asks for) and to the CLARIFY pass
+    // (so it can ask for missing options instead of the build pass guessing them). Bounded so a
+    // huge
+    // document cannot blow up those calls; the build pass still receives the complete text.
+    val attachedDocumentText =
+        if (documentPages.none { it.text != null }) ""
+        else
+            buildString {
+              append(
+                  "\n\n## ATTACHED DOCUMENT CONTENT (extracted text, page by page) - read the WHOLE " +
+                      "document; it may describe FORM FIELDS as well as BEHAVIOUR (mails, notifications, " +
+                      "PDFs, automations)\n")
+              var remaining = 30000
+              documentPages.forEachIndexed { index, page ->
+                val pageText = page.text ?: return@forEachIndexed
+                if (remaining <= 0) return@forEachIndexed
+                val slice = if (pageText.length <= remaining) pageText else pageText.take(remaining)
+                append("--- PAGE ").append((index + 1).toString()).append(" ---\n")
+                append(slice).append("\n\n")
+                remaining -= slice.length
+              }
+              if (remaining <= 0) {
+                append(
+                    "(Document text truncated for this prompt; the build step receives the full text.)\n")
+              }
+            }
+    // The clarify pass additionally gets the instruction to ASK for choice-field options. The
+    // classifier and workflow prompts use the neutral [attachedDocumentText] only.
+    val clarifyDocumentText =
+        if (attachedDocumentText.isBlank()) ""
+        else
+            attachedDocumentText +
+                "\n## OPTIONS THAT MUST BE ASKED: for every SELECT/dropdown, checkbox group, radio " +
+                "group or similar choice field in the content above whose allowed choices/options " +
+                "are NOT explicitly given, ASK the user which options (display text + value) to " +
+                "use, or whether an existing Formcycle datasource should feed it. Do NOT invent " +
+                "options. Ask ONE question per field and list the known candidate options in " +
+                "\"options\" so the UI can render them as chips (up to 3) or a dropdown (more than " +
+                "3); the user may also answer in free text."
     // The vision parts of the same pages - every existing pass (pass-1, clarification, repair)
     // keeps working unchanged.
     val imageParts = documentPages.mapNotNull { it.image }
@@ -3710,7 +3752,15 @@ class AICodBiAssistant : IPluginServletAction {
           try {
             // imageParts intentionally omitted: intent classification only needs the text prompt;
             // sending vision-format array content to text-only models causes HTTP 400 errors.
-            classifyIntent(prompt, auxModelFor(AuxRole.CLASSIFY, modelId), instance)
+            // The extracted document TEXT IS included: a request like "build a form from the
+            // attached document" hides the required WORKFLOW behaviour (e.g. "the applicant should
+            // receive a summary of their application by mail, e.g. as a PDF") inside the document,
+            // so without it the router saw only the one-line instruction and answered "form".
+            classifyIntent(
+                prompt,
+                auxModelFor(AuxRole.CLASSIFY, modelId),
+                instance,
+                documentText = attachedDocumentText)
           } catch (e: ExternalAiHttpException) {
             logger.warn("[AICodBiAssistant] AI returned HTTP {}: {}", e.httpStatus, e.body)
             return jsonResponse("""{"error":${gson.toJson("AI error: ${e.message}")}}""")
@@ -3881,6 +3931,8 @@ class AICodBiAssistant : IPluginServletAction {
     // optimisation question). They are reused by the form-modification pass below so an
     // "analyse and optimise" instruction also sees the statistics.
     val matomoStatsContext = chatAnswerResult?.matomoStatsContext
+    // FORMCYCLE version history requested during the chat pass (form versions / workflow backups).
+    val historyContext = chatAnswerResult?.historyContext
     // Answer-only: respond to the user's question OR acknowledge a neutral message ("ok" — in any
     // phrasing, classified by the AI) WITHOUT modifying the form or workflow — a request that
     // already ran must not be re-executed.
@@ -3905,10 +3957,11 @@ class AICodBiAssistant : IPluginServletAction {
       // can
       // render charts from it. null when the AI did not request statistics for this turn.
       val matomoStatsJson = parseStatsJson(chatAnswerResult.matomoStatsContext)
+      val historyJson = parseStatsJson(chatAnswerResult.historyContext)
       // A pure chat turn must STILL be recorded in the change log — unlike the run paths below it
       // returns immediately here without applying any form/workflow change, so record the question
       // (the prompt) with the assistant's reply (with its tokens / cost / user) as its own entry.
-      val chatReplyJson = buildChatReplyJson(answerText, matomoStatsJson)
+      val chatReplyJson = buildChatReplyJson(answerText, matomoStatsJson, historyJson)
       reportTrip("chat-classify", modelId, chatAnswerResult.tokensIn, chatAnswerResult.tokensOut)
       try {
         AiAssistantLog.recordInference(
@@ -3931,7 +3984,7 @@ class AICodBiAssistant : IPluginServletAction {
         logger.warn("[AICodBiAssistant] Failed to record chat change log: {}", e.message)
       }
       return jsonResponse(
-          """{"intent":${gson.toJson(intent)},"chatAnswer":${gson.toJson(answerText)},"hasQuestion":${chatAnswerResult.hasQuestion},"tokens":${chatAnswerResult.tokensIn + chatAnswerResult.tokensOut},"tokensIn":${chatAnswerResult.tokensIn},"tokensOut":${chatAnswerResult.tokensOut},"cost":${chatCost ?: "null"},"currency":${gson.toJson(chatPrice?.currency)},"matomoStats":${matomoStatsJson ?: "null"}}""")
+          """{"intent":${gson.toJson(intent)},"chatAnswer":${gson.toJson(answerText)},"hasQuestion":${chatAnswerResult.hasQuestion},"tokens":${chatAnswerResult.tokensIn + chatAnswerResult.tokensOut},"tokensIn":${chatAnswerResult.tokensIn},"tokensOut":${chatAnswerResult.tokensOut},"cost":${chatCost ?: "null"},"currency":${gson.toJson(chatPrice?.currency)},"matomoStats":${matomoStatsJson ?: "null"},"history":${historyJson ?: "null"}}""")
     }
     if (chatAnswerResult != null && chatAnswerResult.hasQuestion) {
       pendingChatAnswer = chatAnswerResult.answer
@@ -4304,6 +4357,7 @@ class AICodBiAssistant : IPluginServletAction {
                 askAllQuestions,
                 imageParts,
                 documentSummary = documentSummary,
+                documentText = clarifyDocumentText,
                 clarificationCompletionPages,
                 clarificationFormVariables,
                 clarificationWorkflowMails,
@@ -4947,7 +5001,8 @@ class AICodBiAssistant : IPluginServletAction {
                     imageParts,
                     clarificationContext,
                     chatContext,
-                    changeHistoryContext)
+                    changeHistoryContext,
+                    documentText = attachedDocumentText)
             workflowNodes = nodes
             tokensIn += workflowTokenUsage.input
             tokensOut += workflowTokenUsage.output
@@ -4955,11 +5010,22 @@ class AICodBiAssistant : IPluginServletAction {
             message
           } catch (e: ExternalAiHttpException) {
             logger.warn("[AICodBiAssistant] Workflow AI HTTP {}: {}", e.httpStatus, e.body)
-            return jsonResponse("""{"error":${gson.toJson("Workflow AI error: ${e.message}")}}""")
+            val softNote =
+                workflowFailureFallback(intent, resolvedFormJson, "Workflow AI error: ${e.message}")
+            if (softNote == null) {
+              return jsonResponse("""{"error":${gson.toJson("Workflow AI error: ${e.message}")}}""")
+            }
+            softNote
           } catch (e: Exception) {
             logger.error("[AICodBiAssistant] Workflow creation failed", e)
-            return jsonResponse(
-                """{"error":${gson.toJson("Workflow creation failed: ${e.message}")}}""")
+            val softNote =
+                workflowFailureFallback(
+                    intent, resolvedFormJson, "Workflow creation failed: ${e.message}")
+            if (softNote == null) {
+              return jsonResponse(
+                  """{"error":${gson.toJson("Workflow creation failed: ${e.message}")}}""")
+            }
+            softNote
           }
       val timeoutNotes = timeoutClampNotes.get().toList()
       timeoutClampNotes.get().clear()
@@ -5133,6 +5199,9 @@ class AICodBiAssistant : IPluginServletAction {
       parseStatsJson(matomoStatsContext)?.let { stats ->
         result.append(""","matomoStats":${gson.toJson(stats)}""")
       }
+      parseStatsJson(historyContext)?.let { history ->
+        result.append(""","history":${gson.toJson(history)}""")
+      }
     }
     result.append("}")
 
@@ -5151,7 +5220,9 @@ class AICodBiAssistant : IPluginServletAction {
     // reply to the log entry as well, so the change log shows the answer next to the executed
     // change.
     val replyForLog =
-        pendingChatAnswer?.let { buildChatReplyJson(it, parseStatsJson(matomoStatsContext)) }
+        pendingChatAnswer?.let {
+          buildChatReplyJson(it, parseStatsJson(matomoStatsContext), parseStatsJson(historyContext))
+        }
     try {
       AiAssistantLog.recordInference(
           CodbiEntities.entityManagerFactory,
@@ -5226,9 +5297,17 @@ class AICodBiAssistant : IPluginServletAction {
       imageParts: List<String> = emptyList(),
       chatContext: String? = null,
       formStructureContext: String? = null,
-      clarificationContext: String? = null
+      clarificationContext: String? = null,
+      // The extracted text of an attached document. Included so workflow behaviour described ONLY
+      // in the document (mails, notifications, PDFs, automations) reaches the router.
+      documentText: String = ""
   ): Pair<String, TokenUsage> {
     val baseSystemPrompt = loadClassifyIntentPrompt()
+    if (documentText.isNotBlank()) {
+      logger.info(
+          "[AICodBiAssistant] classify-intent includes {} chars of attached-document text",
+          documentText.length)
+    }
     val systemPrompt =
         baseSystemPrompt +
             renderClassifyIntentContext(
@@ -5240,7 +5319,7 @@ class AICodBiAssistant : IPluginServletAction {
     val messagesJson = buildString {
       append("[")
       append("""{"role":"system","content":${gson.toJson(systemPrompt)}},""")
-      append("""{"role":"user","content":${buildUserContent(prompt, imageParts)}}""")
+      append("""{"role":"user","content":${buildUserContent(prompt + documentText, imageParts)}}""")
       append("]")
     }
 
@@ -10719,6 +10798,26 @@ class AICodBiAssistant : IPluginServletAction {
     } catch (_: Exception) {
       null
     }
+  }
+
+  /**
+   * The model TEXT of one WORKFLOW pass, ready for [extractJson].
+   *
+   * `ChatCompletionService` normally unwraps `choices[0].message.content` already, so a
+   * chat-completion ENVELOPE reaching this point means the content was EMPTY and the reasoning
+   * channel produced all of the text. Such an envelope must NEVER be parsed as a workflow: it is
+   * valid JSON (so every "is this well-formed?" guard passes), it carries no workflow task, and the
+   * run then aborted with the misleading "it described form elements instead of a workflow task"
+   * error. Returning an empty string hands the pass to the strict-JSON retry instead.
+   */
+  private fun workflowPassContent(raw: String): String {
+    val stripped = stripThinkTags(raw)
+    val unwrapped = chatCompletionContentOrNull(stripped) ?: return stripped
+    if (unwrapped.isBlank()) {
+      logger.warn(
+          "[AICodBiAssistant] Workflow pass returned NO content (reasoning-only chat-completion envelope) — treating the pass as empty")
+    }
+    return unwrapped
   }
 
   /**
@@ -16848,6 +16947,31 @@ class AICodBiAssistant : IPluginServletAction {
   }
 
   /**
+   * The message to report when the WORKFLOW step failed while the FORM build of the same run
+   * already succeeded, or `null` when the failure must be surfaced as a hard error.
+   *
+   * In the "both" intent the form AI has just produced a finished form JSON (and 100+ elements have
+   * already been written). Answering with a hard `{"error": …}` in that situation made the frontend
+   * abort the whole run — it checks `"error" in p2` BEFORE it applies `formJson` — so the user lost
+   * the completed form and only saw "Workflow creation failed: …". A workflow failure is never
+   * worth throwing away a finished form: report it as a workflow note instead, so the form is
+   * published and the user learns which part is missing.
+   */
+  private fun workflowFailureFallback(
+      intent: String,
+      resolvedFormJson: String?,
+      reason: String
+  ): String? {
+    if (intent != "both" || resolvedFormJson.isNullOrBlank()) return null
+    logger.warn(
+        "[AICodBiAssistant] {} — the form build of this run succeeded; keeping it and reporting the workflow failure as a note",
+        reason)
+    return "The form was created, but no workflow automation could be generated ($reason). " +
+        "Please add the automation in the workflow tab, or repeat the request naming the workflow " +
+        "steps explicitly."
+  }
+
+  /**
    * Runs the workflow-creation AI call and creates the workflow task in FORMCYCLE. Unlike
    * [AIWorkflowAssistant], this method does NOT use a multi-turn context protocol: the frontend
    * already supplies [formElements] in phase 2, so a single AI call suffices.
@@ -16866,9 +16990,15 @@ class AICodBiAssistant : IPluginServletAction {
       imageParts: List<String> = emptyList(),
       clarificationContext: String? = null,
       chatContext: String? = null,
-      changeHistoryContext: String? = null
+      changeHistoryContext: String? = null,
+      // The extracted text of the attached document. The document may describe the required
+      // automation in its own lines ("the applicant should receive a summary of their application
+      // by mail, e.g. as a nice PDF") which the one-line request does not repeat — without this the
+      // workflow AI never saw that line.
+      documentText: String? = null
   ): Triple<String, JsonArray, TokenUsage> {
     val userContext = getUserContext(params)
+    val promptWithDocument = prompt + (documentText ?: "")
     // PASSWORD SECURITY (highest priority, deterministic): the prompts forbid processing a password
     // VALUE, but a model does not enforce that reliably (observed: a basic-auth password typed by
     // the
@@ -17247,15 +17377,21 @@ class AICodBiAssistant : IPluginServletAction {
     var messagesJson = buildString {
       append("[")
       append("""{"role":"system","content":${gson.toJson(systemPrompt)}},""")
-      append("""{"role":"user","content":${buildUserContent(prompt, imageParts)}}""")
+      append("""{"role":"user","content":${buildUserContent(promptWithDocument, imageParts)}}""")
       append("]")
     }
-    val pass1Raw = instance.performFormAssist(modelId, messagesJson)
+    // BUILD PASS: the answer is a workflow JSON document, so the output budget must go into that
+    // JSON and not into a long chain of thought. Without the cap a reasoning-capable provider burns
+    // the whole completion budget in its reasoning channel and returns EMPTY content (observed on a
+    // 5-image request: 35598 reasoning tokens, `content` empty, finish_reason=stop). Every later
+    // pass then treated the chat-completion ENVELOPE as the model answer, parsed 0 task specs and
+    // the run aborted with "The AI did not return a workflow specification".
+    val pass1Raw = instance.performFormAssist(modelId, messagesJson, buildPass = true)
     val assistUsage = instance.takeLastAssistUsage()
     tokensIn += assistUsage?.promptTokens ?: estimateTokens(messagesJson)
     tokensOut += assistUsage?.completionTokens ?: estimateTokens(pass1Raw)
     reportTrip("workflow-pass-1", modelId, assistUsage, messagesJson, pass1Raw)
-    var cleaned = extractJson(stripThinkTags(pass1Raw))
+    var cleaned = extractJson(workflowPassContent(pass1Raw))
     logger.info(
         "[AICodBiAssistant] Workflow AI pass-1 raw response: {}", compactJsonForLog(cleaned))
 
@@ -17321,15 +17457,15 @@ class AICodBiAssistant : IPluginServletAction {
       messagesJson = buildString {
         append("[")
         append("""{"role":"system","content":${gson.toJson(systemPrompt)}},""")
-        append("""{"role":"user","content":${buildUserContent(prompt, imageParts)}}""")
+        append("""{"role":"user","content":${buildUserContent(promptWithDocument, imageParts)}}""")
         append("]")
       }
-      val pass2Raw = instance.performFormAssist(modelId, messagesJson)
+      val pass2Raw = instance.performFormAssist(modelId, messagesJson, buildPass = true)
       val assistUsage = instance.takeLastAssistUsage()
       tokensIn += assistUsage?.promptTokens ?: estimateTokens(messagesJson)
       tokensOut += assistUsage?.completionTokens ?: estimateTokens(pass2Raw)
       reportTrip("workflow-pass-2", modelId, assistUsage, messagesJson, pass2Raw)
-      cleaned = extractJson(stripThinkTags(pass2Raw))
+      cleaned = extractJson(workflowPassContent(pass2Raw))
       logger.info(
           "[AICodBiAssistant] Workflow AI pass-2 raw response: {}", compactJsonForLog(cleaned))
     }
@@ -17365,13 +17501,18 @@ class AICodBiAssistant : IPluginServletAction {
       val retryMessagesJson = buildString {
         append("[")
         append("""{"role":"system","content":${gson.toJson(systemPrompt)}},""")
-        append("""{"role":"user","content":${buildUserContent(prompt, imageParts)}},""")
-        append("""{"role":"assistant","content":${gson.toJson(cleaned)}},""")
+        append("""{"role":"user","content":${buildUserContent(promptWithDocument, imageParts)}},""")
+        // Only replay the previous answer when there actually WAS one: a reasoning-only pass
+        // produced an empty content string, and an empty assistant message is rejected by some
+        // providers (and adds nothing to the correction).
+        if (cleaned.isNotBlank()) {
+          append("""{"role":"assistant","content":${gson.toJson(cleaned)}},""")
+        }
         append(
             """{"role":"user","content":${gson.toJson(loadPromptWithClasspathFallback("codbi.retry_workflow") ?: "")}}""")
         append("]")
       }
-      val retryRaw = instance.performFormAssist(modelId, retryMessagesJson)
+      val retryRaw = instance.performFormAssist(modelId, retryMessagesJson, buildPass = true)
       // Record the retry as its own inference trip so its promptChars/completionChars are visible
       // in
       // the run report (mirror of the form path's form-pass-*-retry trips). The convenience
@@ -17443,15 +17584,16 @@ class AICodBiAssistant : IPluginServletAction {
         messagesJson = buildString {
           append("[")
           append("""{"role":"system","content":${gson.toJson(systemPrompt)}},""")
-          append("""{"role":"user","content":${buildUserContent(prompt, imageParts)}}""")
+          append(
+              """{"role":"user","content":${buildUserContent(promptWithDocument, imageParts)}}""")
           append("]")
         }
-        val pass2Raw = instance.performFormAssist(modelId, messagesJson)
+        val pass2Raw = instance.performFormAssist(modelId, messagesJson, buildPass = true)
         val assistUsage = instance.takeLastAssistUsage()
         tokensIn += assistUsage?.promptTokens ?: estimateTokens(messagesJson)
         tokensOut += assistUsage?.completionTokens ?: estimateTokens(pass2Raw)
         reportTrip("workflow-pass-2-retry", modelId, assistUsage, messagesJson, pass2Raw)
-        cleaned = extractJson(stripThinkTags(pass2Raw))
+        cleaned = extractJson(workflowPassContent(pass2Raw))
         safeCleaned = cleaned.replace("\$ROOT", "00000000-0000-0000-0000-000000000000")
         logger.info(
             "[AICodBiAssistant] Workflow AI pass-2 (after retry) raw response: {}",
@@ -17620,9 +17762,17 @@ class AICodBiAssistant : IPluginServletAction {
       logger.warn(
           "[AICodBiAssistant] Workflow AI returned no task spec ({} chars) - aborting workflow creation",
           safeCleaned.length)
+      // Two very different causes end up in this state, and the user-facing text must say WHICH
+      // one: the model answered with (form) prose, or it produced NO answer at all because a
+      // reasoning-capable model burned its whole output budget in the reasoning channel.
       throw Exception(
-          "The AI did not return a workflow specification - it described form elements instead of a " +
-              "workflow task. Please rephrase the request or try again.")
+          if (safeCleaned.isBlank())
+              "The AI did not return a workflow specification - it produced no answer at all (its " +
+                  "output budget was consumed by an internal reasoning trace). Please try again or " +
+                  "select a model without a long reasoning phase."
+          else
+              "The AI did not return a workflow specification - it described form elements instead " +
+                  "of a workflow task. Please rephrase the request or try again.")
     }
 
     // Apply the delta operations: each spec may be a create, remove or replace (see
@@ -31735,7 +31885,11 @@ When NO configured specialist sensibly matches the user's request:
   private fun parseClarificationRequest(cleaned: String): ClarificationRequest? {
     return try {
       val obj = JsonParser.parseString(cleaned).asJsonObject
-      if (obj.get("status")?.asString != "need_clarification") return null
+      // Tolerate a MISSING `status` (observed: the clarify model returned a bare
+      // {"questions":[…]} envelope, which was dropped and the build ran without asking). Only a
+      // DIFFERENT explicit status is rejected, so form/build payloads never become questions.
+      val status = obj.get("status")?.takeIf { it.isJsonPrimitive }?.asString
+      if (status != null && status != "need_clarification") return null
       val questions = mutableListOf<ClarificationQuestion>()
       // Canonical shape: "questions": [ { "question": ..., "options": [...] }, ... ] — a plain
       // STRING entry inside the array is tolerated as well.
@@ -31745,9 +31899,9 @@ When NO configured specialist sensibly matches the user's request:
           questions.add(q)
         }
       }
-      // Tolerated single-question shapes: {"question":"<text>"} / {"question":{...}} and the
-      // common alternative keys.
-      if (questions.isEmpty()) {
+      // Tolerated single-question shapes ONLY under the canonical status — a generic
+      // {"message":…} error object must never become a question.
+      if (questions.isEmpty() && status == "need_clarification") {
         for (key in listOf("question", "clarification", "message")) {
           val q = questionFromJson(obj.get(key), 1) ?: continue
           questions.add(q)
@@ -31871,14 +32025,32 @@ When NO configured specialist sensibly matches the user's request:
     }
     if (!el.isJsonObject) return null
     val q = el.asJsonObject
-    val text = firstNonBlankString(q.get("question"), q.get("text"), q.get("title")) ?: return null
+    val text =
+        firstNonBlankString(
+            q.get("question"), q.get("text"), q.get("title"), q.get("label"), q.get("message"))
+            ?: return null
     val id = firstNonBlankString(q.get("id")) ?: "q$fallbackIndex"
+    // Options may be bare strings OR {"text":…,"value":…} objects (both shapes observed from the
+    // clarify model). For objects the DISPLAY text is used; an empty text falls back to the value.
     val options =
-        q.getAsJsonArray("options")?.mapNotNull {
-          it.takeIf { x -> x.isJsonPrimitive }?.asString?.takeIf { s -> s.isNotBlank() }
+        q.getAsJsonArray("options")?.mapNotNull { opt ->
+          when {
+            opt == null || opt.isJsonNull -> null
+            opt.isJsonPrimitive -> opt.asString?.takeIf { s -> s.isNotBlank() }
+            opt.isJsonObject -> {
+              val o = opt.asJsonObject
+              firstNonBlankString(o.get("text"), o.get("label"), o.get("value"))
+            }
+            else -> null
+          }
         } ?: emptyList()
     val allowFree = q.get("allowFreeText")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: true
-    val multiSelect = q.get("multiSelect")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+    // `multiSelect` is canonical; the observed `type` ("singleSelect"/"multiSelect"/"checkbox")
+    // carries the same information and is honoured when the boolean is absent.
+    val type = firstNonBlankString(q.get("type"))?.lowercase()
+    val multiSelect =
+        q.get("multiSelect")?.takeIf { it.isJsonPrimitive }?.asBoolean
+            ?: (type != null && (type.contains("multi") || type.contains("checkbox")))
     // Which of the offered options means "turn the CodBi switch on" (see [ClarificationQuestion]).
     // Only a text that is actually OFFERED is accepted — a marker naming no visible option could
     // never be picked, and keeping it would suggest an option that is not on screen.
@@ -33342,6 +33514,9 @@ When NO configured specialist sensibly matches the user's request:
       // What the server already knows about the attached document (page count + delivery form). It
       // is appended to the clarify user message so the model can never ask for it.
       documentSummary: String = "",
+      // The extracted TEXT of a text-only document, so the clarify pass can see the fields and ask
+      // for the options of choice fields instead of guessing them in the build pass.
+      documentText: String = "",
       completionPages: String? = null,
       formVariables: String? = null,
       workflowMails: String? = null,
@@ -33379,7 +33554,7 @@ When NO configured specialist sensibly matches the user's request:
       append("[")
       append("""{"role":"system","content":${gson.toJson(system)}},""")
       append(
-          """{"role":"user","content":${buildUserContent(prompt + documentSummary, imageParts)}}""")
+          """{"role":"user","content":${buildUserContent(prompt + documentSummary + documentText, imageParts)}}""")
       append("]")
     }
     val raw = instance.performFormAssist(modelId, messagesJson)
@@ -33432,6 +33607,11 @@ When NO configured specialist sensibly matches the user's request:
       val tokensIn: Int = 0,
       val tokensOut: Int = 0,
       val matomoStatsContext: String? = null,
+      /**
+       * Compact VERSION HISTORY JSON (form/workflow version diffs) when the AI requested it during
+       * the chat pass (see [produceChatAnswer]). Returned to the frontend as the report payload.
+       */
+      val historyContext: String? = null,
       // Which OPTIONAL clarification sections (payment / livedata / http / approval) this request
       // involves, as decided by the SAME chat-classification call (no extra inference). Empty when
       // the
@@ -33537,6 +33717,10 @@ When NO configured specialist sensibly matches the user's request:
     // the AI to inform the user that the administrator has to define them.
     var matomoStatsContext: String? = null
     var statsFetched = false
+    // FORMCYCLE version history (form versions + workflow backups). Requested with
+    // {"status":"need_form_history"} and injected below like the Matomo statistics.
+    var historyContext: String? = null
+    var historyFetched = false
     var tokensIn = 0
     var tokensOut = 0
 
@@ -33567,6 +33751,12 @@ When NO configured specialist sensibly matches the user's request:
       loadPromptWithClasspathFallback(matomoPromptKey)
           ?.takeIf { it.isNotBlank() }
           ?.let { append("\n\n").append(it.trim()) }
+      // The VERSION HISTORY rule teaches the AI when to request form/workflow version diffs
+      // ({"status":"need_form_history"}). It is always sent: the data is local, no external
+      // service.
+      loadPromptWithClasspathFallback("codbi.chat_history")
+          ?.takeIf { it.isNotBlank() }
+          ?.let { append("\n\n").append(it.trim()) }
       // Tell the AI today's date so date-relative statistics questions ("gestern", "diese Woche
       // Montag", "Montag bis heute") can be resolved to concrete dates and weekdays are correct.
       append(
@@ -33585,6 +33775,15 @@ When NO configured specialist sensibly matches the user's request:
               clarificationContext))
       if (!matomoStatsContext.isNullOrBlank()) {
         append("\n\n## MATOMO STATISTICS OF THE CURRENT FORM\n\n").append(matomoStatsContext)
+      }
+      if (!historyContext.isNullOrBlank()) {
+        append("\n\n## VERSION HISTORY (FORMCYCLE)\n\n").append(historyContext)
+        // The data is already here — a second need_form_history would loop forever (the backend
+        // refuses to fetch twice), so the model must answer from this section now.
+        append(
+            "\n\nThe version history above is ALREADY loaded. Do NOT emit " +
+                "{\"status\":\"need_form_history\"} again in this run — answer the user's question " +
+                "now using this data.")
       }
       // NOTE: the optional-section `topics` array is part of the canonical chat-answer envelope
       // defined
@@ -33608,6 +33807,24 @@ When NO configured specialist sensibly matches the user's request:
         val system = buildSystem(withFullContext)
         val raw = runCall(system)
         val cleaned = extractJson(stripThinkTags(raw)).trim()
+        val historyRequest = FormHistoryReport.parseRequest(cleaned)
+        if (historyRequest != null) {
+          if (!historyFetched) {
+            historyFetched = true
+            historyContext =
+                FormHistoryReport.build(historyRequest, formKey, null, userContext).contextJson
+            logger.info(
+                "[AICodBiAssistant] AI requested FORMCYCLE version history (scope={}, from={}, to={}, compare={}); context length={}",
+                historyRequest.scope,
+                historyRequest.from,
+                historyRequest.to,
+                historyRequest.compare,
+                historyContext?.length ?: 0)
+            continue
+          }
+          // History was already provided but the model still asks — fall through to the normal
+          // envelope parsing / strict retry below so the run does not loop forever.
+        }
         val statsRequest = parseMatomoStatsRequest(cleaned)
         if (statsRequest != null) {
           if (!statsFetched) {
@@ -33666,7 +33883,10 @@ When NO configured specialist sensibly matches the user's request:
             tier1Chars,
             completeFormJson?.length ?: 0)
         return classified.copy(
-            tokensIn = tokensIn, tokensOut = tokensOut, matomoStatsContext = matomoStatsContext)
+            tokensIn = tokensIn,
+            tokensOut = tokensOut,
+            matomoStatsContext = matomoStatsContext,
+            historyContext = historyContext)
       }
       if (classified != null) {
         // TIER 2 — ANSWER (full): the message IS a question, so re-run WITH the complete form/
@@ -33678,7 +33898,10 @@ When NO configured specialist sensibly matches the user's request:
             tier2Chars)
         val answered = runTier(withFullContext = true)
         return (answered ?: classified).copy(
-            tokensIn = tokensIn, tokensOut = tokensOut, matomoStatsContext = matomoStatsContext)
+            tokensIn = tokensIn,
+            tokensOut = tokensOut,
+            matomoStatsContext = matomoStatsContext,
+            historyContext = historyContext)
       }
       // classified == null (classification failed in BOTH rounds) → fall through to the last-resort
       // heuristic answer below.
@@ -33699,7 +33922,8 @@ When NO configured specialist sensibly matches the user's request:
               else "",
           tokensIn = tokensIn,
           tokensOut = tokensOut,
-          matomoStatsContext = matomoStatsContext)
+          matomoStatsContext = matomoStatsContext,
+          historyContext = historyContext)
     } catch (e: Exception) {
       logger.warn("[AICodBiAssistant] Chat answer pass failed: {}", e.message)
       null
@@ -33968,11 +34192,18 @@ When NO configured specialist sensibly matches the user's request:
    * fetched statistics for this turn) the structured Matomo data for the charts. Shape:
    * `{"text":"...","matomoStats":{...}}`.
    */
-  private fun buildChatReplyJson(answerText: String, matomoStats: JsonObject?): String {
+  private fun buildChatReplyJson(
+      answerText: String,
+      matomoStats: JsonObject?,
+      history: JsonObject? = null
+  ): String {
     val obj = JsonObject()
     obj.addProperty("text", answerText)
     if (matomoStats != null) {
       obj.add("matomoStats", matomoStats)
+    }
+    if (history != null) {
+      obj.add("history", history)
     }
     return gson.toJson(obj)
   }

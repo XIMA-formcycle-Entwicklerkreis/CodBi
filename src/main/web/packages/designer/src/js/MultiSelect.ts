@@ -425,9 +425,26 @@ export class MultiSelect extends Editors.BaseEditor<typeof MultiSelectType> {
         .map((file) => {
           return file.lastIndexOf(".") !== -1 ? file.substring(0, file.lastIndexOf(".")) : file;
         });
+      // DIAGNOSTIC: this is the COMPLETE set of ids the form-level CodBi panel can render — the tree
+      // is built from this array and from nothing else (see the `[[ CodBi ][ StandardListing ]` logs in
+      // `LocalDocInterface` for the step that produced it). An id missing here can never show up below,
+      // and an id that IS here always renders as a leaf (unless a filter input hides it).
+      console.info(
+        "[[ CodBi ][ StandardListing ] form panel received id(s) from fileListing:",
+        this._listingCache,
+        "| raw value:",
+        rawListing,
+      );
     }
 
     const listing = this._listingCache ?? [];
+
+    if (listing.length === 0) {
+      console.warn(
+        "[[ CodBi ][ StandardListing ] the form panel received NO standard-configuration id(s) — " +
+          "the tree is empty. Check the preceding `[[ CodBi ][ StandardListing ]` log lines.",
+      );
+    }
     // #endregion Retrieve available standard configurations
     // #region Clear
     // Use the last tracked value rather than reading live checkbox state: the checkboxes

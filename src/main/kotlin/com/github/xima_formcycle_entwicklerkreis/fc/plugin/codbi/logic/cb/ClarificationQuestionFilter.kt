@@ -49,18 +49,61 @@ object ClarificationQuestionFilter {
    * only a different tail (an added "(z. B. 7 einzelne Felder)" or a shortened second wording).
    * Questions shorter than [MIN_STEM] characters are compared verbatim only, so short questions
    * cannot accidentally swallow each other.
+   *
+   * Two further signals cover the reported duplicate-question loop:
+   * - the earlier round reaches this filter as ONE NUMBERED BLOB, so a re-ask of a question that is
+   *   NOT the first one in the blob is recognized by CONTAINMENT of the normalized text;
+   * - the SAME decision re-worded keeps naming the same quoted field („Veranstaltung“), so a shared
+   *   quoted phrase is a duplicate — while two DIFFERENT quoted fields („Anbieter“ vs.
+   *   „Veranstaltung“) sharing boilerplate text are explicitly NOT a duplicate.
    */
   fun isAlreadyAsked(question: String, askedQuestions: List<String>): Boolean {
     val key = normalizeQuestion(question)
     if (key.isEmpty()) return true
+    val keyQuotes = quotedPhrases(question)
     for (asked in askedQuestions) {
       val previous = normalizeQuestion(asked)
       if (previous.isEmpty()) continue
+      val previousQuotes = quotedPhrases(asked)
+      // Different explicitly-named fields are different decisions, even when the surrounding
+      // sentences are identical ("Bitte geben Sie die Auswahlmöglichkeiten für das Feld … an").
+      if (keyQuotes.isNotEmpty() &&
+          previousQuotes.isNotEmpty() &&
+          previousQuotes.intersect(keyQuotes).isEmpty()) {
+        continue
+      }
       if (previous == key) return true
       val stem = minOf(previous.length, key.length, STEM_LENGTH)
       if (stem >= MIN_STEM && previous.take(stem) == key.take(stem)) return true
+      if (key.length >= MIN_CONTAINS && previous.contains(key)) return true
+      if (keyQuotes.isNotEmpty() && previousQuotes.any { it in keyQuotes }) return true
     }
     return false
+  }
+
+  /**
+   * Quote pairs models use to mark a field/decision name (German „…“, ASCII "…", '…', `…`, «…»).
+   */
+  private val QUOTED_PATTERNS =
+      listOf(
+          Regex("„([^“]{2,80})“"),
+          Regex("\"([^\"]{2,80})\""),
+          Regex("'([^']{2,80})'"),
+          Regex("`([^`]{2,80})`"),
+          Regex("«([^»]{2,80})»"))
+
+  /**
+   * The normalized texts inside quote marks, used to recognise the same field across re-wordings.
+   */
+  private fun quotedPhrases(text: String): Set<String> {
+    val out = mutableSetOf<String>()
+    for (pattern in QUOTED_PATTERNS) {
+      for (match in pattern.findAll(text)) {
+        val value = normalizeQuestion(match.groupValues[1])
+        if (value.isNotEmpty()) out.add(value)
+      }
+    }
+    return out
   }
 
   /**
@@ -83,4 +126,7 @@ object ClarificationQuestionFilter {
 
   /** Minimum stem length — shorter questions are only compared verbatim. */
   private const val MIN_STEM = 24
+
+  /** Minimum length for CONTAINMENT matching inside an earlier numbered question blob. */
+  private const val MIN_CONTAINS = 24
 }

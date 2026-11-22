@@ -18,6 +18,8 @@ Examples (ILLUSTRATIVE ONLY — the user may phrase the same intent in ANY langu
 - "Datei herunterladen" / "file download" when combined with "submit" → workflow
 - "Wenn auf Cool geklickt wird soll die PDF Gehaltsabrechnung befüllt werden. Die zu verwendende Schriftart ist Algerian." / "when Cool is clicked, fill the payslip PDF, using the Algerian font" → workflow
 
+CRITICAL — THE REQUEST MAY BE "BUILD A FORM FROM THE ATTACHED DOCUMENT": the document's extracted text is appended to the request. Classify by EVERYTHING the document requires, not only by the one-line instruction ("create a form according to the attached file"). Every line describing what should HAPPEN after submit or on a click — sending a mail, a confirmation, a summary of the entered data (even "e.g. as a nice PDF"), a notification, a status change, an API call, a download — is WORKFLOW automation. A document that defines form fields AND such behaviour is "both"; NEVER classify it as plain "form", otherwise the workflow lane is never built. Example: "Fierant sollte Zusammenfassung seiner Bewerbung per Mail erhalten mit der Info, was er angegeben hat (bspw. als schöne PDF)" = a MAIL with a generated summary (PDF) → workflow, and combined with the form fields → both.
+
 CRITICAL — AN AI ANSWER THAT HAPPENS INSIDE A FORM FIELD IS A FORM CHANGE, NOT A WORKFLOW.
 When the request asks to ADD/CREATE a form element (an input field, a question field, a text field) AND
 describes that the field itself gets its answer from an AI (the element placeholder AI.LLAMA.STD.QA

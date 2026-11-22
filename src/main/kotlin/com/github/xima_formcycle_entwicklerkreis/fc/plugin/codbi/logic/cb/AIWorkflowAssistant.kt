@@ -296,7 +296,10 @@ class AIWorkflowAssistant : IPluginServletAction {
 
     var rawResponse =
         try {
-          instance.performFormAssist(modelId, messagesJson)
+          // BUILD pass: the answer is a workflow JSON document, so cap the reasoning budget —
+          // otherwise a reasoning-capable provider spends the whole completion budget thinking and
+          // returns EMPTY content (see Standard.resolveReasoningEffort).
+          instance.performFormAssist(modelId, messagesJson, buildPass = true)
         } catch (e: ExternalAiHttpException) {
           logger.warn(
               "[AIWorkflowAssistant] External AI returned HTTP {}: {}", e.httpStatus, e.body)
@@ -352,7 +355,7 @@ class AIWorkflowAssistant : IPluginServletAction {
         }
         rawResponse =
             try {
-              instance.performFormAssist(modelId, messagesJson)
+              instance.performFormAssist(modelId, messagesJson, buildPass = true)
             } catch (e: ExternalAiHttpException) {
               logger.warn(
                   "[AIWorkflowAssistant] External AI returned HTTP {}: {}", e.httpStatus, e.body)

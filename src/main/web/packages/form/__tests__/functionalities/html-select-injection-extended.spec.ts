@@ -112,4 +112,119 @@ describe("HTML.Select.Injection — extended", () => {
 
     expect(select.options[0]!.textContent).toBe("Shown X");
   });
+
+  // #region A single missing "Titles"/"Values" parameter must not throw.
+  // A CodBi attribute holding ONE element arrives as a plain STRING (only a comma-separated list is
+  // split into an array), so the old `INSTANCE.PRE(Array<string>, "values"/"titles")` contracts threw
+  // an infringement although the value was perfectly usable.
+  it("accepts a SINGLE string value without a title (no array expected)", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({ values: "Only one" }, select);
+
+    expect(select.options.length).toBe(1);
+    expect(select.options[0]!.value).toBe("Only one");
+    expect(select.options[0]!.getAttribute("title")).toBe("Only one");
+    expect(select.options[0]!.textContent).toBe("Only one");
+  });
+
+  it("uses the TITLES as the values when the values are absent", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({ titles: ["First", "Second"] }, select);
+
+    expect(select.options.length).toBe(2);
+    expect(select.options[0]!.value).toBe("First");
+    expect(select.options[0]!.getAttribute("title")).toBe("First");
+    expect(select.options[0]!.textContent).toBe("First");
+    expect(select.options[1]!.value).toBe("Second");
+  });
+
+  it("uses the TITLES when the values attribute is present but EMPTY (reported payload)", () => {
+    // The exact parameter object the runtime reported: `data-cb-Values=""` next to a filled `Titles`
+    // list, plus the element-class attribute. It used to fail with
+    // `Value has to be an instance of "Array" but is of type "string"`.
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality(
+      {
+        titles: ["Fabian", "Salvatore", "Thomas", "Gertrud", "Valentina", "", "Irene", "Katja", "Nino"],
+        values: "",
+        checked: "html.select.injection",
+      },
+      select,
+    );
+
+    expect(select.options.length).toBe(9);
+    expect(select.options[0]!.value).toBe("Fabian");
+    expect(select.options[0]!.getAttribute("title")).toBe("Fabian");
+    // The intentionally empty entry stays an (empty) option instead of shifting the list.
+    expect(select.options[5]!.value).toBe("");
+  });
+
+  it("accepts a SINGLE string title without values", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({ titles: "Only a title" }, select);
+
+    expect(select.options.length).toBe(1);
+    expect(select.options[0]!.value).toBe("Only a title");
+    expect(select.options[0]!.getAttribute("title")).toBe("Only a title");
+  });
+
+  it("renders nothing (instead of throwing) when neither parameter is set", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({}, select);
+
+    expect(select.options.length).toBe(0);
+  });
+
+  it("ignores blank parameter values", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({ values: "", titles: "  " }, select);
+
+    expect(select.options.length).toBe(0);
+  });
+
+  it("generates only as many options as the SHORTER list has", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({ values: ["a", "b", "c"], titles: ["A", "B"] }, select);
+
+    expect(select.options.length).toBe(2);
+    expect(select.options[1]!.value).toBe("b");
+    expect(select.options[1]!.getAttribute("title")).toBe("B");
+  });
+
+  it("accepts a SCALAR (numeric) value from an element placeholder", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({ values: 5 }, select);
+
+    expect(select.options.length).toBe(1);
+    expect(select.options[0]!.value).toBe("5");
+    expect(select.options[0]!.getAttribute("title")).toBe("5");
+  });
+
+  it("keeps quotes and ampersands of a title out of the option markup", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+
+    HTML_Select_Injection.functionality({ values: ['say "hi" & bye'] }, select);
+
+    expect(select.options.length).toBe(1);
+    expect(select.options[0]!.value).toBe('say "hi" & bye');
+    expect(select.options[0]!.getAttribute("title")).toBe('say "hi" & bye');
+  });
+  // #endregion A single missing "Titles"/"Values" parameter must not throw.
 });

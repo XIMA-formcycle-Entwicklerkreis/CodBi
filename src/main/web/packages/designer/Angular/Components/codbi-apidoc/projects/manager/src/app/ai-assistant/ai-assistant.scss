@@ -65,13 +65,15 @@ cb-ai-assistant {
 }
 
 /* In the maximized state keep the header-action buttons (maximize / transparency eye / close) in a
-   normal, non-overlapping flex row so a click on one never lands on another (PrimeNG v20 maximize
-   interaction — the restore button must not swallow the close/eye click). */
-.p-dialog.p-dialog-maximized .p-dialog-header {
+   normal, non-overlapping flex row so every click reaches its own button (PrimeNG v20 maximize
+   interaction). PrimeNG's dialog internals are NOT scoped to this component (ViewEncapsulation.None),
+   so these selectors MUST go through ::ng-deep — otherwise they never match and the restore button
+   can become unclickable in the maximized state. */
+:host ::ng-deep .p-dialog.p-dialog-maximized .p-dialog-header {
     position: relative;
     z-index: 2;
 }
-.p-dialog.p-dialog-maximized .p-dialog-header-actions {
+:host ::ng-deep .p-dialog.p-dialog-maximized .p-dialog-header-actions {
     display: flex !important;
     flex-direction: row !important;
     align-items: center !important;
@@ -79,12 +81,14 @@ cb-ai-assistant {
     gap: 0.25rem !important;
     position: relative !important;
     z-index: 3 !important;
+    pointer-events: auto !important;
 }
-.p-dialog.p-dialog-maximized .p-dialog-header-actions > .p-button,
-.p-dialog.p-dialog-maximized .p-dialog-header-actions > .cb-dialog-transparency-switch {
+:host ::ng-deep .p-dialog.p-dialog-maximized .p-dialog-header-actions > .p-button,
+:host ::ng-deep .p-dialog.p-dialog-maximized .p-dialog-header-actions > .cb-dialog-transparency-switch {
     position: relative !important;
     z-index: 1 !important;
     flex-shrink: 0 !important;
+    pointer-events: auto !important;
 }
 
 .cb-ai-content {
@@ -709,15 +713,380 @@ cb-ai-assistant {
     flex: 0 0 auto;
 }
 
-.cb-ai-attachment-name {
-    display: inline-flex;
+/* ---------------------------------------------------------------- Attachment cards
+ * ONE bordered tile per file, modelled 1:1 on the Media.MultipleUpload widget's file card:
+ *   - a 76px thumbnail area (real image preview, file-type icon otherwise),
+ *   - a name + size block underneath,
+ *   - a small round dark-orange remove button on the top-right corner,
+ *   - an overlapping, slightly rotated "fanned deck" (negative left margins + per-index rotation)
+ *     that spreads out on hover exactly like the upload widget's stack.
+ * Clicking the thumbnail opens the enlarge preview. The stack scrolls horizontally so any number of
+ * attachments fits inside the dialog without clipping. */
+.cb-ai-attachment-list {
+    display: flex;
+    align-items: flex-start;
+    /* NO gap: neighbouring cards overlap like a stack — see the negative margins below. */
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    /* Room for the rotated cards, the corner remove badge (-7px) and the hover lift (translateY-6). */
+    padding: 22px 14px 10px 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-color: #ff9f40 transparent;
+    scrollbar-width: thin;
+
+    &::-webkit-scrollbar {
+        height: 10px;
+    }
+
+    &::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb {
+        background: #ff9f40;
+        border-radius: 5px;
+    }
+
+    &::-webkit-scrollbar-thumb:hover {
+        background: #ffb266;
+    }
+}
+
+.cb-ai-attachment-card {
+    position: relative;
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    width: 148px;
+    /* Overlap the previous card (same value as the upload widget's stack). */
+    margin-left: -46px;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.13);
+    transform: rotate(var(--cb-ai-attachment-rotate, 0deg));
+    transition:
+        transform 0.18s ease,
+        margin 0.18s ease,
+        border-color 0.18s ease,
+        box-shadow 0.18s ease;
+}
+
+.cb-ai-attachment-card:first-child {
+    margin-left: 0;
+}
+
+/* Fan angles: alternate the tilt per card, like the upload widget's rotated stack. */
+.cb-ai-attachment-card:nth-child(odd) {
+    --cb-ai-attachment-rotate: 2.4deg;
+}
+.cb-ai-attachment-card:nth-child(even) {
+    --cb-ai-attachment-rotate: -2.4deg;
+}
+
+/* Hovering the stack spreads the deck so the file names become readable. The first card keeps its
+   position (so nothing is clipped at the left edge). */
+.cb-ai-attachment-list:hover .cb-ai-attachment-card:not(:first-child) {
+    margin-left: -18px;
+}
+
+/* The card under the pointer (or holding focus) comes fully to the front, rotated back to 0°. */
+.cb-ai-attachment-list:hover .cb-ai-attachment-card:hover,
+.cb-ai-attachment-list:hover .cb-ai-attachment-card:focus-within,
+.cb-ai-attachment-card:hover,
+.cb-ai-attachment-card:focus-within {
+    z-index: 2;
+    margin-left: 0;
+    border-color: darkorange;
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.2);
+    transform: translateY(-6px) rotate(0deg);
+}
+
+/* Thumbnail area: shows the actual image (object URL) or the file-type icon of the upload widget. */
+.cb-ai-attachment-card__thumb {
+    display: flex;
     align-items: center;
-    font-size: 0.85em;
-    max-width: 260px;
+    justify-content: center;
+    width: 100%;
+    height: 76px;
+    padding: 0;
+    border: none;
+    border-radius: 11px 11px 0 0;
+    background: #eef2f7;
+    color: #64748b;
+    font-size: 1.6rem;
     overflow: hidden;
+    cursor: zoom-in;
+    transition: color 0.15s ease;
+
+    &:hover,
+    &:focus-visible {
+        color: #c96a00;
+    }
+
+    &:focus-visible {
+        outline: 2px solid rgba(31, 111, 235, 0.45);
+        outline-offset: -2px;
+    }
+
+    img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+}
+
+.cb-ai-attachment-card__meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    padding: 7px 10px 9px;
+}
+
+.cb-ai-attachment-card__name {
+    overflow: hidden;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: #1f2937;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: #444;
+}
+
+.cb-ai-attachment-card__size {
+    font-size: 0.62rem;
+    line-height: 1.3;
+    color: #64748b;
+}
+
+/* Remove button — the upload widget's corner badge, but deliberately small (20px) with the
+ * dark-orange accent ring; only the fill turns red on hover. */
+.cb-ai-attachment-card__remove {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid darkorange;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+    color: #64748b;
+    font-size: 0.5rem;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+        background 0.15s ease,
+        border-color 0.15s ease,
+        color 0.15s ease,
+        transform 0.15s ease;
+
+    &:hover:not(:disabled) {
+        background: #dc2626;
+        border-color: #c96a00;
+        color: #ffffff;
+        transform: scale(1.1);
+    }
+
+    &:active:not(:disabled) {
+        transform: scale(0.94);
+    }
+
+    &:focus-visible {
+        outline: 2px solid rgba(31, 111, 235, 0.45);
+        outline-offset: 2px;
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    i {
+        font-size: 0.5rem;
+        line-height: 1;
+    }
+}
+
+/* ---------------------------------------------------------------- Attachment preview
+ * Enlarge view (image / PDF), appended to <body> and pinned above every other dialog. */
+.p-overlay-mask.cb-ai-attachment-preview-mask {
+    z-index: 2147482000 !important;
+}
+
+.cb-ai-attachment-preview-dialog {
+    z-index: 2147483000 !important;
+    display: flex;
+    flex-direction: column;
+    width: min(920px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 32px);
+    border: 2px solid darkorange !important;
+    box-shadow:
+        0 8px 32px rgba(230, 126, 34, 0.45),
+        0 2px 8px rgba(230, 126, 34, 0.25) !important;
+
+    .p-dialog-content {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+        padding: 0;
+        overflow: hidden;
+    }
+}
+
+.cb-ai-attachment-preview-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.cb-ai-attachment-preview-logo {
+    height: 30px;
+    width: auto;
+    display: block;
+    flex-shrink: 0;
+    opacity: 0.92;
+}
+
+.cb-ai-attachment-preview-title {
+    overflow: hidden;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: #1e293b;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-ai-attachment-preview-size {
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    color: #64748b;
+}
+
+.cb-ai-attachment-preview-body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 16px;
+    background: #f8fafc;
+    overflow: auto;
+    scrollbar-color: #ff9f40 transparent;
+    scrollbar-width: thin;
+}
+
+.cb-ai-attachment-preview-image {
+    display: block;
+    max-width: 100%;
+    max-height: 72vh;
+    border-radius: 10px;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22);
+    object-fit: contain;
+}
+
+.cb-ai-attachment-preview-frame {
+    width: 100%;
+    height: 72vh;
+    border: none;
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+}
+
+.cb-ai-attachment-preview-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    color: #64748b;
+    font-size: 0.85rem;
+    text-align: center;
+
+    i {
+        font-size: 3rem;
+        color: #94a3b8;
+    }
+}
+
+/* Lightbox control bar (previous / counter / next + remove). Kept on the widget's dark-orange
+   control palette so it reads as part of the same Media.MultipleUpload experience. */
+.cb-ai-attachment-preview-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    padding: 10px 16px;
+    border-top: 1px solid #e5e7eb;
+    background: #ffffff;
+}
+
+.cb-ai-attachment-preview-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 32px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid darkorange;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #475569;
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+
+    i {
+        font-size: 0.8rem;
+    }
+
+    &:hover:not(:disabled) {
+        background: #f8fafc;
+        border-color: #c96a00;
+        color: #1f2937;
+    }
+
+    &:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    /* Destructive action: red text/fill on hover, dark-orange ring kept in every state. */
+    &--danger {
+        padding: 0 12px;
+
+        &:hover:not(:disabled) {
+            background: #fef2f2;
+            border-color: #c96a00;
+            color: #b91c1c;
+        }
+    }
+}
+
+.cb-ai-attachment-preview-counter {
+    min-width: 52px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #475569;
+    text-align: center;
+}
+
+.cb-ai-attachment-preview-spacer {
+    flex: 1 1 auto;
 }
 
 /* Rasterise switch (slider) inside the attachment row, next to the attach button. */
@@ -1447,6 +1816,9 @@ cb-ai-assistant {
     overflow-wrap: anywhere;
 }
 
+/* Copy + close share the same round icon-button look; the copy button sits first so the X keeps
+   its position at the very corner. */
+.cb-ai-toast__copy,
 .cb-ai-toast__close {
     flex: 0 0 auto;
     display: inline-flex;
@@ -1454,7 +1826,7 @@ cb-ai-assistant {
     justify-content: center;
     width: 22px;
     height: 22px;
-    margin: -2px -2px 0 0;
+    margin: -2px 0 0 0;
     padding: 0;
     border: none;
     border-radius: 50%;
@@ -1470,6 +1842,10 @@ cb-ai-assistant {
         background: rgba(255, 255, 255, 0.15);
         color: #fff;
     }
+}
+
+.cb-ai-toast__close {
+    margin-right: -2px;
 }
 
 @keyframes cb-ai-toast-in {
@@ -2018,6 +2394,692 @@ cb-ai-assistant {
     height: 100%;
 }
 
+/* FORMCYCLE version-history report card below an assistant bubble: a scrollable white card with the
+   "changes per version" chart, the per-version deltas and the structure diagram. */
+.cb-ai-chat-history {
+    width: 100%;
+    max-height: 34em;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.6rem 0.7rem;
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+    font-size: 0.8rem;
+    color: #1f2937;
+}
+
+.cb-ai-chat-history .cb-ai-chart-wrap {
+    height: 160px;
+}
+
+.cb-ai-history-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.cb-ai-history-title {
+    font-weight: 600;
+}
+
+.cb-ai-history-hint {
+    font-size: 0.7rem;
+    color: #6b7280;
+}
+
+.cb-ai-history-version {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid #e5e7eb;
+}
+
+.cb-ai-history-version-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
+.cb-ai-history-meta {
+    font-size: 0.72rem;
+    color: #6b7280;
+}
+
+.cb-ai-history-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+.cb-ai-history-chip {
+    padding: 0.05rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    line-height: 1.5;
+    background: #eef2f7;
+    color: #334155;
+
+    &--add {
+        background: #dcfce7;
+        color: #166534;
+    }
+
+    &--del {
+        background: #fee2e2;
+        color: #991b1b;
+    }
+
+    &--move {
+        background: #e0e7ff;
+        color: #3730a3;
+    }
+
+    &--change {
+        background: #fef3c7;
+        color: #92400e;
+    }
+
+    &--muted {
+        background: #f1f5f9;
+        color: #64748b;
+    }
+}
+
+.cb-ai-history-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    margin-top: 0.15rem;
+}
+
+.cb-ai-history-group-title {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #64748b;
+}
+
+.cb-ai-history-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem;
+    font-size: 0.76rem;
+
+    &--changed {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
+.cb-ai-history-sign {
+    font-weight: 700;
+
+    &--add {
+        color: #16a34a;
+    }
+
+    &--del {
+        color: #dc2626;
+    }
+
+    &--move {
+        color: #4f46e5;
+    }
+
+    &--change {
+        color: #d97706;
+    }
+}
+
+.cb-ai-history-type {
+    font-size: 0.68rem;
+    color: #475569;
+    background: #f1f5f9;
+    border-radius: 4px;
+    padding: 0 0.25rem;
+}
+
+.cb-ai-history-path {
+    font-size: 0.68rem;
+    color: #94a3b8;
+}
+
+.cb-ai-history-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.05rem;
+    margin: 0.1rem 0 0 1rem;
+}
+
+.cb-ai-history-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem;
+    font-size: 0.72rem;
+}
+
+.cb-ai-history-attr {
+    font-family: monospace;
+    color: #334155;
+}
+
+.cb-ai-history-from {
+    color: #dc2626;
+    text-decoration: line-through;
+    text-decoration-thickness: 1px;
+    max-width: 16em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-ai-history-to {
+    color: #16a34a;
+    max-width: 16em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-ai-history-arrow {
+    color: #94a3b8;
+}
+
+.cb-ai-history-note,
+.cb-ai-history-warning {
+    font-size: 0.72rem;
+    color: #92400e;
+    background: #fffbeb;
+    border-radius: 6px;
+    padding: 0.25rem 0.4rem;
+}
+
+.cb-ai-history-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.cb-ai-history-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 0.05rem;
+    border-top: 1px solid #e5e7eb;
+    padding-top: 0.4rem;
+}
+
+.cb-ai-history-tree-title {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #64748b;
+}
+
+.cb-ai-history-tree-node {
+    font-size: 0.74rem;
+    line-height: 1.5;
+}
+
+/* Graphical structure / workflow diagrams (SVG, laid out in the component). */
+.cb-ai-history-graph {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    border-top: 1px solid #e5e7eb;
+    padding-top: 0.4rem;
+}
+
+.cb-ai-history-graph-scroll {
+    overflow: auto;
+    max-height: 26em;
+    padding: 0.25rem;
+    border-radius: 8px;
+    background: #f8fafc;
+}
+
+.cb-ai-history-svg {
+    /* Absolute fill: the canvas has a definite size (natural in the chat, stretched in the popup),
+       so the SVG box ALWAYS fills it and the viewBox scales the content. */
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    /* A detail card near the bottom edge may extend past the viewBox; let it paint (the scroll
+       container still bounds the visible area). */
+    overflow: visible;
+}
+
+.cb-ai-history-link {
+    fill: none;
+    stroke: #94a3b8;
+    stroke-width: 1.5;
+}
+
+.cb-ai-history-box {
+    fill: #ffffff;
+    stroke: #94a3b8;
+    stroke-width: 1;
+}
+
+.cb-ai-history-node:hover .cb-ai-history-box {
+    stroke: #2563eb;
+}
+
+.cb-ai-history-box-text {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 11px;
+    fill: #1f2937;
+}
+
+.cb-ai-history-graph-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.cb-ai-history-expand {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border: none;
+    border-radius: 6px;
+    background: #e2e8f0;
+    color: #334155;
+    cursor: pointer;
+
+    &:hover {
+        background: #cbd5e1;
+    }
+}
+
+.cb-ai-history-graph-scroll {
+    position: relative;
+}
+
+.cb-ai-history-canvas {
+    position: relative;
+    width: var(--graph-w);
+    height: var(--graph-h);
+}
+
+.cb-ai-history-node {
+    cursor: pointer;
+}
+
+.cb-ai-history-node--changed .cb-ai-history-box {
+    stroke: #d97706;
+    stroke-width: 1.5;
+}
+
+.cb-ai-history-node--open .cb-ai-history-box {
+    stroke: #2563eb;
+    stroke-width: 2;
+}
+
+/* Removed elements: faded/dashed ghost nodes so they remain visible in the structure. */
+.cb-ai-history-node--removed .cb-ai-history-box {
+    fill: #f8fafc;
+    stroke: #94a3b8;
+    stroke-dasharray: 4 3;
+}
+
+.cb-ai-history-node--removed .cb-ai-history-box-text {
+    fill: #94a3b8;
+    text-decoration: line-through;
+}
+
+.cb-ai-history-node--removed .cb-ai-history-dot {
+    fill: #dc2626;
+}
+
+.cb-ai-history-dot {
+    fill: #d97706;
+}
+
+.cb-ai-history-count circle {
+    fill: #d97706;
+}
+
+.cb-ai-history-count-text {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 9px;
+    font-weight: 700;
+    fill: #ffffff;
+    text-anchor: middle;
+}
+
+/* Inline "switch" panel of one element: who changed which attribute when. Rendered inside an SVG
+   <foreignObject>, so it scales with the graph when the popup is maximized. */
+.cb-ai-history-detail-fo {
+    overflow: visible;
+}
+
+.cb-ai-history-detail-overlay {
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 0.5rem 0.6rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #ffffff;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
+    font-size: 0.75rem;
+    color: #1f2937;
+}
+
+.cb-ai-history-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.cb-ai-history-detail-close {
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.cb-ai-history-cell-created {
+    font-size: 0.7rem;
+    color: #475569;
+}
+
+.cb-ai-history-cell-empty {
+    font-size: 0.72rem;
+    font-style: italic;
+    color: #64748b;
+}
+
+.cb-ai-history-event {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.2rem 0;
+    border-top: 1px dashed #e2e8f0;
+}
+
+.cb-ai-history-event:first-of-type {
+    border-top: none;
+}
+
+.cb-ai-history-event-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+}
+
+.cb-ai-history-event-action {
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+
+    &--added {
+        color: #15803d;
+    }
+
+    &--removed {
+        color: #b91c1c;
+    }
+
+    &--moved {
+        color: #4338ca;
+    }
+
+    &--changed {
+        color: #b45309;
+    }
+}
+
+.cb-ai-history-event-meta {
+    font-size: 0.68rem;
+    color: #64748b;
+}
+
+.cb-ai-history-event-move {
+    font-size: 0.7rem;
+    color: #475569;
+}
+
+.cb-ai-history-cell-subs {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 0.25rem;
+}
+
+.cb-ai-history-cell-subs-title {
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: #64748b;
+}
+
+.cb-ai-history-subbadge {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.4rem;
+    padding: 0.2rem 0.35rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #f8fafc;
+    color: #1f2937;
+    font-size: 0.72rem;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+        background: #eff6ff;
+        border-color: #93c5fd;
+    }
+}
+
+.cb-ai-history-subbadge-name {
+    font-weight: 600;
+}
+
+.cb-ai-history-subbadge-meta {
+    font-size: 0.68rem;
+    color: #64748b;
+}
+
+/* Diff table of one element's changed attributes (popup detail card). */
+.cb-ai-history-diff {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.7rem;
+    table-layout: fixed;
+}
+
+.cb-ai-history-diff th {
+    padding: 0.15rem 0.3rem;
+    border-bottom: 1px solid #e2e8f0;
+    color: #64748b;
+    font-weight: 600;
+    text-align: left;
+}
+
+.cb-ai-history-diff td {
+    padding: 0.15rem 0.3rem;
+    border-bottom: 1px solid #f1f5f9;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.cb-ai-history-diff-attr {
+    width: 26%;
+    font-family: monospace;
+    color: #334155;
+}
+
+.cb-ai-history-diff-from {
+    width: 37%;
+    color: #b91c1c;
+}
+
+.cb-ai-history-diff-to {
+    width: 37%;
+    color: #15803d;
+}
+
+/* Maximized graph popup. PrimeNG's maximize toggles width/height/top/left; the transition below
+   animates both maximize and restore instead of snapping. */
+.cb-ai-history-dialog.p-dialog {
+    /* Above the chat dialog, which is manually raised to z-index 2147483000. `!important` beats the
+       inline z-index PrimeNG writes from baseZIndex, so the popup can never end up behind it. */
+    z-index: 2147483400 !important;
+    max-width: 100vw;
+    max-height: 100vh;
+    /* The dialog height comes from `[style]` (88vh / 100vh). As a flex column the content takes
+       exactly the space below the header, so the graph viewport reaches the dialog's bottom edge in
+       BOTH sizes — the previous `calc(100vh - 4.2rem)` guessed the header height and left the rest of
+       the maximized dialog empty. */
+    display: flex;
+    flex-direction: column;
+    transition:
+        width 0.22s cubic-bezier(0.2, 0, 0, 1),
+        height 0.22s cubic-bezier(0.2, 0, 0, 1),
+        top 0.22s cubic-bezier(0.2, 0, 0, 1),
+        left 0.22s cubic-bezier(0.2, 0, 0, 1),
+        transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.cb-ai-history-mask {
+    z-index: 2147483300 !important;
+}
+
+.cb-ai-history-dialog .p-dialog-header {
+    flex: 0 0 auto;
+}
+
+.cb-ai-history-dialog .p-dialog-content {
+    /* Fill whatever the header leaves; the graph's own viewport scrolls, so no content scrolling. */
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+/* The popup's graph fills the dialog: the viewport is the dialog's content box and the diagram is
+   scaled to that width, scrolling vertically for a tall form tree. */
+.cb-ai-history-dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0.25rem 0.5rem 0.5rem;
+}
+
+.cb-ai-history-dialog-body .cb-ai-history-graph {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.cb-ai-history-dialog-body .cb-ai-history-graph-head {
+    flex: 0 0 auto;
+}
+
+.cb-ai-history-dialog-body .cb-ai-history-graph-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    /* The base rule caps the inline chat graph at 26em; the popup must fill the dialog instead. */
+    max-height: none;
+    /*
+     * The VIEWPORT fills the dialog height (that is the box the user sees), while the graph inside
+     * keeps a legible scale and scrolls. A plain block, not a stretched flex row: stretching the
+     * canvas (or deriving it from aspect-ratio) collapsed it when the dialog was maximized.
+     */
+    display: block;
+    overflow: auto;
+}
+
+.cb-ai-history-dialog-body .cb-ai-history-canvas {
+    /*
+     * WIDTH-DRIVEN sizing: the canvas takes the viewport width and the SVG below is in flow, so the
+     * canvas height follows from the graph's intrinsic viewBox ratio. A tall form tree therefore
+     * stays readable and scrolls vertically instead of being scaled down until the whole graph fits
+     * (which made every label tiny). Maximizing widens the viewport, so the diagram scales up.
+     */
+    flex: 0 0 auto;
+    width: 100%;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    margin-inline: 0;
+}
+
+.cb-ai-history-dialog-body .cb-ai-history-svg {
+    /* In flow (not absolute) so the canvas height is derived from the viewBox ratio. */
+    position: static;
+    inset: auto;
+    width: 100%;
+    height: auto;
+}
+
+.cb-ai-history-dialog-head {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+}
+
+.cb-ai-history-dialog-max {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border: none;
+    border-radius: 6px;
+    background: #e2e8f0;
+    color: #334155;
+    cursor: pointer;
+
+    &:hover {
+        background: #cbd5e1;
+    }
+}
+
+.cb-ai-history-dialog-title {
+    font-weight: 600;
+}
+
+.cb-ai-history-dialog-meta {
+    font-size: 0.72rem;
+    color: #64748b;
+}
+
 /* Collapsible raw JSON view — the complete Matomo statistics as returned by the backend. */
 /* Collapsible raw view — the exact Matomo request(s) and the received response. The wrapper is
    bounded and scrolls internally so the graph card itself never scrolls. */
@@ -2333,6 +3395,36 @@ body.cb-dialog-transparent .p-dialog {
     flex-direction: column;
     gap: 0.5rem;
     margin-bottom: 0.6rem;
+}
+
+/* Chips variant (<=3 options): one choice per line for a clear, structured list — every decision
+   reads as its own row inside the question instead of wrapping inline. */
+.cb-ai-clarification-options.cb-ai-clarification-options--chips {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin-bottom: 0;
+}
+
+/* Dropdown variant (>3 options): full-width select so each question's decision control is one row. */
+.cb-ai-clarification-select {
+    width: 100%;
+    max-width: 28rem;
+}
+
+/* The clarification dialog is pinned at z-index 1000001 (mask 1000000). A dropdown appended to
+   <body> must render ABOVE the dialog, otherwise its option list is hidden behind the mask. */
+.p-select-overlay {
+    z-index: 1000002 !important;
+}
+
+/* Hint below the answer label: selections and free text may be mixed. */
+.cb-ai-clarification-mix-hint {
+    margin: 0 0 0.25rem;
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: #475569;
 }
 
 /* Filter field above a clarification question's option chips (>10 options). Light field with a soft

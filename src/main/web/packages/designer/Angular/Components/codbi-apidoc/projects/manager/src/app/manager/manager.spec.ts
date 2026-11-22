@@ -62,10 +62,10 @@ describe("Manager.dropCodeLess", () => {
     });
   });
 
-  it("drops a parent / container node that has no code body", () => {
+  it("drops a pure path segment (no code, no description)", () => {
     const doc = {
       detFunctionalities: {
-        Lokaler: { Description: "A parent path segment" },
+        Lokaler: { Description: "" },
         "Lokaler.Rechner": { Description: "A calculator", Code: "window.codbi.register..." },
       },
       detElementplaceholder: {},
@@ -83,9 +83,25 @@ describe("Manager.dropCodeLess", () => {
     expect(det["Lokaler"]).toBeUndefined();
   });
 
-  it("drops entries whose code is only whitespace", () => {
+  it("KEEPS a described entry whose code is only stored in the code rows", () => {
+    // Regression guard for the field incident: the JavaScript of an element may live in its
+    // `<detail>_<element>` code row and be missing from the documentation JSON (`Code` is only merged
+    // in by `preserveCodeInSync`). Dropping such an entry treated a REAL element as garbage and - via
+    // the full-overwrite `Update` - destroyed it for every installation sharing the database.
     const doc = {
-      detFunctionalities: { "Lokaler.Empty": { Description: "parent", Code: "   " } },
+      detFunctionalities: { "Lokaler.Rechner": { Description: "A calculator" } },
+      detElementplaceholder: {},
+      detStandards: {},
+    };
+
+    dropCodeLess(doc);
+
+    expect(doc.detFunctionalities).toEqual({ "Lokaler.Rechner": { Description: "A calculator" } });
+  });
+
+  it("drops white-space-only code without a description", () => {
+    const doc = {
+      detFunctionalities: { "Lokaler.Empty": { Description: "", Code: "   " } },
       detElementplaceholder: {},
       detStandards: {},
     };
@@ -96,11 +112,11 @@ describe("Manager.dropCodeLess", () => {
     expect(doc.detFunctionalities as Record<string, unknown>).toEqual({});
   });
 
-  it("drops code-less entries from all three registries", () => {
+  it("drops pure path segments from all three registries", () => {
     const doc = {
-      detFunctionalities: { Parent: { Description: "segments" } },
-      detElementplaceholder: { Placeholder: { Description: "segments" } },
-      detStandards: { Holistic: { Description: "segments" } },
+      detFunctionalities: { Parent: { Description: "" } },
+      detElementplaceholder: { Placeholder: { Description: "" } },
+      detStandards: { Holistic: { Description: "" } },
     };
 
     dropCodeLess(doc);

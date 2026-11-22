@@ -1,4 +1,175 @@
+<!-- Shared, interactive version-history graph. Used inline in the chat card and in the maximized
+     popup. `kind` selects the form tree or the workflow flow; `scope` keeps DOM/marker ids unique
+     per instance. A form element acts like a switch: clicking it opens its change details. A parent
+     shows a count badge for changed descendants; a descendant badge scrolls to and opens it. -->
+<ng-template #historyGraphTpl let-history let-scope="scope" let-kind="kind">
+    @if (historyGraphLayout(history, kind); as graph) {
+        @if (graph.boxes.length > 0) {
+            <div class="cb-ai-history-graph">
+                <div class="cb-ai-history-graph-head">
+                    <span class="cb-ai-history-tree-title">{{ historyGraphTitle(history, kind) }}</span>
+                    @if (scope === 'chat' && kind === 'form') {
+                        <button
+                            type="button"
+                            class="cb-ai-history-expand"
+                            title="Als Popup maximieren"
+                            aria-label="Maximize graph"
+                            (click)="openHistoryGraph(history)">
+                            <i class="pi pi-window-maximize" aria-hidden="true"></i>
+                        </button>
+                    }
+                </div>
+                <div class="cb-ai-history-graph-scroll">
+                    <div
+                        class="cb-ai-history-canvas"
+                        [style]="{ '--graph-w': graph.width + 'px', '--graph-h': graph.height + 'px' }">
+                        <svg
+                            class="cb-ai-history-svg"
+                            [attr.viewBox]="'0 0 ' + graph.width + ' ' + graph.height"
+                            preserveAspectRatio="xMidYMid meet"
+                            role="img"
+                            [attr.aria-label]="historyGraphTitle(history, kind)">
+                            <defs>
+                                <marker
+                                    [attr.id]="historyArrowId(scope, kind)"
+                                    viewBox="0 0 10 10"
+                                    refX="9"
+                                    refY="5"
+                                    markerWidth="6"
+                                    markerHeight="6"
+                                    orient="auto-start-reverse">
+                                    <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"></path>
+                                </marker>
+                            </defs>
+                            @for (l of graph.links; track $index) {
+                                <path
+                                    class="cb-ai-history-link"
+                                    [attr.d]="l.d"
+                                    [attr.marker-end]="historyArrowUrl(scope, kind)"></path>
+                            }
+                            @for (b of graph.boxes; track b.index) {
+                                <g
+                                    class="cb-ai-history-node"
+                                    [class.cb-ai-history-node--changed]="b.events.length > 0"
+                                    [class.cb-ai-history-node--removed]="b.node.removed === true"
+                                    [class.cb-ai-history-node--open]="isHistoryNodeExpanded(b.key)"
+                                    [id]="historyNodeDomId(scope, kind, b)"
+                                    (click)="toggleHistoryNode(b.key)">
+                                    <rect
+                                        class="cb-ai-history-box"
+                                        [attr.x]="b.x"
+                                        [attr.y]="b.y - historyDiagramBoxHeight / 2"
+                                        [attr.width]="historyDiagramBoxWidth"
+                                        [attr.height]="historyDiagramBoxHeight"
+                                        rx="6"></rect>
+                                    @if (b.events.length > 0) {
+                                        <circle
+                                            class="cb-ai-history-dot"
+                                            [attr.cx]="b.x + 10"
+                                            [attr.cy]="b.y - historyDiagramBoxHeight / 2 + 9"
+                                            r="3"></circle>
+                                    }
+                                    <text
+                                        class="cb-ai-history-box-text"
+                                        [attr.x]="b.events.length > 0 ? b.x + 18 : b.x + 8"
+                                        [attr.y]="b.y + 4">{{ b.label }}</text>
+                                    @if (b.changedDescendants.length > 0) {
+                                        <g class="cb-ai-history-count">
+                                            <circle
+                                                [attr.cx]="b.x + historyDiagramBoxWidth - 10"
+                                                [attr.cy]="b.y - historyDiagramBoxHeight / 2 + 10"
+                                                r="9"></circle>
+                                            <text
+                                                class="cb-ai-history-count-text"
+                                                [attr.x]="b.x + historyDiagramBoxWidth - 10"
+                                                [attr.y]="b.y - historyDiagramBoxHeight / 2 + 14">{{ b.changedDescendants.length }}</text>
+                                        </g>
+                                    }
+                                </g>
+                            }
+                            @if (expandedHistoryNode) {
+                                @for (b of graph.boxes; track b.index) {
+                                    @if (isHistoryNodeExpanded(b.key)) {
+                                        <foreignObject
+                                            class="cb-ai-history-detail-fo"
+                                            [attr.x]="historyDetailX(graph, b)"
+                                            [attr.y]="historyDetailY(graph, b)"
+                                            [attr.width]="historyDetailWidth"
+                                            [attr.height]="historyDetailHeight(b)">
+                                            <div xmlns="http://www.w3.org/1999/xhtml" class="cb-ai-history-detail-overlay" (click)="$event.stopPropagation()">
+                                                <div class="cb-ai-history-detail-head">
+                                                    <strong>{{ b.label }}</strong>
+                                                    <button
+                                                        type="button"
+                                                        class="cb-ai-history-detail-close"
+                                                        (click)="toggleHistoryNode(b.key)"
+                                                        aria-label="Close">×</button>
+                                                </div>
+                                                <div class="cb-ai-history-cell-created">{{ historyCreatedLabel(b) }}</div>
+                                                @if (b.events.length === 0) {
+                                                    <div class="cb-ai-history-cell-empty">Keine Änderungen im verglichenen Zeitraum.</div>
+                                                } @else {
+                                                    @for (e of b.events; track $index) {
+                                                        <div class="cb-ai-history-event">
+                                                            <div class="cb-ai-history-event-head">
+                                                                <span class="cb-ai-history-event-action cb-ai-history-event-action--{{ e.action }}">{{ historyEventActionLabel(e.action) }}</span>
+                                                                <span class="cb-ai-history-event-meta">{{ e.snapshot }} · {{ e.at }} · {{ e.author || '—' }}</span>
+                                                            </div>
+                                                            @if ((e.fields?.length ?? 0) > 0) {
+                                                                <table class="cb-ai-history-diff">
+                                                                    <thead>
+                                                                        <tr>
+                                                                            <th>Attribut</th>
+                                                                            <th>Vorher</th>
+                                                                            <th>Nachher</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody>
+                                                                        @for (f of (e.fields ?? []); track $index) {
+                                                                            <tr>
+                                                                                <td class="cb-ai-history-diff-attr">{{ f.attr }}</td>
+                                                                                <td class="cb-ai-history-diff-from">{{ f.fromDisplay ?? f.from ?? '—' }}</td>
+                                                                                <td class="cb-ai-history-diff-to">{{ f.toDisplay ?? f.to ?? '—' }}</td>
+                                                                            </tr>
+                                                                        }
+                                                                    </tbody>
+                                                                </table>
+                                                            }
+                                                            @if (e.action === 'moved') {
+                                                                <div class="cb-ai-history-event-move">{{ e.from }} → {{ e.to }}</div>
+                                                            }
+                                                        </div>
+                                                    }
+                                                }
+                                                @if (b.changedDescendants.length > 0) {
+                                                    <div class="cb-ai-history-cell-subs">
+                                                        <div class="cb-ai-history-cell-subs-title">Geänderte Unterelemente</div>
+                                                        @for (sub of historyChangedDescendantBoxes(history, b); track sub.index) {
+                                                            <button
+                                                                type="button"
+                                                                class="cb-ai-history-subbadge"
+                                                                (click)="focusHistoryNode($event, scope, kind, sub)">
+                                                                <span class="cb-ai-history-subbadge-name">{{ sub.label }}</span>
+                                                                <span class="cb-ai-history-subbadge-meta">{{ historyNodeLastChangeLabel(sub) }}</span>
+                                                            </button>
+                                                        }
+                                                    </div>
+                                                }
+                                            </div>
+                                        </foreignObject>
+                                    }
+                                }
+                            }
+                        </svg>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+</ng-template>
+
 <p-dialog
+    #assistantDialog
     [visible]="visible"
     (visibleChange)="onVisibleChange($event)"
     (onShow)="onDialogShow()"
@@ -124,19 +295,42 @@
                         (onClick)="triggerFileInput()"
                         [disabled]="loading || !dbAvailable"
                         [title]="attachFileTooltip" />
-                    @if (attachedFile) {
-                        <span class="cb-ai-attachment-name" title="{{ attachedFile.name }}">
-                            <i class="pi pi-file"></i>&nbsp;{{ attachedFile.name }}
-                        </span>
-                        <p-button
-                            icon="pi pi-times"
-                            severity="secondary"
-                            size="small"
-                            [text]="true"
-                            [rounded]="true"
-                            [title]="removeAttachmentTitle"
-                            [disabled]="!dbAvailable"
-                            (onClick)="clearAttachment()" />
+                    @if (attachedFiles.length > 0) {
+                        <!-- Attachment cards — ONE bordered tile per file, exactly like the
+                             Media.MultipleUpload widget: thumbnail (or file-type icon), name + size,
+                             and a small round dark-orange remove button on the corner. Clicking the
+                             thumbnail opens the enlarge preview. -->
+                        <div class="cb-ai-attachment-list">
+                            @for (file of attachedFiles; track file) {
+                                <div class="cb-ai-attachment-card" [title]="file.name">
+                                    <button
+                                        type="button"
+                                        class="cb-ai-attachment-card__thumb"
+                                        [title]="attachmentPreviewTitle"
+                                        [attr.aria-label]="attachmentPreviewTitle + ': ' + file.name"
+                                        (click)="openAttachmentPreview(file)">
+                                        @if (attachmentThumbnailUrl(file); as thumbUrl) {
+                                            <img [src]="thumbUrl" [alt]="file.name" loading="lazy" />
+                                        } @else {
+                                            <i [class]="attachmentIcon(file)" aria-hidden="true"></i>
+                                        }
+                                    </button>
+                                    <span class="cb-ai-attachment-card__meta">
+                                        <span class="cb-ai-attachment-card__name">{{ file.name }}</span>
+                                        <span class="cb-ai-attachment-card__size">{{ attachmentSizeLabel(file) }}</span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        class="cb-ai-attachment-card__remove"
+                                        [title]="removeAttachmentTitle"
+                                        [attr.aria-label]="removeAttachmentTitle + ': ' + file.name"
+                                        [disabled]="!dbAvailable"
+                                        (click)="removeAttachment(file)">
+                                        <i class="pi pi-times" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                            }
+                        </div>
                     }
                     <!-- Rasterise switch. It lives INSIDE the attachment row (which wraps) so the
                          clipped bottom of the dialog (.cb-ai-main is overflow-y:hidden) can never
@@ -221,11 +415,11 @@
             <span class="cb-ai-codbi-switch__label">CodBi</span>
             <label
                 class="cb-ai-askall-switch"
-                title="Ask ALL clarification questions in one single round. Off (default) = the AI asks at most 3 questions per round and may ask further questions in later rounds.">
+                [title]="askAllSwitchTitle">
                 <input type="checkbox" [(ngModel)]="askAllQuestions" [disabled]="loading || !dbAvailable" />
                 <span class="cb-ai-askall-switch__slider"></span>
             </label>
-            <span class="cb-ai-askall-switch__label">Ask all</span>
+            <span class="cb-ai-askall-switch__label">{{ askAllSwitchLabel }}</span>
             <label
                 class="cb-ai-askall-switch"
                 title="Use the Bürgerservice field names (technical IDs from the BundID/BayernID/ELSTER element catalog) so auto-fill works without renaming. Off (default) = the AI names fields freely.">
@@ -292,6 +486,75 @@
         </span>
     </ng-template>
 </p-dialog>
+
+<!-- Enlarge preview of an attachment — same idea as the Media.MultipleUpload maximize view: images
+     are shown full size, a PDF is embedded, other file types show their icon, name and size. -->
+@if (attachmentPreviewFile) {
+<p-dialog
+    [visible]="true"
+    (visibleChange)="closeAttachmentPreview()"
+    [modal]="true"
+    [draggable]="false"
+    [resizable]="false"
+    [closeOnEscape]="true"
+    appendTo="body"
+    [baseZIndex]="2147483000"
+    maskStyleClass="cb-ai-attachment-preview-mask"
+    styleClass="cb-ai-attachment-preview-dialog">
+    <ng-template #header>
+        <div class="cb-ai-attachment-preview-header">
+            <img class="cb-ai-attachment-preview-logo" [src]="codbiLogoUrl" alt="CodBi" />
+            <span class="cb-ai-attachment-preview-title" [title]="attachmentPreviewFile?.name">{{ attachmentPreviewFile?.name }}</span>
+            <span class="cb-ai-attachment-preview-size">{{ attachmentSizeLabel(attachmentPreviewFile) }}</span>
+        </div>
+    </ng-template>
+    <div class="cb-ai-attachment-preview-body">
+        @if (attachmentPreviewIsImage) {
+            <img class="cb-ai-attachment-preview-image" [src]="attachmentPreviewUrl" [alt]="attachmentPreviewFile?.name" />
+        } @else if (attachmentPreviewSafeUrl) {
+            <iframe class="cb-ai-attachment-preview-frame" [src]="attachmentPreviewSafeUrl" [title]="attachmentPreviewFile?.name"></iframe>
+        } @else {
+            <div class="cb-ai-attachment-preview-placeholder">
+                <i [class]="attachmentIcon(attachmentPreviewFile)" aria-hidden="true"></i>
+                <span>{{ attachmentPreviewUnavailable }}</span>
+            </div>
+        }
+    </div>
+    <!-- Lightbox controls, like the Media.MultipleUpload single-file view: browse with the arrows
+         (wrapping around), remove the current file and stay in the preview on the next one. -->
+    <div class="cb-ai-attachment-preview-actions">
+        @if (attachedFiles.length > 1) {
+            <button
+                type="button"
+                class="cb-ai-attachment-preview-btn"
+                [title]="attachmentPreviousTitle"
+                [attr.aria-label]="attachmentPreviousTitle"
+                (click)="navigateAttachment(-1)">
+                <i class="pi pi-chevron-left" aria-hidden="true"></i>
+            </button>
+            <span class="cb-ai-attachment-preview-counter" [title]="attachmentPreviewFile?.name">{{ attachmentPreviewIndex + 1 }} / {{ attachedFiles.length }}</span>
+            <button
+                type="button"
+                class="cb-ai-attachment-preview-btn"
+                [title]="attachmentNextTitle"
+                [attr.aria-label]="attachmentNextTitle"
+                (click)="navigateAttachment(1)">
+                <i class="pi pi-chevron-right" aria-hidden="true"></i>
+            </button>
+        }
+        <span class="cb-ai-attachment-preview-spacer"></span>
+        <button
+            type="button"
+            class="cb-ai-attachment-preview-btn cb-ai-attachment-preview-btn--danger"
+            [title]="removeAttachmentTitle"
+            [disabled]="!dbAvailable"
+            (click)="removePreviewAttachment()">
+            <i class="pi pi-trash" aria-hidden="true"></i>
+            <span>{{ attachmentRemoveLabel }}</span>
+        </button>
+    </div>
+</p-dialog>
+}
 
 <!-- Element picker dialog ("Nicht installierte Elemente erstellen"): lists every Formcycle widget,
      workflow node and workflow trigger CodBi knows about, marks which are installed on this system,
@@ -429,6 +692,16 @@
     <div class="cb-ai-toast cb-ai-toast--{{ toastSeverity }}" role="alert" aria-live="assertive">
         <i [class]="toastIconClass" aria-hidden="true"></i>
         <span class="cb-ai-toast__text">{{ toastMessage }}</span>
+        <!-- Copy button: toast texts are diagnostics users forward to support, and a toast is a
+             transient overlay — retyping them from the screen was the only way before. -->
+        <button
+            type="button"
+            class="cb-ai-toast__copy"
+            (click)="copyToast()"
+            [title]="copiedToast ? 'Copied' : 'Copy message'"
+            [attr.aria-label]="copiedToast ? 'Copied' : 'Copy message'">
+            <i [class]="copiedToast ? 'pi pi-check' : 'pi pi-copy'"></i>
+        </button>
         <button
             type="button"
             class="cb-ai-toast__close"
@@ -679,14 +952,14 @@
             class="cb-ai-clarification-header"
             draggable="true"
             (dragstart)="onAllClarificationQuestionsDragStart($event)"
-            title="Drag the header into an email draft (e.g. Outlook) to insert ALL questions">
+            [title]="clarificationDropAllTitle">
             <img class="cb-ai-clarification-logo" [src]="codbiLogoUrl" alt="CodBi" />
             <span class="cb-ai-clarification-title">{{ clarificationTitle }}</span>
             <button
                 type="button"
                 class="cb-ai-clarification-copy"
                 [class.cb-ai-clarification-copy--copied]="clarificationCopiedAll"
-                [title]="clarificationCopiedAll ? 'Copied' : 'Copy ALL questions to the clipboard (like the drag & drop)'"
+                [title]="clarificationCopiedAll ? clarificationCopiedLabel : clarificationCopyAllTitle"
                 aria-label="Copy all questions"
                 (click)="copyAllClarificationQuestions()">
                 <i [class]="clarificationCopiedAll ? 'pi pi-check' : 'pi pi-copy'"></i>
@@ -701,7 +974,7 @@
                     class="cb-ai-clarification-question"
                     draggable="true"
                     (dragstart)="onClarificationQuestionDragStart($event, q)"
-                    title="Drag this question into an email draft (e.g. Outlook) to insert the question text">
+                    [title]="clarificationDropQuestionTitle">
                     <div class="cb-ai-clarification-q-row">
                         <span class="cb-ai-clarification-q">{{ q.question }}</span>
                         <button
@@ -709,40 +982,42 @@
                             class="cb-ai-clarification-copy"
                             [class.cb-ai-clarification-copy--copied]="clarificationCopiedQuestionId === q.id"
                             (click)="copyClarificationQuestion(q)"
-                            [title]="clarificationCopiedQuestionId === q.id ? 'Copied' : 'Copy this question (with its options) so you can paste it into an email'">
+                            [title]="clarificationCopiedQuestionId === q.id ? clarificationCopiedLabel : clarificationCopyQuestionTitle">
                             <i [class]="clarificationCopiedQuestionId === q.id ? 'pi pi-check' : 'pi pi-copy'"></i>
                         </button>
                     </div>
                     @if (q.options && q.options.length > 0) {
                         <div class="cb-ai-clarification-option-area">
-                            @if (q.options.length > 10) {
-                                <input
-                                    type="text"
-                                    class="cb-ai-clarification-option-filter"
-                                    placeholder="Filter options…"
-                                    aria-label="Filter options"
-                                    [ngModel]="clarificationOptionFilter[q.id] || ''"
-                                    (ngModelChange)="setClarificationOptionFilter(q.id, $event)" />
-                            }
-                            <div class="cb-ai-clarification-options">
-                                @for (opt of visibleClarificationOptions(q); track opt) {
-                                    <button
-                                        type="button"
-                                        class="cb-ai-clarification-option"
-                                        [class.cb-ai-clarification-option--selected]="isClarificationOptionSelected(q.id, opt)"
-                                        [attr.title]="q.multiSelect ? 'Select all that apply — click again to deselect' : 'Select one option'"
-                                        (click)="selectClarificationOption(q.id, opt)">
-                                        @if (q.multiSelect) {
-                                            <span class="cb-ai-clarification-option__check" aria-hidden="true"></span>
-                                        } @else {
-                                            <span class="cb-ai-clarification-option__radio" aria-hidden="true"></span>
-                                        }
-                                        {{ opt }}
-                                    </button>
-                                }
-                            </div>
-                            @if (clarificationOptionFilterEmpty(q)) {
-                                <div class="cb-ai-clarification-option-empty">No matching option</div>
+                            @if (q.options.length <= 3 || q.multiSelect) {
+                                <!-- Up to 3 choices, or ANY multi-select: chips, one under the other. -->
+                                <div class="cb-ai-clarification-options cb-ai-clarification-options--chips">
+                                    @for (opt of q.options; track opt) {
+                                        <button
+                                            type="button"
+                                            class="cb-ai-clarification-option"
+                                            [class.cb-ai-clarification-option--selected]="isClarificationOptionSelected(q.id, opt)"
+                                            [attr.title]="q.multiSelect ? clarificationMultiSelectHint : clarificationSingleSelectHint"
+                                            (click)="selectClarificationOption(q.id, opt)">
+                                            @if (q.multiSelect) {
+                                                <span class="cb-ai-clarification-option__check" aria-hidden="true"></span>
+                                            } @else {
+                                                <span class="cb-ai-clarification-option__radio" aria-hidden="true"></span>
+                                            }
+                                            {{ opt }}
+                                        </button>
+                                    }
+                                </div>
+                            } @else {
+                                <!-- More than 3 choices, single-select: a dropdown (filterable above 10 options). -->
+                                <p-select
+                                    styleClass="cb-ai-clarification-select"
+                                    [options]="q.options"
+                                    [filter]="q.options.length > 10"
+                                    [placeholder]="clarificationSelectPlaceholder"
+                                    [ngModel]="clarificationDropdownValue(q)"
+                                    (ngModelChange)="onClarificationDropdownChange(q, $event)"
+                                    appendTo="body">
+                                </p-select>
                             }
                         </div>
                     }
@@ -750,12 +1025,13 @@
             }
         </ol>
         <div class="cb-ai-clarification-answer">
-            <div class="cb-ai-clarification-answer-label">Your answer(s)</div>
+            <div class="cb-ai-clarification-answer-label">{{ clarificationAnswerLabel }}</div>
+            <p class="cb-ai-clarification-mix-hint">{{ clarificationMixHint }}</p>
             <textarea
                 pTextarea
                 rows="4"
                 class="cb-ai-clarification-text"
-                placeholder="Type or dictate your answer(s) here — you can answer all questions at once."
+                [placeholder]="clarificationAnswerPlaceholder"
                 title="Ctrl + Enter to send"
                 [(ngModel)]="clarificationAnswerText"
                 (keydown.control.enter)="onClarificationKeydown($event)">
@@ -772,7 +1048,7 @@
         </div>
         <div class="cb-ai-clarification-actions">
             <p-button
-                label="Send answers"
+                [label]="clarificationSendButton"
                 icon="pi pi-send"
                 (onClick)="submitClarification()"
                 [disabled]="!clarificationReady" />
@@ -921,6 +1197,148 @@
                                 }
                             </div>
                         }
+                        @if (m.role === 'assistant' && m.history) {
+                            <div class="cb-ai-chat-history">
+                                <div class="cb-ai-history-head">
+                                    <span class="cb-ai-history-title">Form & workflow version history</span>
+                                    @if (historySnapshotHint(m.history)) {
+                                        <span class="cb-ai-history-hint">{{ historySnapshotHint(m.history) }}</span>
+                                    }
+                                </div>
+                                @if (m.historyChartId) {
+                                    <div class="cb-ai-chart-wrap">
+                                        <canvas
+                                            [id]="m.historyChartId"
+                                            class="cb-ai-chart-canvas"
+                                            aria-label="Changes per form version"></canvas>
+                                    </div>
+                                }
+                                @for (v of historyVersions(m.history); track $index) {
+                                    <div class="cb-ai-history-version">
+                                        <div class="cb-ai-history-version-head">
+                                            <strong>{{ v.label || ('Version ' + v.version) }}</strong>
+                                            @if (v.previousLabel) {
+                                                <span class="cb-ai-history-meta">gegenüber {{ v.previousLabel }}</span>
+                                            }
+                                            @if (v.publishedAt) {
+                                                <span class="cb-ai-history-meta">{{ v.publishedAt }}</span>
+                                            }
+                                            @if (v.author) {
+                                                <span class="cb-ai-history-meta">von {{ v.author }}</span>
+                                            }
+                                            @if (v.editor && v.editor !== v.author) {
+                                                <span class="cb-ai-history-meta">bearbeitet: {{ v.editor }}</span>
+                                            }
+                                        </div>
+                                        <div class="cb-ai-history-counts">
+                                            <span class="cb-ai-history-chip cb-ai-history-chip--add">+{{ v.changes?.totalAdded ?? 0 }} hinzugefügt</span>
+                                            <span class="cb-ai-history-chip cb-ai-history-chip--del">−{{ v.changes?.totalRemoved ?? 0 }} entfernt</span>
+                                            @if ((v.changes?.totalMoved ?? 0) > 0) {
+                                                <span class="cb-ai-history-chip cb-ai-history-chip--move">↔{{ v.changes?.totalMoved }} verschoben</span>
+                                            }
+                                            <span class="cb-ai-history-chip cb-ai-history-chip--change">~{{ v.changes?.totalChanged ?? 0 }} geändert</span>
+                                            @if (v.changes?.truncated) {
+                                                <span class="cb-ai-history-chip cb-ai-history-chip--muted">gekürzt</span>
+                                            }
+                                        </div>
+                                        @if ((v.changes?.added?.length ?? 0) > 0) {
+                                            <div class="cb-ai-history-group">
+                                                <span class="cb-ai-history-group-title">Hinzugefügt</span>
+                                                @for (c of (v.changes?.added ?? []); track $index) {
+                                                    <div class="cb-ai-history-item">
+                                                        <span class="cb-ai-history-sign cb-ai-history-sign--add">+</span>
+                                                        {{ c.label || c.name }}
+                                                        <span class="cb-ai-history-type">{{ c.type }}</span>
+                                                        <span class="cb-ai-history-path">{{ c.path }}</span>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                        @if ((v.changes?.removed?.length ?? 0) > 0) {
+                                            <div class="cb-ai-history-group">
+                                                <span class="cb-ai-history-group-title">Entfernt</span>
+                                                @for (c of (v.changes?.removed ?? []); track $index) {
+                                                    <div class="cb-ai-history-item">
+                                                        <span class="cb-ai-history-sign cb-ai-history-sign--del">−</span>
+                                                        {{ c.label || c.name }}
+                                                        <span class="cb-ai-history-type">{{ c.type }}</span>
+                                                        <span class="cb-ai-history-path">{{ c.path }}</span>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                        @if ((v.changes?.moved?.length ?? 0) > 0) {
+                                            <div class="cb-ai-history-group">
+                                                <span class="cb-ai-history-group-title">Verschoben</span>
+                                                @for (c of (v.changes?.moved ?? []); track $index) {
+                                                    <div class="cb-ai-history-item">
+                                                        <span class="cb-ai-history-sign cb-ai-history-sign--move">↔</span>
+                                                        {{ c.name }}
+                                                        <span class="cb-ai-history-type">{{ c.type }}</span>
+                                                        <span class="cb-ai-history-path">{{ c.from }} → {{ c.to }}</span>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                        @if ((v.changes?.changed?.length ?? 0) > 0) {
+                                            <div class="cb-ai-history-group">
+                                                <span class="cb-ai-history-group-title">Geändert</span>
+                                                @for (c of (v.changes?.changed ?? []); track $index) {
+                                                    <div class="cb-ai-history-item cb-ai-history-item--changed">
+                                                        <span class="cb-ai-history-sign cb-ai-history-sign--change">~</span>
+                                                        {{ c.label || c.name }}
+                                                        <span class="cb-ai-history-type">{{ c.type }}</span>
+                                                        <span class="cb-ai-history-path">{{ c.path }}</span>
+                                                        @if ((c.fields?.length ?? 0) > 0) {
+                                                            <div class="cb-ai-history-fields">
+                                                                @for (f of (c.fields ?? []); track $index) {
+                                                                    <div class="cb-ai-history-field">
+                                                                        <span class="cb-ai-history-attr">{{ f.attr }}</span>
+                                                                        <span class="cb-ai-history-from">{{ f.fromDisplay ?? f.from ?? '—' }}</span>
+                                                                        <span class="cb-ai-history-arrow">→</span>
+                                                                        <span class="cb-ai-history-to">{{ f.toDisplay ?? f.to ?? '—' }}</span>
+                                                                    </div>
+                                                                }
+                                                            </div>
+                                                        }
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                @if (m.history?.workflow?.note) {
+                                    <div class="cb-ai-history-note">ℹ {{ m.history?.workflow?.note }}</div>
+                                }
+                                @if (historyWorkflowEntries(m.history).length > 0) {
+                                    <div class="cb-ai-history-group">
+                                        <span class="cb-ai-history-group-title">Workflow-Änderungen</span>
+                                        @for (w of historyWorkflowEntries(m.history); track $index) {
+                                            <div class="cb-ai-history-item">
+                                                <span class="cb-ai-history-meta">{{ w.at || w.name }}</span>
+                                                <span class="cb-ai-history-meta">von {{ w.author || '—' }}</span>
+                                                <span class="cb-ai-history-chip cb-ai-history-chip--add">+{{ w.added }}</span>
+                                                <span class="cb-ai-history-chip cb-ai-history-chip--del">−{{ w.removed }}</span>
+                                                <span class="cb-ai-history-chip cb-ai-history-chip--change">~{{ w.changed }}</span>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                @if ((historyWarnings(m.history).length) > 0) {
+                                    <div class="cb-ai-history-warnings">
+                                        @for (w of historyWarnings(m.history); track $index) {
+                                            <div class="cb-ai-history-warning">⚠ {{ w }}</div>
+                                        }
+                                    </div>
+                                }
+                                <ng-container
+                                    [ngTemplateOutlet]="historyGraphTpl"
+                                    [ngTemplateOutletContext]="{ $implicit: m.history, scope: 'chat', kind: 'form' }"></ng-container>
+                                <ng-container
+                                    [ngTemplateOutlet]="historyGraphTpl"
+                                    [ngTemplateOutletContext]="{ $implicit: m.history, scope: 'chat', kind: 'workflow' }"></ng-container>
+                            </div>
+                        }
                         @if (m.options && m.options.length > 0) {
                             <div
                                 class="cb-ai-chat-options"
@@ -988,3 +1406,52 @@
     </div>
 </p-dialog>
 }
+
+<p-dialog
+    #historyDialog
+    [visible]="historyGraphVisible"
+    (visibleChange)="onHistoryGraphVisibleChange($event)"
+    (onShow)="onHistoryGraphShow()"
+    (onHide)="onHistoryGraphHide()"
+    appendTo="body"
+    [modal]="true"
+    [draggable]="false"
+    [resizable]="false"
+    [maximizable]="false"
+    [closeOnEscape]="true"
+    [focusOnShow]="false"
+    [baseZIndex]="2147483200"
+    [style]="historyGraphDialogStyle"
+    maskStyleClass="cb-ai-history-mask"
+    [styleClass]="historyGraphMaximized ? 'cb-ai-history-dialog cb-ai-history-dialog--max' : 'cb-ai-history-dialog'">
+    <ng-template #header>
+        <div class="cb-ai-history-dialog-head">
+            <span class="cb-ai-history-dialog-title">Formular-Entwicklung</span>
+            @if (historyGraphData) {
+                <span class="cb-ai-history-dialog-meta">{{ historySnapshotHint(historyGraphData) }}</span>
+            }
+            <button
+                type="button"
+                class="cb-ai-history-dialog-max"
+                (click)="toggleHistoryGraphMaximized()"
+                [attr.aria-label]="historyGraphMaximized ? 'Restore size' : 'Maximize'"
+                [title]="historyGraphMaximized ? 'Zurücksetzen' : 'Maximieren'">
+                <i
+                    class="pi"
+                    [class.pi-window-maximize]="!historyGraphMaximized"
+                    [class.pi-window-minimize]="historyGraphMaximized"
+                    aria-hidden="true"></i>
+            </button>
+        </div>
+    </ng-template>
+    @if (historyGraphData) {
+        <div class="cb-ai-history-dialog-body">
+            <ng-container
+                [ngTemplateOutlet]="historyGraphTpl"
+                [ngTemplateOutletContext]="{ $implicit: historyGraphData, scope: 'popup', kind: 'form' }"></ng-container>
+            <ng-container
+                [ngTemplateOutlet]="historyGraphTpl"
+                [ngTemplateOutletContext]="{ $implicit: historyGraphData, scope: 'popup', kind: 'workflow' }"></ng-container>
+        </div>
+    }
+</p-dialog>

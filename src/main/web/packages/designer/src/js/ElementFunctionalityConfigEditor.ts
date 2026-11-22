@@ -35,6 +35,12 @@ import { cssValueSummary } from "./CssValueCodec.js";
 import { attachCsvValueTooltip, openCsvGridEditor } from "./CsvGridEditor.js";
 import { openEPBuilder } from "./EPBuilder.js";
 import {
+  FUNC_ATTRIBUTE as VALUE_EDITOR_FUNC_ATTRIBUTE,
+  PARAM_ATTRIBUTE as VALUE_EDITOR_PARAM_ATTRIBUTE,
+  openParameterValueEditorFor,
+  valueFieldTitle,
+} from "./ParameterValueEditor.js";
+import {
   CB_FUNC_ATTRIBUTE,
   type IApplicabilityElement,
   type IDesignerLike,
@@ -1811,7 +1817,19 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
       fragment.appendChild(header);
       for (const name of names) {
         try {
-          fragment.appendChild(this.buildParamRow(element, name, params[name], findParameterSpec(types, name)));
+          fragment.appendChild(
+            this.buildParamRow(
+              element,
+              name,
+              params[name],
+              findParameterSpec(types, name),
+              "",
+              true,
+              undefined,
+              // The dialog header shows the same (original-cased) functionality name as the group header.
+              originalCaseKey(id) || id,
+            ),
+          );
         } catch (x) {
           console.error("[CodBi] Element: could not render parameter", id, name, x);
         }
@@ -1883,7 +1901,16 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
       for (const name of names) {
         try {
           fragment.appendChild(
-            this.buildParamRow(element, name, params[name], findParameterSpec(types, name), "", false, group.defaults),
+            this.buildParamRow(
+              element,
+              name,
+              params[name],
+              findParameterSpec(types, name),
+              "",
+              false,
+              group.defaults,
+              group.functionalityId,
+            ),
           );
         } catch (x) {
           console.error("[CodBi] Element: could not render standard-config parameter", group.functionalityId, name, x);
@@ -1954,7 +1981,16 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
     for (const name of Object.keys(params)) {
       try {
         section.appendChild(
-          this.buildParamRow(element, name, params[name], findParameterSpec(types, name), branch.prefix),
+          this.buildParamRow(
+            element,
+            name,
+            params[name],
+            findParameterSpec(types, name),
+            branch.prefix,
+            true,
+            undefined,
+            selectedId,
+          ),
         );
       } catch (x) {
         console.error("[CodBi] Element: could not render branch parameter", ownerId, branch.key, name, x);
@@ -1991,17 +2027,21 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
    * Builds one parameter row: name + (checkbox | text input) + EP button.
    *
    * @param attributePrefix The branch marker stored in front of the parameter name (`_T_` / `_F_` for a
-   *                        conditional branch, `""` for the regular parameters of the functionality). */
+   *                        conditional branch, `""` for the regular parameters of the functionality).
+   * @param assertFunc      `false` for a STANDARD-CONFIGURATION parameter: only the changed value is
+   *                        written (no `data-cb-func`).
+   * @param configDefaults  The literal values a standard configuration applies — pre-fills the row and
+   *                        defines "unchanged".
+   * @param funcLabel       The functionality the parameter belongs to — shown in the ALT+X dialog header. */
   private buildParamRow(
     element: IItemLike | undefined,
     name: string,
     description: string,
     spec?: IFunctionalityParameterSpec,
     attributePrefix = "",
-    /** `false` for a STANDARD-CONFIGURATION parameter: only the changed value is written (no `data-cb-func`). */
     assertFunc = true,
-    /** The literal values a standard configuration applies — pre-fills the row and defines "unchanged". */
     configDefaults?: Readonly<Record<string, string>>,
+    funcLabel = "",
   ): HTMLElement {
     const row = document.createElement("div");
     row.className = "codbi-func-config__param-row";
@@ -2135,8 +2175,20 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
         textInput.className =
           dateType === null ? "codbi-func-config__value" : "codbi-func-config__value codbi-func-config__date";
         textInput.style.flex = "1";
+        // The ALT+X large value editor navigates the parameter fields in their VISUAL order, so every
+        // text input remembers the functionality and the parameter it edits (see ParameterValueEditor).
+        textInput.setAttribute(VALUE_EDITOR_PARAM_ATTRIBUTE, name);
+        textInput.setAttribute(VALUE_EDITOR_FUNC_ATTRIBUTE, funcLabel);
+        // Hovering the value field shows its WHOLE content (a narrow input only shows a fraction of a
+        // long value) plus the two shortcuts it supports (ALT+X / ALT+E).
+        textInput.title = valueFieldTitle(name, value);
         textInput.addEventListener("change", () => {
-          write(textInput?.value ?? "");
+          const next = textInput?.value ?? "";
+          write(next);
+          // The tooltip always carries the WHOLE (current) value, not the one from the last render.
+          if (textInput) {
+            textInput.title = valueFieldTitle(name, next);
+          }
           // If the text is emptied (e.g. all characters removed), revert to the ORIGINAL control.
           revertIfEmpty();
         });
@@ -2146,6 +2198,13 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
             event.stopPropagation();
             this.openBuilder(textInput as HTMLInputElement, write, revertIfEmpty, revertToOriginal);
           }
+          // ALT+X opens the large, wrapping value dialog for this parameter (and lets Tab jump to the
+          // next parameter field inside that dialog).
+          if (event.altKey && event.key.toLowerCase() === "x") {
+            event.preventDefault();
+            event.stopPropagation();
+            this.openValueEditor(textInput as HTMLInputElement);
+          }
           if (event.key === "Enter") {
             event.preventDefault();
             textInput?.blur();
@@ -2154,6 +2213,8 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
         cell.insertBefore(textInput, epButton);
       }
       textInput.value = value;
+      // Keep the tooltip in sync with the value the row currently shows (it carries the WHOLE value).
+      textInput.title = valueFieldTitle(name, value);
     };
 
     const showCheckbox = (): void => {
@@ -2397,6 +2458,17 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
 
     row.append(label, cell);
     return row;
+  }
+
+  /**
+   * Opens the ALT+X large value editor for one parameter text input of this panel.
+   *
+   * The dialog starts at `input` and can Tab through the OTHER parameter inputs of the panel (see
+   * {@link openParameterValueEditorFor }).
+   *
+   * @param input The parameter input the dialog shall show first. */
+  private openValueEditor(input: HTMLInputElement): void {
+    openParameterValueEditorFor(input, this.paramsHost);
   }
 
   /** Opens the EP builder / flat listing for one parameter value input and applies the result. */

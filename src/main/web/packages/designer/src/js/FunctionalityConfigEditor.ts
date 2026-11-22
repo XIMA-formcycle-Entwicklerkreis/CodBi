@@ -25,6 +25,12 @@ import { attachCsvValueTooltip, openCsvGridEditor } from "./CsvGridEditor.js";
 import { openEPBuilder } from "./EPBuilder.js";
 import { containedElementItem, syncSelectedFunctionalityChild } from "./FunctionalityChildItems.js";
 import { ensureCodbiBranding } from "./MirrorSelect.js";
+import {
+  FUNC_ATTRIBUTE as VALUE_EDITOR_FUNC_ATTRIBUTE,
+  PARAM_ATTRIBUTE as VALUE_EDITOR_PARAM_ATTRIBUTE,
+  openParameterValueEditorFor,
+  valueFieldTitle,
+} from "./ParameterValueEditor.js";
 import { i18n as i18nTyped, localizedFunctionalitySummary, localizedParameterDescription } from "./i18n.js";
 // #endregion Imports
 
@@ -1129,7 +1135,7 @@ export class FunctionalityConfigEditor extends Editors.BaseEditor<typeof Functio
       fragment.appendChild(header);
       for (const name of names) {
         try {
-          fragment.appendChild(this.buildParamRow(name, params[name], findParameterSpec(types, name)));
+          fragment.appendChild(this.buildParamRow(name, params[name], findParameterSpec(types, name), "", id));
         } catch (x) {
           console.error("[CodBi] Functionality: could not render parameter", id, name, x);
         }
@@ -1205,7 +1211,9 @@ export class FunctionalityConfigEditor extends Editors.BaseEditor<typeof Functio
     const types = functionalityParameterTypes(selectedId);
     for (const name of Object.keys(params)) {
       try {
-        section.appendChild(this.buildParamRow(name, params[name], findParameterSpec(types, name), branch.prefix));
+        section.appendChild(
+          this.buildParamRow(name, params[name], findParameterSpec(types, name), branch.prefix, selectedId),
+        );
       } catch (x) {
         console.error("[CodBi] Functionality: could not render branch parameter", ownerId, branch.key, name, x);
       }
@@ -1239,12 +1247,14 @@ export class FunctionalityConfigEditor extends Editors.BaseEditor<typeof Functio
    * Builds one parameter row: name + (checkbox | text input) + EP button.
    *
    * @param attributePrefix The branch marker stored in front of the parameter name (`_T_` / `_F_` for a
-   *                        conditional branch, `""` for the regular parameters of the functionality). */
+   *                        conditional branch, `""` for the regular parameters of the functionality).
+   * @param funcLabel       The functionality the parameter belongs to — shown in the ALT+X dialog header. */
   private buildParamRow(
     name: string,
     description: string,
     spec?: IFunctionalityParameterSpec,
     attributePrefix = "",
+    funcLabel = "",
   ): HTMLElement {
     const row = document.createElement("div");
     row.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0;";
@@ -1326,11 +1336,20 @@ export class FunctionalityConfigEditor extends Editors.BaseEditor<typeof Functio
         }
         textInput.className = "codbi-func-config__value";
         textInput.style.flex = "1";
-        // Hovering the value field reveals the ALT+E EP-manager shortcut (the "ƒ" button to its right
-        // opens the same editor), mirroring the hint on the CodBi marker badge's parameter rows.
-        textInput.title = `${name} — ${i18n("designer.widget.functionality.altE")}`;
+        // The ALT+X large value editor navigates the parameter fields in their VISUAL order, so every
+        // text input remembers the functionality and the parameter it edits (see ParameterValueEditor).
+        textInput.setAttribute(VALUE_EDITOR_PARAM_ATTRIBUTE, name);
+        textInput.setAttribute(VALUE_EDITOR_FUNC_ATTRIBUTE, funcLabel);
+        // Hovering the value field shows its WHOLE content (the visible part of a narrow input is only
+        // a fraction of a long value) plus the two shortcuts it supports (ALT+X / ALT+E).
+        textInput.title = valueFieldTitle(name, value);
         textInput.addEventListener("change", () => {
-          write(textInput?.value ?? "");
+          const next = textInput?.value ?? "";
+          write(next);
+          // The tooltip always carries the WHOLE (current) value, not the one from the last render.
+          if (textInput) {
+            textInput.title = valueFieldTitle(name, next);
+          }
           // If the text is emptied (e.g. all characters removed), revert to the ORIGINAL control —
           // the checkbox for a boolean, the select for an enum, the CSV grid-editor for a csv param.
           revertIfEmpty();
@@ -1341,6 +1360,13 @@ export class FunctionalityConfigEditor extends Editors.BaseEditor<typeof Functio
             event.stopPropagation();
             this.openBuilder(textInput as HTMLInputElement, write, revertIfEmpty, revertToOriginal);
           }
+          // ALT+X opens the large, wrapping value dialog for this parameter (and lets Tab jump to the
+          // next parameter field inside that dialog).
+          if (event.altKey && event.key.toLowerCase() === "x") {
+            event.preventDefault();
+            event.stopPropagation();
+            this.openValueEditor(textInput as HTMLInputElement);
+          }
           if (event.key === "Enter") {
             event.preventDefault();
             textInput?.blur();
@@ -1349,6 +1375,8 @@ export class FunctionalityConfigEditor extends Editors.BaseEditor<typeof Functio
         cell.insertBefore(textInput, epButton);
       }
       textInput.value = value;
+      // Keep the tooltip in sync with the value the row currently shows (it carries the WHOLE value).
+      textInput.title = valueFieldTitle(name, value);
     };
 
     const showCheckbox = (): void => {
@@ -1587,6 +1615,17 @@ export class FunctionalityConfigEditor extends Editors.BaseEditor<typeof Functio
 
     row.append(label, cell);
     return row;
+  }
+
+  /**
+   * Opens the ALT+X large value editor for one parameter text input of this panel.
+   *
+   * The dialog starts at `input` and can Tab through the OTHER parameter inputs of the panel (see
+   * {@link openParameterValueEditorFor }).
+   *
+   * @param input The parameter input the dialog shall show first. */
+  private openValueEditor(input: HTMLInputElement): void {
+    openParameterValueEditorFor(input, this.paramsHost);
   }
 
   /** Opens the EP builder / flat listing for one parameter value input and applies the result. */

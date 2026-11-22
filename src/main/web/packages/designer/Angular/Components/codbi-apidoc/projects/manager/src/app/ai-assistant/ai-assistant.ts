@@ -8,7 +8,9 @@ import {
   ViewChild,
   ViewEncapsulation,
 } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
 import { FormsModule } from "@angular/forms";
+import { DomSanitizer, type SafeResourceUrl } from "@angular/platform-browser";
 import { Button } from "primeng/button";
 import { Dialog } from "primeng/dialog";
 import { ProgressSpinner } from "primeng/progressspinner";
@@ -584,6 +586,186 @@ interface ChatRunOptions {
   chatHistory: Array<{ user: string; assistant: string }>;
 }
 
+/** One changed attribute of a form element / workflow element. */
+interface HistoryFieldDelta {
+  attr?: string;
+  from?: string | null;
+  to?: string | null;
+  /** Human-readable summaries (diff table) — preferred over the raw values. */
+  fromDisplay?: string | null;
+  toDisplay?: string | null;
+}
+
+/** One added/removed/changed element in a version delta. */
+interface HistoryChangeEntry {
+  path?: string;
+  name?: string;
+  label?: string;
+  type?: string;
+  fields?: HistoryFieldDelta[];
+}
+
+/** One moved element in a version delta. */
+interface HistoryMoveEntry {
+  name?: string;
+  type?: string;
+  from?: string;
+  to?: string;
+}
+
+/** The delta of one form version. */
+interface HistoryChanges {
+  added?: HistoryChangeEntry[];
+  removed?: HistoryChangeEntry[];
+  moved?: HistoryMoveEntry[];
+  changed?: HistoryChangeEntry[];
+  totalAdded?: number;
+  totalRemoved?: number;
+  totalMoved?: number;
+  totalChanged?: number;
+  truncated?: boolean;
+  detailDropped?: boolean;
+}
+
+/** One compared form snapshot (a save backup or an explicit version) with attribution and delta. */
+interface HistoryVersionEntry {
+  label?: string;
+  source?: string;
+  version?: number | null;
+  previousVersion?: number;
+  previousLabel?: string;
+  publishedAt?: string | null;
+  author?: string | null;
+  editor?: string | null;
+  modifiedAt?: string | null;
+  changes?: HistoryChanges;
+}
+
+/** One row of the version timeline chart. */
+interface HistoryTimelineEntry {
+  label?: string;
+  source?: string;
+  version?: number | null;
+  date?: string | null;
+  author?: string | null;
+  added?: number;
+  removed?: number;
+  moved?: number;
+  changed?: number;
+}
+
+/** One changed attribute of an element event. */
+interface HistoryNodeEventField {
+  attr?: string;
+  from?: string | null;
+  to?: string | null;
+  /** Human-readable summaries (diff table) — preferred over the raw values. */
+  fromDisplay?: string | null;
+  toDisplay?: string | null;
+}
+
+/** One change event of a single element (who changed what when). */
+interface HistoryNodeEvent {
+  snapshot?: string;
+  at?: string | null;
+  author?: string | null;
+  action?: string;
+  fields?: HistoryNodeEventField[];
+  from?: string;
+  to?: string;
+}
+
+/** The snapshot in which an element first appeared in the compared range. */
+interface HistoryNodeCreated {
+  snapshot?: string;
+  at?: string | null;
+  author?: string | null;
+}
+
+/** One node of the form/workflow structure diagram. */
+interface HistoryDiagramNode {
+  depth?: number;
+  label?: string;
+  kind?: string;
+  name?: string | null;
+  path?: string;
+  type?: string;
+  /** Index of this node's parent in the same node array (absent for a root). */
+  parent?: number | null;
+  /** Per-element change events (who changed which attribute when). */
+  events?: HistoryNodeEvent[];
+  /** Where the element was created (null when it predates the compared range). */
+  created?: HistoryNodeCreated | null;
+  /** True for a REMOVED element, rendered as a faded ghost node. */
+  removed?: boolean;
+}
+
+/** A laid-out diagram box (x/y is the vertical CENTER of the box). */
+interface HistoryDiagramBox {
+  x: number;
+  y: number;
+  label: string;
+  /** Stable key for expand/scroll state (technical name, path or index). */
+  key: string;
+  /** Index in the source node array. */
+  index: number;
+  node: HistoryDiagramNode;
+  events: HistoryNodeEvent[];
+  created: HistoryNodeCreated | null;
+  /** Indices of descendant nodes that carry change events. */
+  changedDescendants: number[];
+}
+
+/** One SVG path of a laid-out diagram. */
+interface HistoryDiagramLink {
+  d: string;
+}
+
+/** A laid-out diagram ready for the SVG template. */
+interface HistoryDiagramLayout {
+  boxes: HistoryDiagramBox[];
+  links: HistoryDiagramLink[];
+  width: number;
+  height: number;
+}
+
+const EMPTY_DIAGRAM_LAYOUT: HistoryDiagramLayout = {
+  boxes: [],
+  links: [],
+  width: 120,
+  height: 40,
+};
+
+/** Structured FORMCYCLE version history attached to a chat answer. */
+interface HistoryReport {
+  kind?: string;
+  snapshotCounts?: {
+    formVersions?: number;
+    saveBackups?: number;
+    snapshots?: number;
+    comparisonPossible?: boolean;
+  };
+  timeline?: HistoryTimelineEntry[];
+  versions?: HistoryVersionEntry[];
+  summary?: {
+    versionsInRange?: number;
+    added?: number;
+    removed?: number;
+    moved?: number;
+    changed?: number;
+    mostChanged?: Array<{ name?: string; changes?: number }>;
+  };
+  diagram?: { type?: string; title?: string; nodes?: HistoryDiagramNode[] };
+  workflow?: {
+    available?: boolean;
+    backupsAvailable?: number;
+    note?: string;
+    history?: Array<Record<string, unknown>>;
+    diagram?: { type?: string; nodes?: HistoryDiagramNode[] };
+  };
+  warnings?: string[];
+}
+
 /** One bubble in the Form Assistant Chat. `view` selects the per-bubble rendering — it defaults to
  *  Markdown, so AI answers are shown formatted; the user can switch a bubble to raw plain text.
  *  When the answer carries structured statistics (e.g. the Matomo summary) they are rendered as
@@ -611,6 +793,10 @@ interface ChatMessage {
   trendChartId?: string;
   /** Canvas id of the single-day chart (present when matomoStats is attached). */
   dayChartId?: string;
+  /** FORMCYCLE form/workflow version history attached to this answer — rendered as a report. */
+  history?: HistoryReport | null;
+  /** Canvas id of the "changes per version" timeline chart (present when history is attached). */
+  historyChartId?: string;
 }
 
 /** Chart.js types offered by the statistics-card toolbar. */
@@ -630,7 +816,7 @@ type StatsChartType = "bar" | "line" | "doughnut";
 @Component({
   selector: "cb-ai-assistant",
   standalone: true,
-  imports: [FormsModule, Dialog, Select, Textarea, Button, ProgressSpinner, AiAssistantLog],
+  imports: [FormsModule, NgTemplateOutlet, Dialog, Select, Textarea, Button, ProgressSpinner, AiAssistantLog],
   templateUrl: "./ai-assistant.html",
   styleUrl: "./ai-assistant.scss",
   encapsulation: ViewEncapsulation.None,
@@ -655,6 +841,8 @@ export class AiAssistant implements OnInit, OnDestroy {
   toastMessage: string | null = null;
   /** Severity of the current toast — controls the icon and accent color. */
   toastSeverity: "error" | "success" | "info" = "error";
+  /** True for ~1.6 s after the toast text was copied — the copy button then shows a check mark. */
+  copiedToast = false;
   /** Whether the CodBi prompt database is reachable. When false, the assistant inputs are
    *  disabled (but still visible) because there are no DB prompts to send to the AI. */
   dbAvailable = true;
@@ -714,7 +902,12 @@ export class AiAssistant implements OnInit, OnDestroy {
   lastCurrency = "";
   /** Accumulated session cost per currency — models may be priced in different currencies. */
   sessionCostByCurrency = new Map<string, number>();
-  attachedFile: File | null = null;
+  /** Files attached to the current prompt (multiple attachments are supported). */
+  attachedFiles: File[] = [];
+  /** Object URLs for the attachment thumbnails/lightbox, keyed by the File (revoked on remove). */
+  private attachmentObjectUrls = new Map<File, string>();
+  /** The file currently shown in the enlarge preview (null while the preview is closed). */
+  attachmentPreviewFile: File | null = null;
   // Multi-round clarification: the questions the AI asked and the answers the user gave. The
   // history is sent back to the backend on every phase-2 re-run so the AI can ask again or proceed.
   clarificationHistory: ClarificationTurn[] = [];
@@ -831,6 +1024,10 @@ export class AiAssistant implements OnInit, OnDestroy {
 
   /** Reference to the embedded change-log panel (unfolds to the right of the assistant content). */
   @ViewChild("logPanel") logPanel?: AiAssistantLog;
+  /** The main dialog — used to toggle maximize/restore when PrimeNG's own click is swallowed. */
+  @ViewChild("assistantDialog") assistantDialog?: Dialog;
+  /** The version-history graph popup — its `maskVisible` flag is cleared on close (see below). */
+  @ViewChild("historyDialog") historyDialogRef?: Dialog;
 
   private readonly openHandler = (): void => {
     // ALT+A toggles the assistant: close it when it is already open, otherwise open it. Only
@@ -854,6 +1051,12 @@ export class AiAssistant implements OnInit, OnDestroy {
    *  chat and leaves the assistant dialog alone. */
   private readonly escapeHandler = (event: KeyboardEvent): void => {
     if (event.key !== "Escape") return;
+    // The attachment preview is the top-most surface: ESC closes it first, leaving the assistant
+    // dialog (and the attachments) untouched.
+    if (this.attachmentPreviewFile) {
+      this.closeAttachmentPreview();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     // While the find bar of the local-element code panel is open, ESC closes that bar first
     // (instead of the dialog) — the focus leaves the input, so this early branch catches it.
@@ -1024,6 +1227,34 @@ export class AiAssistant implements OnInit, OnDestroy {
   private readonly chatCharts = new Map<string, Chart>();
   /** Monotonic counter for generating unique chart canvas ids. */
   private chatChartSeq = 0;
+  /** Layout caches for the SVG structure/workflow diagrams (keyed by the history report object). */
+  private readonly historyTreeLayouts = new WeakMap<HistoryReport, HistoryDiagramLayout>();
+  private readonly historyFlowLayouts = new WeakMap<HistoryReport, HistoryDiagramLayout>();
+  /** Diagram box metrics shared by the layout and the template. */
+  readonly historyDiagramBoxWidth = 170;
+  readonly historyDiagramBoxHeight = 30;
+  /** Key of the element whose change details are open in the graph (shared by chat + popup). */
+  expandedHistoryNode: string | null = null;
+  /** Whether the maximized graph popup is open, and the report it shows. */
+  historyGraphVisible = false;
+  historyGraphData: HistoryReport | null = null;
+  /** Our OWN maximize state — PrimeNG's maximizable depends on an animation lifecycle that does not
+   *  run in this embedded context (its `container` stays undefined), so we size the dialog directly. */
+  historyGraphMaximized = false;
+
+  /** Dialog size for the current maximize state (CSS transition animates the change). */
+  get historyGraphDialogStyle(): Record<string, string> {
+    return this.historyGraphMaximized ? { width: "100vw", height: "100vh" } : { width: "92vw", height: "88vh" };
+  }
+
+  /** Toggles between the normal popup size and full screen. */
+  toggleHistoryGraphMaximized(): void {
+    this.historyGraphMaximized = !this.historyGraphMaximized;
+    console.info("[CodBi][history-graph] DIAG maximize toggled", {
+      maximized: this.historyGraphMaximized,
+    });
+    this.cdr.markForCheck();
+  }
   /** Chart type the user selected per statistics bubble (keyed by the message's primary chart id). */
   private readonly chatChartTypes = new Map<string, StatsChartType>();
   /** Cache of rendered Markdown (keyed by message text) so unchanged bubbles are not re-parsed on
@@ -1071,7 +1302,10 @@ export class AiAssistant implements OnInit, OnDestroy {
   private static readonly CHAT_SESSION_KEY = "codbi-chat-session";
   // #endregion Form chat popup
 
-  constructor(private readonly cdr: ChangeDetectorRef) {}
+  constructor(
+    private readonly cdr: ChangeDetectorRef,
+    private readonly sanitizer: DomSanitizer,
+  ) {}
 
   /** Opens the Prompt Manager dialog (only available to users allowed to sync). */
   openPromptManager(): void {
@@ -1735,6 +1969,14 @@ export class AiAssistant implements OnInit, OnDestroy {
     void this.ensureElementsLoaded();
     document.addEventListener("codbi:ai-assistant:open", this.openHandler);
     document.addEventListener("codbi:ai-assistant:speech", this.speechHandler);
+    // DIAGNOSTIC: log every physical click on the graph's maximize button in the CAPTURE phase, so
+    // a click that is swallowed before reaching Angular's handler is still visible in the console.
+    document.addEventListener("click", this.historyGraphClickProbe, true);
+    // Bubble-phase twin: if the capture log appears but this one does not, an ancestor called
+    // stopPropagation() and the Angular (click) handler never ran.
+    document.addEventListener("click", this.historyGraphClickBubbleProbe);
+    // DIAGNOSTIC build marker: confirms the deployed cb-manager.js actually contains the probes.
+    console.info("[CodBi][history-graph] DIAG diagnostics active — build 2026-11-22T15:12Z");
     // ESC closes the assistant dialog / chat popup (see escapeHandler for the full behaviour).
     document.addEventListener("keydown", this.escapeHandler);
     // Ctrl+F / Strg+F (and F3 / Ctrl+G) find inside the local-element review code panel: the native
@@ -1813,8 +2055,13 @@ export class AiAssistant implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    // A body-appended graph popup must not outlive the component (it would keep a modal mask over
+    // the designer and slow scrolling down).
+    this.closeHistoryGraph();
     document.removeEventListener("codbi:ai-assistant:open", this.openHandler);
     document.removeEventListener("codbi:ai-assistant:speech", this.speechHandler);
+    document.removeEventListener("click", this.historyGraphClickProbe, true);
+    document.removeEventListener("click", this.historyGraphClickBubbleProbe);
     document.removeEventListener("keydown", this.escapeHandler);
     document.removeEventListener("keydown", this.localElementFindKeyHandler);
     window.removeEventListener("beforeunload", this.beforeUnloadHandler);
@@ -1826,6 +2073,8 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.chatDragCleanup?.();
     this.chatDragCleanup = null;
     this.endLogResize();
+    this.removeMaximizeRestoreFallback();
+    this.releaseAttachmentUrls();
   }
   // #endregion Lifecycle
 
@@ -1929,6 +2178,52 @@ export class AiAssistant implements OnInit, OnDestroy {
    *  dialog maximized — not just a close-while-maximized. */
   onDialogMaximize(event: { maximized: boolean }): void {
     this.persistMaximized(event.maximized);
+    // In the maximized state PrimeNG v20's header buttons can lose their click handling (the
+    // restore icon then does nothing). Install a capture-phase fallback that toggles the dialog
+    // through the Dialog instance itself; it is removed again on restore.
+    if (event.maximized) {
+      this.installMaximizeRestoreFallback();
+    } else {
+      this.removeMaximizeRestoreFallback();
+      // Restored: re-place the dialog at its remembered floating position, so it is immediately
+      // movable again (PrimeNG only drops the fullscreen class and leaves the layout to CSS).
+      setTimeout(() => applyDialogPosition(AiAssistant.DIALOG_STYLE_CLASS, this.dialogPosition), 0);
+    }
+  }
+
+  /** Cleanup of the capture-phase maximize/restore fallback listener (see onDialogMaximize). */
+  private maximizeRestoreCleanup: (() => void) | null = null;
+
+  /**
+   * Makes the restore (minimize) click work even when PrimeNG's own `(onClick)` is swallowed in the
+   * maximized state. A capture-phase listener on the dialog host intercepts clicks on the maximize
+   * button before Angular's handler, stops it and toggles the dialog directly — so exactly ONE
+   * toggle happens, never two.
+   */
+  private installMaximizeRestoreFallback(): void {
+    this.removeMaximizeRestoreFallback();
+
+    const el = document.querySelector<HTMLElement>(`.${AiAssistant.DIALOG_STYLE_CLASS}`);
+
+    if (!el) return;
+
+    const onClick = (event: Event): void => {
+      const target = event.target as HTMLElement | null;
+
+      if (!target?.closest(".p-dialog-maximize-button")) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      this.assistantDialog?.maximize();
+    };
+
+    el.addEventListener("click", onClick, true);
+    this.maximizeRestoreCleanup = () => el.removeEventListener("click", onClick, true);
+  }
+
+  private removeMaximizeRestoreFallback(): void {
+    this.maximizeRestoreCleanup?.();
+    this.maximizeRestoreCleanup = null;
   }
 
   /** Persists the current maximized state, so a dialog closed or reloaded while maximized reopens
@@ -2157,7 +2452,7 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.lastOpenedAt = Date.now();
     this.resultText = null;
     this.errorText = null;
-    this.attachedFile = null;
+    this.clearAttachment();
     // Always recover from a stuck busy state so the ALT+A hotkey can reopen the dialog even after
     // an inference that closed it without a page reload.
     this.loading = false;
@@ -2385,6 +2680,258 @@ export class AiAssistant implements OnInit, OnDestroy {
         return "Niet-geïnstalleerde elementen maken";
       default:
         return "Create non-installed elements";
+    }
+  }
+
+  /** Localized label for the "Ask all" clarification switch. */
+  get askAllSwitchLabel(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Alle Fragen";
+      case "it":
+        return "Tutte le domande";
+      case "nl":
+        return "Alle vragen";
+      default:
+        return "Ask all";
+    }
+  }
+
+  /** Localized tooltip for the "Ask all" clarification switch. */
+  get askAllSwitchTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Alle Rückfragen in einer einzigen Runde stellen. Aus (Standard) = die KI stellt höchstens 3 Fragen pro Runde und kann später weitere Fragen stellen.";
+      case "it":
+        return "Poni tutte le domande di chiarimento in un'unica tornata. Disattivato (predefinito) = l'IA pone al massimo 3 domande per tornata e può chiederne altre in seguito.";
+      case "nl":
+        return "Stel alle verduidelijkingsvragen in één enkele ronde. Uit (standaard) = de AI stelt maximaal 3 vragen per ronde en kan later meer vragen stellen.";
+      default:
+        return "Ask ALL clarification questions in one single round. Off (default) = the AI asks at most 3 questions per round and may ask further questions in later rounds.";
+    }
+  }
+
+  /** Toast text shown after a single clarification question was copied. */
+  get questionCopiedToast(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Frage in die Zwischenablage kopiert";
+      case "it":
+        return "Domanda copiata negli appunti";
+      case "nl":
+        return "Vraag naar het klembord gekopieerd";
+      default:
+        return "Question copied to clipboard";
+    }
+  }
+
+  /** Toast text shown after all clarification questions were copied. */
+  get allQuestionsCopiedToast(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Alle Fragen in die Zwischenablage kopiert";
+      case "it":
+        return "Tutte le domande copiate negli appunti";
+      case "nl":
+        return "Alle vragen naar het klembord gekopieerd";
+      default:
+        return "All questions copied to clipboard";
+    }
+  }
+
+  /** Fallback window.prompt title when the Clipboard API is unavailable (single question). */
+  get copyQuestionPromptTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Diese Frage kopieren";
+      case "it":
+        return "Copia questa domanda";
+      case "nl":
+        return "Deze vraag kopiëren";
+      default:
+        return "Copy this question";
+    }
+  }
+
+  /** Fallback window.prompt title when the Clipboard API is unavailable (all questions). */
+  get copyQuestionsPromptTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Die Fragen kopieren";
+      case "it":
+        return "Copia le domande";
+      case "nl":
+        return "De vragen kopiëren";
+      default:
+        return "Copy the questions";
+    }
+  }
+
+  /** Localized label above the free-text answer field of the clarification dialog. */
+  get clarificationAnswerLabel(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Ihre Antwort(en)";
+      case "it":
+        return "Le tue risposte";
+      case "nl":
+        return "Uw antwoord(en)";
+      default:
+        return "Your answer(s)";
+    }
+  }
+
+  /** Localized placeholder of the free-text answer field. */
+  get clarificationAnswerPlaceholder(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Antwort(en) hier eintippen oder diktieren — Sie können alle Fragen auf einmal beantworten.";
+      case "it":
+        return "Digita o detta le tue risposte qui — puoi rispondere a tutte le domande in una volta.";
+      case "nl":
+        return "Typ of dicteer hier uw antwoord(en) — u kunt alle vragen in één keer beantwoorden.";
+      default:
+        return "Type or dictate your answer(s) here — you can answer all questions at once.";
+    }
+  }
+
+  /** Localized hint explaining that selections and free text can be mixed. */
+  get clarificationMixHint(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Sie können die Optionen oben auswählen und/oder Ihre Entscheidung als Text eingeben (auch gemischt, z. B. „Alle Felder zu XY: erste Option“). Bleibt etwas offen, fragt die KI gezielt nach.";
+      case "it":
+        return "Puoi selezionare le opzioni sopra e/o digitare la tua decisione come testo (anche misto, ad es. «Tutti i campi su XY: prima opzione»). Se qualcosa resta aperto, l'IA te lo chiederà di nuovo.";
+      case "nl":
+        return "U kunt hierboven opties selecteren en/of uw beslissing als tekst typen (ook gemengd, bijv. „Alle velden over XY: eerste optie”). Blijft er iets open, dan vraagt de AI daar gericht naar.";
+      default:
+        return 'You can select the options above and/or type your decision as text (also mixed, e.g. "All fields about XY: first option"). Anything left open will be asked again by the AI.';
+    }
+  }
+
+  /** Localized label of the submit button in the clarification dialog. */
+  get clarificationSendButton(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Antworten senden";
+      case "it":
+        return "Invia risposte";
+      case "nl":
+        return "Antwoorden verzenden";
+      default:
+        return "Send answers";
+    }
+  }
+
+  /** Localized placeholder of the >3-options dropdown. */
+  get clarificationSelectPlaceholder(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Option auswählen…";
+      case "it":
+        return "Seleziona un'opzione…";
+      case "nl":
+        return "Optie selecteren…";
+      default:
+        return "Select an option…";
+    }
+  }
+
+  /** Localized tooltip for a multi-select clarification option. */
+  get clarificationMultiSelectHint(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Alle zutreffenden auswählen — erneut klicken zum Abwählen";
+      case "it":
+        return "Seleziona tutte le opzioni applicabili — clicca di nuovo per deselezionare";
+      case "nl":
+        return "Selecteer alle toepasselijke opties — klik opnieuw om te deselecteren";
+      default:
+        return "Select all that apply — click again to deselect";
+    }
+  }
+
+  /** Localized tooltip for a single-select clarification option. */
+  get clarificationSingleSelectHint(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Eine Option auswählen";
+      case "it":
+        return "Seleziona un'opzione";
+      case "nl":
+        return "Selecteer één optie";
+      default:
+        return "Select one option";
+    }
+  }
+
+  /** Localized tooltip for the clarification header drag handle. */
+  get clarificationDropAllTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Kopfzeile in einen E-Mail-Entwurf (z. B. Outlook) ziehen, um ALLE Fragen einzufügen";
+      case "it":
+        return "Trascina l'intestazione in una bozza e-mail (ad es. Outlook) per inserire TUTTE le domande";
+      case "nl":
+        return "Sleep de koptekst naar een e-mailconcept (bijv. Outlook) om ALLE vragen in te voegen";
+      default:
+        return "Drag the header into an email draft (e.g. Outlook) to insert ALL questions";
+    }
+  }
+
+  /** Localized tooltip for dragging a single clarification question. */
+  get clarificationDropQuestionTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Diese Frage in einen E-Mail-Entwurf (z. B. Outlook) ziehen, um den Fragetext einzufügen";
+      case "it":
+        return "Trascina questa domanda in una bozza e-mail (ad es. Outlook) per inserire il testo della domanda";
+      case "nl":
+        return "Sleep deze vraag naar een e-mailconcept (bijv. Outlook) om de vraagtekst in te voegen";
+      default:
+        return "Drag this question into an email draft (e.g. Outlook) to insert the question text";
+    }
+  }
+
+  /** Localized title of the "copy all questions" button (not yet copied). */
+  get clarificationCopyAllTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "ALLE Fragen in die Zwischenablage kopieren (wie Drag & Drop)";
+      case "it":
+        return "Copia TUTTE le domande negli appunti (come il drag & drop)";
+      case "nl":
+        return "ALLE vragen naar het klembord kopiëren (zoals slepen en neerzetten)";
+      default:
+        return "Copy ALL questions to the clipboard (like the drag & drop)";
+    }
+  }
+
+  /** Localized title of the "copy this question" button (not yet copied). */
+  get clarificationCopyQuestionTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Diese Frage (mit ihren Optionen) kopieren, um sie in eine E-Mail einzufügen";
+      case "it":
+        return "Copia questa domanda (con le sue opzioni) per incollarla in un'e-mail";
+      case "nl":
+        return "Deze vraag (met opties) kopiëren om in een e-mail te plakken";
+      default:
+        return "Copy this question (with its options) so you can paste it into an email";
+    }
+  }
+
+  /** Localized "copied" state label for the copy buttons. */
+  get clarificationCopiedLabel(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Kopiert";
+      case "it":
+        return "Copiato";
+      case "nl":
+        return "Gekopieerd";
+      default:
+        return "Copied";
     }
   }
 
@@ -2816,6 +3363,9 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.dialogHidden = true;
     this.dialogDismissed = true;
     this.applyDialogHidden(true);
+    // The maximized graph lives in its own body-appended dialog; close it with the chat so it can
+    // never stay open (and keep a modal mask over the designer) after the chat is hidden.
+    this.closeHistoryGraph();
     // Remember the maximized state so a dialog closed while maximized reopens maximized.
     this.persistMaximized();
     this.cdr.markForCheck();
@@ -2902,6 +3452,12 @@ export class AiAssistant implements OnInit, OnDestroy {
     "image/*",
     "application/pdf",
   ].join(",");
+
+  /** Upper bound of files that may be attached to one prompt (keeps the request size sane). */
+  private static readonly MAX_ATTACHMENTS = 10;
+
+  /** Per-file size limit (matches the single-attachment limit used before). */
+  private static readonly MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
   /** The MIME types the backend reads directly. An empty/misleading type falls back to the extension. */
   private static readonly ATTACHMENT_MIME_TYPES = [
@@ -3000,9 +3556,9 @@ export class AiAssistant implements OnInit, OnDestroy {
    */
   rasterizeAttachment = false;
 
-  /** The switch is only usable while a document the browser can render is attached. */
+  /** The switch is only usable while at least one document the browser can render is attached. */
   get canRasterizeAttachment(): boolean {
-    return !!this.attachedFile && AiAssistant.isRasterizable(this.attachedFile);
+    return this.attachedFiles.some((file) => AiAssistant.isRasterizable(file));
   }
 
   /**
@@ -3034,7 +3590,7 @@ export class AiAssistant implements OnInit, OnDestroy {
    */
   get rasterizeHint(): string {
     if (this.canRasterizeAttachment) return "PDF, SVG";
-    if (!this.attachedFile) return "";
+    if (this.attachedFiles.length === 0) return "";
     switch (this.uiLang) {
       case "de":
         return "für dieses Format nicht möglich";
@@ -3098,13 +3654,13 @@ export class AiAssistant implements OnInit, OnDestroy {
   get attachFileLabel(): string {
     switch (this.uiLang) {
       case "de":
-        return "Datei anhängen";
+        return "Dateien anhängen";
       case "it":
         return "Allega file";
       case "nl":
-        return "Bestand toevoegen";
+        return "Bestanden toevoegen";
       default:
-        return "Attach file";
+        return "Attach files";
     }
   }
 
@@ -3113,27 +3669,27 @@ export class AiAssistant implements OnInit, OnDestroy {
     switch (this.uiLang) {
       case "de":
         return (
-          "PDF, Bild (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, Excel/ODS, PowerPoint, " +
-          "Text/CSV/JSON/XML/HTML oder ein Archiv (ZIP/TAR/GZ) anhängen – oder die Datei einfach " +
+          "Bis zu 10 Dateien anhängen: PDF, Bild (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, Excel/ODS, " +
+          "PowerPoint, Text/CSV/JSON/XML/HTML oder ein Archiv (ZIP/TAR/GZ) – oder die Dateien einfach " +
           "in das Eingabefeld ziehen."
         );
       case "it":
         return (
-          "Allega un PDF, un'immagine (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, Excel/ODS, PowerPoint, " +
-          "testo/CSV/JSON/XML/HTML o un archivio (ZIP/TAR/GZ) – oppure trascina il file nel campo " +
-          "di input."
+          "Allega fino a 10 file: PDF, un'immagine (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, Excel/ODS, " +
+          "PowerPoint, testo/CSV/JSON/XML/HTML o un archivio (ZIP/TAR/GZ) – oppure trascina i file nel " +
+          "campo di input."
         );
       case "nl":
         return (
-          "Voeg een PDF, afbeelding (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, Excel/ODS, PowerPoint, " +
-          "tekst/CSV/JSON/XML/HTML of een archief (ZIP/TAR/GZ) toe – of sleep het bestand gewoon in " +
-          "het invoerveld."
+          "Voeg tot 10 bestanden toe: PDF, afbeelding (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, " +
+          "Excel/ODS, PowerPoint, tekst/CSV/JSON/XML/HTML of een archief (ZIP/TAR/GZ) – of sleep de " +
+          "bestanden gewoon in het invoerveld."
         );
       default:
         return (
-          "Attach a PDF, an image (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, Excel/ODS, PowerPoint, " +
-          "text/CSV/JSON/XML/HTML or an archive (ZIP/TAR/GZ) – or simply drag the file into the " +
-          "input field."
+          "Attach up to 10 files: PDF, an image (PNG/JPG/WebP/GIF/BMP/TIFF), Word/ODT, Excel/ODS, " +
+          "PowerPoint, text/CSV/JSON/XML/HTML or an archive (ZIP/TAR/GZ) – or simply drag the files " +
+          "into the input field."
         );
     }
   }
@@ -3150,6 +3706,209 @@ export class AiAssistant implements OnInit, OnDestroy {
       default:
         return "Remove attachment";
     }
+  }
+
+  /**
+   * PrimeIcons class for an attachment card's icon tile — mirrors the file-type icons of the
+   * Media.MultipleUpload widget (image, PDF, Word/text, spreadsheet, archive, generic file). Images
+   * normally show a real thumbnail; the icon is the fallback.
+   */
+  attachmentIcon(file: File): string {
+    const extension = (file.name.split(".").pop() ?? "").toLowerCase();
+
+    if (AiAssistant.isImageFile(file)) return "pi pi-image";
+
+    if (extension === "pdf") return "pi pi-file-pdf";
+
+    if (["doc", "docx", "odt", "rtf", "txt", "md"].includes(extension)) return "pi pi-file-word";
+
+    if (["xls", "xlsx", "csv", "ods"].includes(extension)) return "pi pi-file-excel";
+
+    if (["zip", "rar", "7z", "tar", "gz", "bz2"].includes(extension)) return "pi pi-box";
+
+    return "pi pi-file";
+  }
+
+  /** Human readable size of an attached file (e.g. "812 KB"), like the upload widget's card. */
+  attachmentSizeLabel(file: File): string {
+    const bytes = file.size;
+
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    const value = bytes / 1024 ** exponent;
+
+    return `${value >= 10 || exponent === 0 ? Math.round(value) : value.toFixed(1)} ${units[exponent]}`;
+  }
+
+  /**
+   * Object URL of an image attachment, used for the card thumbnail. Cached per File; released again
+   * when the attachment is removed (or the component is destroyed).
+   */
+  attachmentThumbnailUrl(file: File): string | null {
+    return AiAssistant.isImageFile(file) ? this.ensureAttachmentUrl(file) : null;
+  }
+
+  /** The file currently shown in the enlarge preview, as a plain object URL (image or PDF). */
+  get attachmentPreviewUrl(): string | null {
+    return this.attachmentPreviewFile ? this.ensureAttachmentUrl(this.attachmentPreviewFile) : null;
+  }
+
+  /** Sanitised resource URL for the PDF iframe (a plain blob: URL would be rejected there). */
+  attachmentPreviewSafeUrl: SafeResourceUrl | null = null;
+
+  get attachmentPreviewIsImage(): boolean {
+    return !!this.attachmentPreviewFile && AiAssistant.isImageFile(this.attachmentPreviewFile);
+  }
+
+  /** Localised tooltip of a card's thumbnail (opens the enlarge preview). */
+  get attachmentPreviewTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Vorschau vergrößern";
+      case "it":
+        return "Ingrandisci anteprima";
+      case "nl":
+        return "Voorbeeld vergroten";
+      default:
+        return "Enlarge preview";
+    }
+  }
+
+  /** Shown in the preview dialog for file types a browser cannot render. */
+  get attachmentPreviewUnavailable(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Für diesen Dateityp ist keine Vorschau verfügbar.";
+      case "it":
+        return "Nessuna anteprima disponibile per questo tipo di file.";
+      case "nl":
+        return "Geen voorbeeld beschikbaar voor dit bestandstype.";
+      default:
+        return "No preview is available for this file type.";
+    }
+  }
+
+  /** Localised labels of the preview's navigation/remove controls. */
+  private static readonly PREVIEW_TEXTS = {
+    de: { prev: "Vorherige Datei", next: "Nächste Datei", remove: "Entfernen" },
+    it: { prev: "File precedente", next: "File successivo", remove: "Rimuovi" },
+    nl: { prev: "Vorig bestand", next: "Volgend bestand", remove: "Verwijderen" },
+    en: { prev: "Previous file", next: "Next file", remove: "Remove" },
+  };
+
+  private get previewTexts(): { prev: string; next: string; remove: string } {
+    const lang = this.uiLang as keyof typeof AiAssistant.PREVIEW_TEXTS;
+    return AiAssistant.PREVIEW_TEXTS[lang] ?? AiAssistant.PREVIEW_TEXTS.en;
+  }
+
+  get attachmentPreviousTitle(): string {
+    return this.previewTexts.prev;
+  }
+
+  get attachmentNextTitle(): string {
+    return this.previewTexts.next;
+  }
+
+  /** Localised text of the preview's remove button (the tooltip reuses removeAttachmentTitle). */
+  get attachmentRemoveLabel(): string {
+    return this.previewTexts.remove;
+  }
+
+  /** Index of the previewed file inside the attachment list (-1 while the preview is closed). */
+  get attachmentPreviewIndex(): number {
+    return this.attachmentPreviewFile ? this.attachedFiles.indexOf(this.attachmentPreviewFile) : -1;
+  }
+
+  /** Moves the preview by [step] files (-1 = previous, +1 = next), wrapping like the upload widget. */
+  navigateAttachment(step: number): void {
+    const length = this.attachedFiles.length;
+    const index = this.attachmentPreviewIndex;
+    if (index < 0 || length < 2) return;
+    this.openAttachmentPreview(this.attachedFiles[(index + step + length) % length]);
+  }
+
+  /**
+   * Removes the previewed file and keeps the preview open on the next remaining attachment —
+   * exactly like the Media.MultipleUpload lightbox, which stays in the same view after a removal.
+   */
+  removePreviewAttachment(): void {
+    const file = this.attachmentPreviewFile;
+    if (!file) return;
+
+    const index = this.attachmentPreviewIndex;
+    this.removeAttachment(file);
+
+    if (this.attachedFiles.length === 0) return;
+
+    const nextIndex = Math.min(Math.max(index, 0), this.attachedFiles.length - 1);
+    this.openAttachmentPreview(this.attachedFiles[nextIndex]);
+  }
+
+  /** Opens the enlarge preview for [file] (image, PDF, or an icon + name placeholder). */
+  openAttachmentPreview(file: File): void {
+    this.attachmentPreviewFile = file;
+    const url = this.ensureAttachmentUrl(file);
+    this.attachmentPreviewSafeUrl =
+      url && AiAssistant.isPdfFile(file) ? this.sanitizer.bypassSecurityTrustResourceUrl(url) : null;
+    this.cdr.markForCheck();
+  }
+
+  closeAttachmentPreview(): void {
+    this.attachmentPreviewFile = null;
+    this.attachmentPreviewSafeUrl = null;
+    this.cdr.markForCheck();
+  }
+
+  /** True for raster images the browser can display in an <img> (SVG included). */
+  private static isImageFile(file: File): boolean {
+    const extension = (file.name.split(".").pop() ?? "").toLowerCase();
+    return (
+      file.type.startsWith("image/") ||
+      ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "heic", "avif", "tif", "tiff"].includes(extension)
+    );
+  }
+
+  private static isPdfFile(file: File): boolean {
+    return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  }
+
+  /** Same name, size and modification time = the same file (prevents duplicate attachments). */
+  private static isSameFile(a: File, b: File): boolean {
+    return a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+  }
+
+  /** Creates (once) and caches the object URL of [file]. */
+  private ensureAttachmentUrl(file: File): string | null {
+    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return null;
+
+    const existing = this.attachmentObjectUrls.get(file);
+
+    if (existing) return existing;
+
+    const url = URL.createObjectURL(file);
+
+    this.attachmentObjectUrls.set(file, url);
+    return url;
+  }
+
+  private releaseAttachmentUrl(file: File): void {
+    const url = this.attachmentObjectUrls.get(file);
+
+    if (url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      URL.revokeObjectURL(url);
+    }
+
+    this.attachmentObjectUrls.delete(file);
+  }
+
+  private releaseAttachmentUrls(): void {
+    for (const file of Array.from(this.attachmentObjectUrls.keys())) {
+      this.releaseAttachmentUrl(file);
+    }
+
+    this.attachmentObjectUrls.clear();
   }
 
   /** Localised label of the change-log toggle (it doubles as the section title). */
@@ -3169,6 +3928,8 @@ export class AiAssistant implements OnInit, OnDestroy {
   triggerFileInput(): void {
     const input = document.createElement("input");
     input.type = "file";
+    // Multiple files may be attached — exactly like the Media.MultipleUpload widget.
+    input.multiple = true;
     input.accept = AiAssistant.ATTACHMENT_ACCEPT;
     input.style.display = "none";
     input.addEventListener("change", (e) => this.onFileSelected(e));
@@ -3180,38 +3941,74 @@ export class AiAssistant implements OnInit, OnDestroy {
 
   private onFileSelected(event: Event): void {
     const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-    this.acceptAttachment(file);
+    this.acceptAttachments(Array.from(input.files ?? []));
   }
 
   /** True while a file is dragged over the prompt area (drives the drop highlight). */
   attachmentDragActive = false;
 
   /**
-   * Shared acceptance path for the file picker AND drag & drop: validates type/size and attaches the
-   * document. Rasterisation is NEVER enabled implicitly - a rasterisable document starts with the
-   * switch OFF and the user decides whether the AI should see images or the extracted text.
+   * Shared acceptance path for the file picker AND drag & drop: validates type/size and adds every
+   * accepted document to the attachment list. Rasterisation is NEVER enabled implicitly - a
+   * rasterisable document starts with the switch OFF and the user decides whether the AI should see
+   * images or the extracted text.
    */
-  private acceptAttachment(file: File): void {
-    if (!AiAssistant.isSupportedAttachment(file)) {
-      this.setError(
-        "Unsupported file type. Attach a PDF, an image (PNG, JPG, WebP, GIF, BMP, TIFF), " +
-          "a Word/ODT/Excel/ODS/PowerPoint file, a text/CSV/JSON/XML/HTML file, or an archive " +
-          "(ZIP, TAR, GZ).",
-      );
-      return;
+  private acceptAttachments(files: File[]): void {
+    if (files.length === 0) return;
+
+    const rejected: string[] = [];
+    const known = [...this.attachedFiles];
+    const accepted: File[] = [];
+
+    for (const file of files) {
+      if (known.length >= AiAssistant.MAX_ATTACHMENTS) {
+        rejected.push(`A maximum of ${AiAssistant.MAX_ATTACHMENTS} files can be attached.`);
+        break;
+      }
+      // Re-selecting the same file must not add a duplicate card.
+      if (known.some((existing) => AiAssistant.isSameFile(existing, file))) continue;
+      if (!AiAssistant.isSupportedAttachment(file)) {
+        rejected.push(`"${file.name}": unsupported file type.`);
+        continue;
+      }
+      if (file.size > AiAssistant.MAX_ATTACHMENT_BYTES) {
+        rejected.push(`"${file.name}": file is too large (maximum 10\u00a0MB).`);
+        continue;
+      }
+      known.push(file);
+      accepted.push(file);
     }
-    const maxBytes = 10 * 1024 * 1024; // 10 MB
-    if (file.size > maxBytes) {
-      this.setError("File is too large. The maximum supported size is 10\u00a0MB.");
-      return;
+
+    if (accepted.length > 0) {
+      this.attachedFiles = known;
+      // Create the thumbnail URLs for images up front so the cards render immediately.
+      for (const file of accepted) {
+        if (AiAssistant.isImageFile(file)) this.ensureAttachmentUrl(file);
+      }
     }
-    this.attachedFile = file;
-    this.errorText = null;
-    // Deliberately OFF: the switch turns itself on for nothing, the user decides (see
-    // canRasterizeAttachment for which formats can be rasterised at all).
-    this.rasterizeAttachment = false;
+
+    if (rejected.length > 0) {
+      this.setError(rejected.join(" "));
+    } else if (accepted.length > 0) {
+      this.errorText = null;
+    }
+
+    // Leaving no rasterisable document must not leave the switch ON (the UI would promise
+    // something the browser cannot do for the remaining files).
+    if (!this.canRasterizeAttachment) this.rasterizeAttachment = false;
+    this.cdr.markForCheck();
+  }
+
+  /** Removes ONE attachment (its card's X) and frees its object URL. */
+  removeAttachment(file: File): void {
+    if (!this.attachedFiles.includes(file)) return;
+
+    this.attachedFiles = this.attachedFiles.filter((existing) => existing !== file);
+    this.releaseAttachmentUrl(file);
+
+    if (this.attachmentPreviewFile === file) this.closeAttachmentPreview();
+    if (!this.canRasterizeAttachment) this.rasterizeAttachment = false;
+
     this.cdr.markForCheck();
   }
 
@@ -3228,17 +4025,21 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.attachmentDragActive = false;
   }
 
-  /** Dropping a file onto the prompt input attaches it exactly like the paperclip button. */
+  /** Dropping files onto the prompt input attaches them exactly like the paperclip button. */
   onAttachmentDrop(event: DragEvent): void {
     this.attachmentDragActive = false;
     const files = event.dataTransfer?.files;
     if (!files || files.length === 0) return;
     event.preventDefault();
-    this.acceptAttachment(files[0]);
+    this.acceptAttachments(Array.from(files));
   }
 
+  /** Removes ALL attachments (e.g. when the dialog is freshly opened). */
   clearAttachment(): void {
-    this.attachedFile = null;
+    this.attachedFiles = [];
+    this.releaseAttachmentUrls();
+    this.attachmentPreviewFile = null;
+    this.attachmentPreviewSafeUrl = null;
     // Nothing selected means nothing to rasterise; a later document starts from "off" as well.
     this.rasterizeAttachment = false;
     this.cdr.markForCheck();
@@ -3453,9 +4254,15 @@ export class AiAssistant implements OnInit, OnDestroy {
     return [{ name: `${baseName}_page_1.png`, dataUrl: await this.blobToDataUrl(blob) }];
   }
 
-  /** Converts the attached file to a list of {name, dataUrl} entries ready for codbi-base64 params. */
+  /** Converts ALL attached files to {name, dataUrl} entries ready for codbi-base64 params. */
   private async buildImageParams(): Promise<Array<{ name: string; dataUrl: string }>> {
-    return this.fileToImageParams(this.attachedFile);
+    const params: Array<{ name: string; dataUrl: string }> = [];
+
+    for (const file of this.attachedFiles) {
+      params.push(...(await this.fileToImageParams(file)));
+    }
+
+    return params;
   }
 
   // #region Clarification popup
@@ -3508,6 +4315,30 @@ export class AiAssistant implements OnInit, OnDestroy {
   /** Whether [option] is currently selected for [questionId] (multi-select). */
   isClarificationOptionSelected(questionId: string, option: string): boolean {
     return (this.clarificationOption[questionId] ?? []).includes(option);
+  }
+
+  /**
+   * Handles a dropdown selection for a clarification question that offers MORE than 3 options (the
+   * template renders <=3 options as chips and >3 as a [p-select]). For multi-select questions the
+   * value is a string[]; for single-select questions a string (or null) — both are normalized into
+   * the same `clarificationOption` map the chips use, so the answer/submit logic stays unchanged.
+   */
+  onClarificationDropdownChange(q: ClarificationQuestion, value: string | string[] | null): void {
+    // A manual selection takes over from any filter-driven auto-selection of this question.
+    delete this.clarificationAutoSelected[q.id];
+    if (q.multiSelect === true) {
+      this.clarificationOption[q.id] = Array.isArray(value) ? [...value] : [];
+    } else {
+      const single = Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+      this.clarificationOption[q.id] = single ? [single] : [];
+    }
+    this.cdr.markForCheck();
+  }
+
+  /** Current dropdown value of a question: the string[] for multi-select, else the single string. */
+  clarificationDropdownValue(q: ClarificationQuestion): string | string[] | null {
+    const selected = this.clarificationOption[q.id] ?? [];
+    return q.multiSelect === true ? selected : (selected[0] ?? null);
   }
 
   /** The options of a clarification question, reduced by its filter text (case-insensitive). */
@@ -3582,7 +4413,7 @@ export class AiAssistant implements OnInit, OnDestroy {
     const text = this.formatQuestionForEmail(q);
     const done = (): void => {
       this.clarificationCopiedQuestionId = q.id;
-      this.showToast("Question copied to clipboard");
+      this.showToast(this.questionCopiedToast, "success");
       this.cdr.markForCheck();
       setTimeout(() => {
         if (this.clarificationCopiedQuestionId === q.id) {
@@ -3596,10 +4427,10 @@ export class AiAssistant implements OnInit, OnDestroy {
         .writeText(text)
         .then(done)
         .catch(() => {
-          window.prompt("Copy this question", text);
+          window.prompt(this.copyQuestionPromptTitle, text);
         });
     } else {
-      window.prompt("Copy this question", text);
+      window.prompt(this.copyQuestionPromptTitle, text);
     }
   }
 
@@ -3610,7 +4441,7 @@ export class AiAssistant implements OnInit, OnDestroy {
     if (!text) return;
     const done = (): void => {
       this.clarificationCopiedAll = true;
-      this.showToast("All questions copied to clipboard", "success");
+      this.showToast(this.allQuestionsCopiedToast, "success");
       this.cdr.markForCheck();
       setTimeout(() => {
         this.clarificationCopiedAll = false;
@@ -3622,10 +4453,10 @@ export class AiAssistant implements OnInit, OnDestroy {
         .writeText(text)
         .then(done)
         .catch(() => {
-          window.prompt("Copy the questions", text);
+          window.prompt(this.copyQuestionsPromptTitle, text);
         });
     } else {
-      window.prompt("Copy the questions", text);
+      window.prompt(this.copyQuestionsPromptTitle, text);
     }
   }
 
@@ -3680,9 +4511,19 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.cdr.markForCheck();
   }
 
-  /** File-name label for the attachment button. */
+  /** File-name label for the attachment button (falls back to a localized prompt). */
   get clarificationFileLabel(): string {
-    return this.clarificationFile ? this.clarificationFile.name : "Attach a document";
+    if (this.clarificationFile) return this.clarificationFile.name;
+    switch (this.uiLang) {
+      case "de":
+        return "Dokument anhängen";
+      case "it":
+        return "Allega un documento";
+      case "nl":
+        return "Een document bijvoegen";
+      default:
+        return "Attach a document";
+    }
   }
 
   /** Whether the clarification can be submitted. Enabled whenever questions are pending, so the user
@@ -3878,7 +4719,7 @@ export class AiAssistant implements OnInit, OnDestroy {
   /** Opens the chat popup, optionally appending an assistant answer to the conversation. When the
    *  answer carries structured statistics (e.g. the Matomo summary), chart canvases are attached to
    *  the bubble and rendered once the dialog is visible. */
-  openChat(answer?: string, stats?: unknown | null): void {
+  openChat(answer?: string, stats?: unknown | null, history?: unknown | null): void {
     // Restore the in-session conversation when the component was re-created (e.g. host re-mount),
     // so closing and reopening the chat keeps the bubbles.
     if (this.chatMessages.length === 0) {
@@ -3895,6 +4736,12 @@ export class AiAssistant implements OnInit, OnDestroy {
           msg.fieldsChartId = `cb-ai-chart-fields-${Date.now()}-${this.chatChartSeq++}`;
           msg.trendChartId = `cb-ai-chart-trend-${Date.now()}-${this.chatChartSeq++}`;
           msg.dayChartId = `cb-ai-chart-day-${Date.now()}-${this.chatChartSeq++}`;
+        }
+        // FORMCYCLE version history: rendered as a report table + timeline chart below the answer.
+        const h = history && typeof history === "object" ? (history as HistoryReport) : null;
+        if (h) {
+          msg.history = h;
+          msg.historyChartId = `cb-ai-chart-history-${Date.now()}-${this.chatChartSeq++}`;
         }
         this.chatMessages.push(msg);
       }
@@ -4156,7 +5003,581 @@ export class AiAssistant implements OnInit, OnDestroy {
         statsEl.style.display = "none";
       }
     }
+    // Version-history timeline charts (changes per compared version) are independent of the Matomo
+    // cards and rendered in the same retry pass, because the dialog lays out asynchronously.
+    for (const m of this.chatMessages) {
+      if (!m.history || !m.historyChartId) continue;
+      if (this.chatCharts.has(m.historyChartId)) continue;
+      const canvas = document.getElementById(m.historyChartId) as HTMLCanvasElement | null;
+      if (!canvas) {
+        pending++;
+        continue;
+      }
+      const chart = this.buildHistoryChart(canvas, m.history);
+      if (chart) this.chatCharts.set(m.historyChartId, chart);
+      else canvas.remove();
+    }
     if (pending > 0 && attempt < 15) setTimeout(() => this.renderChatCharts(attempt + 1), 100);
+  }
+
+  /** The compared versions of a history report (empty for a missing/older payload). */
+  historyVersions(history: HistoryReport | null | undefined): HistoryVersionEntry[] {
+    return history?.versions ?? [];
+  }
+
+  /** The report's warning lines (retention, missing snapshots, single version, …). */
+  historyWarnings(history: HistoryReport | null | undefined): string[] {
+    return history?.warnings ?? [];
+  }
+
+  /** How many save backups / explicit versions the report is based on. */
+  historySnapshotHint(history: HistoryReport | null | undefined): string {
+    const c = history?.snapshotCounts;
+    if (!c) return "";
+    return `${c.snapshots ?? 0} Stände · ${c.formVersions ?? 0} Version(en) · ${c.saveBackups ?? 0} Speicherung(en)`;
+  }
+
+  /** The structure diagram nodes of the newest compared form version. */
+  historyDiagram(history: HistoryReport | null | undefined): HistoryDiagramNode[] {
+    return history?.diagram?.nodes ?? [];
+  }
+
+  /** The workflow diagram nodes (present only when the workflow history was requested). */
+  historyWorkflowDiagram(history: HistoryReport | null | undefined): HistoryDiagramNode[] {
+    return history?.workflow?.diagram?.nodes ?? [];
+  }
+
+  /** Laid-out SVG tree of the form structure (cached per report; boxes carry a parent index). */
+  historyDiagramLayout(history: HistoryReport | null | undefined): HistoryDiagramLayout {
+    if (!history) return EMPTY_DIAGRAM_LAYOUT;
+    const cached = this.historyTreeLayouts.get(history);
+    if (cached) return cached;
+    const layout = this.layoutHistoryTree(history.diagram?.nodes ?? []);
+    this.historyTreeLayouts.set(history, layout);
+    return layout;
+  }
+
+  /** Laid-out SVG flow of the workflow elements (cached per report). */
+  historyWorkflowLayout(history: HistoryReport | null | undefined): HistoryDiagramLayout {
+    if (!history) return EMPTY_DIAGRAM_LAYOUT;
+    const cached = this.historyFlowLayouts.get(history);
+    if (cached) return cached;
+    const layout = this.layoutHistoryFlow(history.workflow?.diagram?.nodes ?? []);
+    this.historyFlowLayouts.set(history, layout);
+    return layout;
+  }
+
+  /** The workflow backup deltas of a history report, normalized for the template. */
+  historyWorkflowEntries(history: HistoryReport | null | undefined): Array<{
+    at: string | null;
+    author: string | null;
+    name: string | null;
+    added: number;
+    removed: number;
+    changed: number;
+  }> {
+    const raw = history?.workflow?.history ?? [];
+    return raw.map((r) => ({
+      at: typeof r["at"] === "string" ? r["at"] : null,
+      author: typeof r["author"] === "string" ? r["author"] : null,
+      name: typeof r["name"] === "string" ? r["name"] : null,
+      added: typeof r["added"] === "number" ? r["added"] : 0,
+      removed: typeof r["removed"] === "number" ? r["removed"] : 0,
+      changed: typeof r["changed"] === "number" ? r["changed"] : 0,
+    }));
+  }
+
+  /**
+   * Lays out the form structure as a left-to-right tree: x is the depth column, y is derived from
+   * the leaves (a parent sits at the midpoint of its children), and every child gets an elbow link
+   * to its parent. The node array carries the parent INDEX, so this needs no extra data.
+   */
+  private layoutHistoryTree(nodes: HistoryDiagramNode[]): HistoryDiagramLayout {
+    if (nodes.length === 0) return EMPTY_DIAGRAM_LAYOUT;
+    const boxW = this.historyDiagramBoxWidth;
+    const rowH = 46;
+    const colW = 200;
+    const children: number[][] = nodes.map(() => []);
+    const roots: number[] = [];
+    nodes.forEach((n, i) => {
+      const parent = typeof n.parent === "number" ? n.parent : -1;
+      if (parent >= 0 && parent < nodes.length && parent !== i) children[parent].push(i);
+      else roots.push(i);
+    });
+    const ys = new Array<number>(nodes.length).fill(0);
+    const visited = new Array<boolean>(nodes.length).fill(false);
+    let nextY = rowH;
+    const place = (index: number): number => {
+      if (visited[index]) return ys[index];
+      visited[index] = true;
+      const kids = children[index].filter((k) => k !== index);
+      if (kids.length === 0) {
+        ys[index] = nextY;
+        nextY += rowH;
+        return ys[index];
+      }
+      const placed = kids.map(place);
+      ys[index] = (placed[0] + placed[placed.length - 1]) / 2;
+      return ys[index];
+    };
+    roots.forEach(place);
+    // Orphans/cycles (malformed data) get their own row instead of collapsing to y=0.
+    nodes.forEach((_, i) => {
+      if (!visited[i]) {
+        ys[i] = nextY;
+        nextY += rowH;
+      }
+    });
+    const keys = this.historyNodeKeys(nodes);
+    // A parent "has changes" when any descendant changed: collect those descendant indices.
+    const changedDescendants: number[][] = nodes.map(() => []);
+    const collectChanged = (index: number, seen: Set<number>): number[] => {
+      const found: number[] = [];
+      for (const child of children[index]) {
+        if (seen.has(child)) continue;
+        seen.add(child);
+        if ((nodes[child].events?.length ?? 0) > 0) found.push(child);
+        found.push(...collectChanged(child, seen));
+      }
+      return found;
+    };
+    nodes.forEach((_, i) => {
+      changedDescendants[i] = collectChanged(i, new Set([i]));
+    });
+    const boxes: HistoryDiagramBox[] = nodes.map((n, i) => ({
+      x: 16 + (n.depth ?? 0) * colW,
+      y: ys[i],
+      label: this.diagramNodeLabel(n),
+      key: keys[i],
+      index: i,
+      node: n,
+      events: n.events ?? [],
+      created: n.created ?? null,
+      changedDescendants: changedDescendants[i],
+    }));
+    const links: HistoryDiagramLink[] = [];
+    nodes.forEach((_, i) => {
+      for (const child of children[i]) {
+        if (child === i) continue;
+        const x1 = boxes[i].x + boxW;
+        const y1 = boxes[i].y;
+        const x2 = boxes[child].x;
+        const y2 = boxes[child].y;
+        const midX = (x1 + x2) / 2;
+        links.push({ d: `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}` });
+      }
+    });
+    const maxDepth = nodes.reduce((max, n) => Math.max(max, n.depth ?? 0), 0);
+    return {
+      boxes,
+      links,
+      // Extra horizontal room for the floating detail card (it is opened next to the node).
+      width: 32 + (maxDepth + 1) * colW + 380,
+      height: nextY + rowH / 2,
+    };
+  }
+
+  /** Lays out the workflow elements as a vertical flow (one box per element, arrows downward). */
+  private layoutHistoryFlow(nodes: HistoryDiagramNode[]): HistoryDiagramLayout {
+    if (nodes.length === 0) return EMPTY_DIAGRAM_LAYOUT;
+    const boxW = 200;
+    const boxH = this.historyDiagramBoxHeight;
+    const gap = 26;
+    const x = 16;
+    const keys = this.historyNodeKeys(nodes).map((key) => `wf:${key}`);
+    const boxes: HistoryDiagramBox[] = nodes.map((n, i) => ({
+      x,
+      y: 24 + i * (boxH + gap),
+      label: this.diagramNodeLabel(n),
+      key: keys[i],
+      index: i,
+      node: n,
+      events: n.events ?? [],
+      created: n.created ?? null,
+      changedDescendants: [],
+    }));
+    const links: HistoryDiagramLink[] = nodes.slice(1).map((_, i) => {
+      const y1 = boxes[i].y + boxH / 2;
+      const y2 = boxes[i + 1].y - boxH / 2;
+      return { d: `M ${x + boxW / 2} ${y1} V ${y2}` };
+    });
+    return {
+      boxes,
+      links,
+      width: x + boxW + 32 + 380,
+      height: 32 + nodes.length * (boxH + gap),
+    };
+  }
+
+  /** Truncated `label · kind` text for a diagram box. */
+  private diagramNodeLabel(node: HistoryDiagramNode): string {
+    const base = (node.label ?? node.name ?? "").trim();
+    const kind = (node.kind ?? node.type ?? "").trim();
+    const text = kind && kind !== base ? `${base} · ${kind}` : base;
+    return text.length > 28 ? `${text.slice(0, 27)}…` : text;
+  }
+
+  /** Unique, stable keys for the diagram nodes (technical name → path → index). */
+  private historyNodeKeys(nodes: HistoryDiagramNode[]): string[] {
+    const used = new Map<string, number>();
+    return nodes.map((n, i) => {
+      const base = (n.name ?? "").trim() || (n.path ?? "").trim() || `#${i}`;
+      const count = used.get(base) ?? 0;
+      used.set(base, count + 1);
+      return count === 0 ? base : `${base}#${count + 1}`;
+    });
+  }
+
+  /** The layout for either diagram kind ("form" tree or "workflow" flow). */
+  historyGraphLayout(history: HistoryReport | null | undefined, kind: string): HistoryDiagramLayout {
+    return kind === "workflow" ? this.historyWorkflowLayout(history) : this.historyDiagramLayout(history);
+  }
+
+  /** Title of a diagram (form title or "Workflow"). */
+  historyGraphTitle(history: HistoryReport | null | undefined, kind: string): string {
+    if (kind === "workflow") return "Workflow";
+    return `Aufbau — ${history?.diagram?.title ?? "Formular"}`;
+  }
+
+  /** Unique SVG marker id per rendered diagram instance (chat vs popup, form vs workflow). */
+  historyArrowId(scope: string, kind: string): string {
+    return `cb-ai-arrow-${scope}-${kind}`;
+  }
+
+  /** `url(#…)` reference to that marker. */
+  historyArrowUrl(scope: string, kind: string): string {
+    return `url(#${this.historyArrowId(scope, kind)})`;
+  }
+
+  /** DOM id of a graph cell (used by the badge "scroll to the changed element" action). */
+  historyNodeDomId(scope: string, kind: string, box: HistoryDiagramBox): string {
+    return `cb-hist-${scope}-${kind}-${box.index}`;
+  }
+
+  /** Opens/closes the change details of one element (the element acts like a switch). */
+  toggleHistoryNode(key: string): void {
+    this.expandedHistoryNode = this.expandedHistoryNode === key ? null : key;
+  }
+
+  isHistoryNodeExpanded(key: string): boolean {
+    return this.expandedHistoryNode === key;
+  }
+
+  /** Descendant boxes that carry change events (a parent's badge list). */
+  historyChangedDescendantBoxes(
+    history: HistoryReport | null | undefined,
+    box: HistoryDiagramBox,
+  ): HistoryDiagramBox[] {
+    if (!history || box.changedDescendants.length === 0) return [];
+    const layout = this.historyDiagramLayout(history);
+    return box.changedDescendants.map((i) => layout.boxes[i]).filter((b): b is HistoryDiagramBox => !!b);
+  }
+
+  /** Opens the details of a descendant and scrolls its representation into view. */
+  focusHistoryNode(event: Event, scope: string, kind: string, target: HistoryDiagramBox): void {
+    event.stopPropagation();
+    this.expandedHistoryNode = target.key;
+    this.cdr.markForCheck();
+    setTimeout(() => {
+      const el = document.getElementById(this.historyNodeDomId(scope, kind, target));
+      el?.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+    }, 30);
+  }
+
+  /** Monotonic id to correlate the diagnostic dumps of one maximize attempt. */
+  private historyGraphDebugSeq = 0;
+
+  /**
+   * DIAGNOSTIC (capture phase): proves whether the maximize button receives the physical click at
+   * all. If this logs but `openHistoryGraph` does not, an ancestor cancelled the event; if neither
+   * logs, the button is not hit (covered / clipped / not rendered).
+   */
+  private readonly historyGraphClickProbe = (event: MouseEvent): void => {
+    const target = event.target as Element | null;
+    const button = target?.closest?.(".cb-ai-history-expand") ?? null;
+    if (!button) return;
+    const rect = button.getBoundingClientRect();
+    console.info("[CodBi][history-graph] DIAG expand-button click (capture)", {
+      targetTag: target?.tagName,
+      targetClass: typeof target?.className === "string" ? target.className : null,
+      buttonRect: {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+      },
+      defaultPrevented: event.defaultPrevented,
+    });
+  };
+
+  private readonly historyGraphClickBubbleProbe = (event: MouseEvent): void => {
+    const target = event.target as Element | null;
+    if (!target?.closest?.(".cb-ai-history-expand")) return;
+    console.info("[CodBi][history-graph] DIAG expand-button click (bubble — event reached document)", {
+      defaultPrevented: event.defaultPrevented,
+    });
+  };
+
+  /** Opens the maximized graph popup. */
+  openHistoryGraph(history: HistoryReport): void {
+    const seq = ++this.historyGraphDebugSeq;
+    this.historyGraphMaximized = false;
+    console.info(`[CodBi][history-graph] #${seq} DIAG maximize handler reached`, {
+      historyPresent: !!history,
+      diagramNodes: history?.diagram?.nodes?.length ?? 0,
+      workflowNodes: history?.workflow?.diagram?.nodes?.length ?? 0,
+      visibleBefore: this.historyGraphVisible,
+    });
+    this.historyGraphData = history;
+    this.historyGraphVisible = true;
+    this.cdr.markForCheck();
+    // Dump the rendered popup + stacking after PrimeNG has appended it and the open animation ran.
+    setTimeout(() => this.logHistoryGraphDom(`#${seq} open+0ms`), 0);
+    setTimeout(() => this.logHistoryGraphDom(`#${seq} open+250ms`), 250);
+    setTimeout(() => this.logHistoryGraphDom(`#${seq} open+900ms`), 900);
+  }
+
+  /**
+   * Closes the maximized graph popup. The data is cleared so the (potentially large) SVG is torn
+   * down instead of lingering behind the designer after the dialog is hidden.
+   */
+  closeHistoryGraph(): void {
+    this.historyGraphVisible = false;
+    // Let PrimeNG finish its hide animation before the content is destroyed, then sweep any mask
+    // PrimeNG may have orphaned (the "dark area stays and blocks the designer" symptom).
+    setTimeout(() => {
+      if (this.historyGraphVisible) return; // reopened during the close transition
+      this.historyGraphData = null;
+      this.hideHistoryGraphMask();
+      this.cdr.markForCheck();
+    }, 260);
+  }
+
+  /** Keeps [visible] in sync; closing also sweeps the mask even if PrimeNG emits no onHide. */
+  onHistoryGraphVisibleChange(visible: boolean): void {
+    console.info("[CodBi][history-graph] DIAG visibleChange", visible, {
+      dataPresent: !!this.historyGraphData,
+    });
+    this.historyGraphVisible = visible;
+    if (!visible) {
+      // PrimeNG's onHide is emitted from its animation lifecycle, which does not run in this
+      // embedded context — remove the mask/scroll-lock ourselves after the close transition.
+      setTimeout(() => {
+        if (this.historyGraphVisible) return; // reopened during the close transition
+        this.hideHistoryGraphMask();
+        this.historyGraphData = null;
+        this.cdr.markForCheck();
+      }, 260);
+      this.cdr.markForCheck();
+    }
+  }
+
+  /** DIAGNOSTIC: proves whether PrimeNG's animation lifecycle (`onShow`) runs at all here. */
+  onHistoryGraphShow(): void {
+    console.info("[CodBi][history-graph] DIAG onShow emitted");
+  }
+
+  /**
+   * Runs after PrimeNG has hidden the dialog: tears the graph down and hides the modal mask.
+   */
+  onHistoryGraphHide(): void {
+    this.historyGraphVisible = false;
+    this.historyGraphData = null;
+    this.hideHistoryGraphMask();
+    this.cdr.markForCheck();
+  }
+
+  /**
+   * Hides the modal mask WITHOUT touching the DOM directly.
+   *
+   * PrimeNG renders the mask as `<div *ngIf="maskVisible">` and the dialog container lives INSIDE
+   * it. Removing the mask element ourselves therefore detached a node Angular still owned and broke
+   * every subsequent open (the dialog element no longer existed). PrimeNG's `onAnimationEnd` would
+   * set `maskVisible = false`, but its animation lifecycle does not run in this embedded context, so
+   * we set the flag on the component instance — Angular then removes mask+dialog consistently and
+   * the next open recreates them.
+   */
+  private hideHistoryGraphMask(): void {
+    const dialog = this.historyDialogRef as unknown as
+      | { maskVisible?: boolean; cd?: { markForCheck?: () => void } }
+      | undefined;
+    console.info("[CodBi][history-graph] DIAG hideHistoryGraphMask", {
+      componentFound: !!dialog,
+      maskVisible: dialog?.maskVisible ?? null,
+      masksInDom: document.querySelectorAll(".cb-ai-history-mask").length,
+      bodyLocked: document.body.classList.contains("p-overflow-hidden"),
+    });
+    // Never hide a mask while the popup is (again) visible — a fast close→reopen must not win.
+    if (this.historyGraphVisible) return;
+    if (dialog && dialog.maskVisible) {
+      dialog.maskVisible = false;
+      dialog.cd?.markForCheck?.();
+    }
+    // Only release the body lock when no other modal mask is still present (other dialogs).
+    setTimeout(() => {
+      if (document.querySelectorAll(".p-dialog-mask").length === 0) {
+        document.body.classList.remove("p-overflow-hidden");
+        document.body.style.removeProperty("overflow");
+      }
+    }, 0);
+  }
+
+  /** Width of the floating detail card, in graph coordinates. */
+  readonly historyDetailWidth = 340;
+
+  /** Horizontal position of a detail card: right of the box when it fits, else left of it. */
+  historyDetailX(graph: HistoryDiagramLayout, box: HistoryDiagramBox): number {
+    const right = box.x + this.historyDiagramBoxWidth + 8;
+    if (right + this.historyDetailWidth <= graph.width) return right;
+    return Math.max(8, box.x - this.historyDetailWidth - 8);
+  }
+
+  /** Vertical position of a detail card: below the box when it fits, else above it. */
+  historyDetailY(graph: HistoryDiagramLayout, box: HistoryDiagramBox): number {
+    const height = this.historyDetailHeight(box);
+    const below = box.y + this.historyDiagramBoxHeight / 2 + 6;
+    if (below + height <= graph.height) return below;
+    const above = box.y - this.historyDiagramBoxHeight / 2 - 6 - height;
+    return Math.max(4, above);
+  }
+
+  /** Height of a detail card (grows with the number of events / changed descendants, capped). */
+  historyDetailHeight(box: HistoryDiagramBox): number {
+    const events = box.events.length;
+    const descendants = box.changedDescendants.length;
+    return Math.min(440, Math.max(150, 96 + events * 74 + descendants * 34));
+  }
+
+  /** DIAGNOSTIC: dumps the popup/mask/chat stacking so a hidden or covered popup is visible. */
+  private logHistoryGraphDom(stage: string): void {
+    const dialogs = Array.from(document.querySelectorAll<HTMLElement>(".cb-ai-history-dialog")).map((el) =>
+      this.describeHistoryGraphElement(el),
+    );
+    const masks = Array.from(document.querySelectorAll<HTMLElement>(".cb-ai-history-mask")).map((el) =>
+      this.describeHistoryGraphElement(el),
+    );
+    const allDialogs = Array.from(document.querySelectorAll<HTMLElement>(".p-dialog"))
+      .map((el) => this.describeHistoryGraphElement(el))
+      .sort((a, b) => Number(b["computedZ"] ?? 0) - Number(a["computedZ"] ?? 0));
+    console.info(`[CodBi][history-graph] DIAG DOM ${stage}`, {
+      state: {
+        visible: this.historyGraphVisible,
+        dataPresent: !!this.historyGraphData,
+        expandedNode: this.expandedHistoryNode,
+      },
+      historyDialogCount: dialogs.length,
+      historyMaskCount: masks.length,
+      historyDialogs: dialogs,
+      historyMasks: masks,
+      allDialogStack: allDialogs.slice(0, 8),
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      activeElement: document.activeElement?.tagName,
+    });
+  }
+
+  private describeHistoryGraphElement(el: HTMLElement): Record<string, unknown> {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return {
+      tag: el.tagName,
+      cls: typeof el.className === "string" ? el.className : String(el.className),
+      inlineZ: el.style.zIndex,
+      computedZ: style.zIndex,
+      display: style.display,
+      visibility: style.visibility,
+      opacity: style.opacity,
+      position: style.position,
+      pointerEvents: style.pointerEvents,
+      rect: {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+      },
+      parent: el.parentElement
+        ? `${el.parentElement.tagName}.${
+            typeof el.parentElement.className === "string" ? el.parentElement.className : ""
+          }`
+        : null,
+      inCodbiHost: !!el.closest("cb-ai-assistant"),
+      offsetParent: el.offsetParent
+        ? `${(el.offsetParent as HTMLElement).tagName}.${
+            typeof (el.offsetParent as HTMLElement).className === "string"
+              ? (el.offsetParent as HTMLElement).className
+              : ""
+          }`
+        : null,
+    };
+  }
+
+  historyEventActionLabel(action: string | undefined): string {
+    switch (action) {
+      case "added":
+        return "hinzugefügt";
+      case "removed":
+        return "entfernt";
+      case "moved":
+        return "verschoben";
+      case "changed":
+        return "geändert";
+      default:
+        return action ?? "";
+    }
+  }
+
+  /** Who created the element and when (or that it predates the compared range). */
+  historyCreatedLabel(box: HistoryDiagramBox): string {
+    if (box.node.removed) return "Dieses Element wurde im verglichenen Zeitraum entfernt.";
+    const created = box.created;
+    if (!created) return "Erstellt vor dem verglichenen Zeitraum (nicht erfasst).";
+    const when = [created.snapshot, created.at].filter((v) => !!v).join(" · ");
+    return `Erstellt${when ? " in " + when : ""}${created.author ? " von " + created.author : ""}`;
+  }
+
+  /** Latest change of a descendant, shown on the parent's badge. */
+  historyNodeLastChangeLabel(box: HistoryDiagramBox): string {
+    const last = box.events[box.events.length - 1];
+    if (!last) return "";
+    return [this.historyEventActionLabel(last.action), last.snapshot, last.author].filter((v) => !!v).join(" · ");
+  }
+
+  /**
+   * Builds the stacked bar chart "changes per version" from a history report: added (green),
+   * removed (red) and changed (amber) counts per compared version.
+   */
+  private buildHistoryChart(canvas: HTMLCanvasElement, history: HistoryReport): Chart | null {
+    const timeline = history.timeline ?? [];
+    if (timeline.length === 0) return null;
+    const config = {
+      type: "bar",
+      data: {
+        labels: timeline.map((t) => t.label ?? `v${t.version ?? "?"}`),
+        datasets: [
+          {
+            label: "Added",
+            data: timeline.map((t) => t.added ?? 0),
+            backgroundColor: "#39D088",
+          },
+          {
+            label: "Removed",
+            data: timeline.map((t) => t.removed ?? 0),
+            backgroundColor: "#FF6B6B",
+          },
+          {
+            label: "Changed",
+            data: timeline.map((t) => t.changed ?? 0),
+            backgroundColor: "#FFBB38",
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { position: "bottom" } },
+        scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
+      },
+    } as unknown as ChartConfiguration;
+    return new Chart(canvas, config);
   }
 
   /**
@@ -4562,6 +5983,10 @@ export class AiAssistant implements OnInit, OnDestroy {
                 msg.trendChartId = `cb-ai-chart-trend-${Date.now()}-${this.chatChartSeq++}`;
                 msg.dayChartId = `cb-ai-chart-day-${Date.now()}-${this.chatChartSeq++}`;
               }
+              if (m["history"] && typeof m["history"] === "object") {
+                msg.history = m["history"] as HistoryReport;
+                msg.historyChartId = `cb-ai-chart-history-${Date.now()}-${this.chatChartSeq++}`;
+              }
               return msg;
             })
         : [];
@@ -4605,6 +6030,10 @@ export class AiAssistant implements OnInit, OnDestroy {
             msg.fieldsChartId = `cb-ai-chart-fields-${Date.now()}-${this.chatChartSeq++}`;
             msg.trendChartId = `cb-ai-chart-trend-${Date.now()}-${this.chatChartSeq++}`;
             msg.dayChartId = `cb-ai-chart-day-${Date.now()}-${this.chatChartSeq++}`;
+          }
+          if (m.history && typeof m.history === "object") {
+            msg.history = m.history;
+            msg.historyChartId = `cb-ai-chart-history-${Date.now()}-${this.chatChartSeq++}`;
           }
           return msg;
         });
@@ -5150,13 +6579,13 @@ export class AiAssistant implements OnInit, OnDestroy {
   get clarificationIntro(): string {
     switch (this.uiLang) {
       case "de":
-        return "Bitte beantworten Sie die folgenden Fragen, damit der KI-Assistent Ihre Anfrage fortsetzen kann.";
+        return "Bitte beantworten Sie die folgenden Fragen, damit der KI-Assistent Ihre Anfrage fortsetzen kann. Wählen Sie je Entscheidung eine Option aus und/oder beschreiben Sie sie im Textfeld — beides lässt sich mischen. Bleibt etwas offen, fragt die KI gezielt nach.";
       case "it":
-        return "Rispondere alle seguenti domande affinché l'assistente IA possa proseguire la richiesta.";
+        return "Rispondere alle seguenti domande affinché l'assistente IA possa proseguire la richiesta. Per ogni decisione seleziona un'opzione e/o descrivila nel campo di testo — puoi combinare entrambi. Se qualcosa resta aperto, l'IA te lo chiederà di nuovo.";
       case "nl":
-        return "Beantwoord de volgende vragen zodat de AI-assistent uw verzoek kan voortzetten.";
+        return "Beantwoord de volgende vragen zodat de AI-assistent uw verzoek kan voortzetten. Kies per beslissing een optie en/of beschrijf deze in het tekstveld — u kunt beide combineren. Blijft er iets open, dan vraagt de AI daar gericht naar.";
       default:
-        return "Please answer the following questions so the AI assistant can continue your request.";
+        return "Please answer the following questions so the AI assistant can continue your request. For each decision pick an option and/or describe it in the text field — you can mix both. Anything left open will be asked again by the AI.";
     }
   }
 
@@ -7048,6 +8477,10 @@ export class AiAssistant implements OnInit, OnDestroy {
           p2["matomoStats"] != null && typeof p2["matomoStats"] === "object"
             ? (p2["matomoStats"] as Record<string, unknown>)
             : null;
+        // FORMCYCLE version history report (form versions / workflow backups) embedded by the
+        // backend — attached to the answer bubble so the versions, deltas and diagram are shown.
+        const historyReport =
+          p2["history"] != null && typeof p2["history"] === "object" ? (p2["history"] as HistoryReport) : null;
         const hasChat = chatAnswer !== null && chatAnswer.trim().length > 0;
         if (hasChat) {
           // A question typed into the FORM ASSISTANT prompt (non-chat mode) must appear as a user
@@ -7060,7 +8493,7 @@ export class AiAssistant implements OnInit, OnDestroy {
               this.chatMessages.push({ role: "user", text: currentPrompt });
             }
           }
-          this.openChat(chatAnswer as string, matomoStats);
+          this.openChat(chatAnswer as string, matomoStats, historyReport);
         } else if (chatOptions?.chatMode) {
           // A pure instruction chat turn gets an acknowledgment bubble so the conversation stays
           // coherent (see chatAckText). This bubble is also persisted across workflow reloads.
@@ -7275,8 +8708,16 @@ export class AiAssistant implements OnInit, OnDestroy {
           // NOTE: designer.save() downloads a local file — designer.publish() saves to the server.
           // loadPersistJson() is synchronous but triggers async internal rendering; poll _isLoading
           // before calling publish() to avoid the "please wait until loading is finished" warning.
-          this.resultText = `Workflow created: ${String(p2["workflowMessage"])} Saving form and reloading designer\u2026`;
-          this.showToast(this.resultText, "success");
+          // The backend reports a WORKFLOW NOTE ("The form was created, but no workflow automation
+          // could be generated …") when the workflow step failed AFTER the form build of the same
+          // run succeeded. Do not prefix that with "Workflow created:" and show it as an info toast,
+          // so a partial result is never advertised as a full success.
+          const wfMessage = String(p2["workflowMessage"]);
+          const workflowStepFailed = /no workflow automation could be generated/i.test(wfMessage);
+          this.resultText = workflowStepFailed
+            ? `${wfMessage} Saving form and reloading designer\u2026`
+            : `Workflow created: ${wfMessage} Saving form and reloading designer\u2026`;
+          this.showToast(this.resultText, workflowStepFailed ? "info" : "success");
           // Keep the dialog busy (inputs/buttons disabled) until the reload happens, so the user
           // cannot click on it while the form is being saved/reloaded.
           this.loading = true;
@@ -7624,7 +9065,49 @@ export class AiAssistant implements OnInit, OnDestroy {
   private showToast(message: string, severity: "error" | "success" | "info" = "error"): void {
     this.toastMessage = message;
     this.toastSeverity = severity;
+    this.copiedToast = false;
     this.cdr.markForCheck();
+  }
+
+  /**
+   * Copies the CURRENT toast text to the clipboard.
+   *
+   * Error/diagnostic toasts are the messages users forward to support ("Workflow creation failed:
+   * …"), and a toast is a transient overlay — without a copy button the text had to be retyped from
+   * the screen. Mirrors [copyChatMessage]: the async Clipboard API with a legacy `execCommand`
+   * fallback, plus a short "copied" state on the button.
+   */
+  copyToast(): void {
+    const text = this.toastMessage;
+    if (!text) return;
+    const done = (): void => {
+      this.copiedToast = true;
+      this.cdr.markForCheck();
+      setTimeout(() => {
+        this.copiedToast = false;
+        this.cdr.markForCheck();
+      }, 1600);
+    };
+    const fallback = (): void => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        done();
+      } catch {
+        window.prompt("Copy message", text);
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
   }
 
   /** PrimeNG icon shown on the toast, depending on its severity. */

@@ -4,6 +4,7 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiEnti
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin.CodbiFormResourcesPlugin
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
 import com.google.gson.JsonSyntaxException
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeData
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeValidationResult
@@ -41,6 +42,13 @@ class StructuredDataStoreAction : IPluginServletAction {
   private val lock = ReentrantReadWriteLock()
 
   companion object {
+    /**
+     * The element sections of the documentation JSON whose entries carry a JavaScript `Code` body.
+     * An entry of one of these sections is a REAL element exactly when its `Code` is non-blank.
+     */
+    private val DOCUMENTATION_SECTIONS =
+        listOf("detFunctionalities", "detElementplaceholder", "detStandards")
+
     /**
      * Serializes the code payload of the `CODE` action as the JSON the clients expect.
      *
@@ -242,6 +250,15 @@ class StructuredDataStoreAction : IPluginServletAction {
         loadDataFromFile()
 
         lock.read {
+          if (documentation.isEmpty()) {
+            LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
+                .warn(
+                    "[[ CodBi / LocalAPIDoc ] Retrieve: NO documentation stored under '{}' — the manager and every CodBi element list stay EMPTY. ]",
+                    documentationKey)
+          } else {
+            logDocumentationSummary(documentation)
+          }
+
           servletResponse.value =
               if (documentation.isEmpty())
                   "{\"fslFunctionalities\":\"\",\"detFunctionalities\":{},\"fslElementplaceholder\":\"\",\"detElementplaceholder\":{},\"fileListing\":\"\",\"detStandards\":{}}"
@@ -281,6 +298,34 @@ class StructuredDataStoreAction : IPluginServletAction {
 
             return PluginServletActionRetVal(servletResponse)
           }
+
+          // #region Wipe guard
+          // `Update` replaces the COMPLETE, installation-wide documentation in one shot, built from
+          // whatever a single browser holds in memory. A client whose state got lost - a failed
+          // `Retrieve` answers with the valid EMPTY document, after which the client prunes its
+          // registry and pushes the pruned result back - would therefore delete every local element
+          // for every installation sharing this database. Refuse a TOTAL wipe unless it is
+          // confirmed
+          // explicitly (`ForceEmpty=true`).
+          val storedElements = countDocumentedElements(dbLoad(documentationKey))
+          val incomingElements = countDocumentedElements(toWrite)
+          val forceEmpty =
+              params.requestParameters["ForceEmpty"]?.firstOrNull()?.equals("true", true) == true
+
+          if (storedElements > 0 && incomingElements == 0 && !forceEmpty) {
+            LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
+                .error(
+                    "[[ CodBi / LocalAPIDoc ] UPDATE (sync) by user '{}': REFUSED by the wipe guard - the incoming documentation carries no element with a code body while {} element(s) are stored. Resend with ForceEmpty=true to overwrite anyway. ]",
+                    currentUser,
+                    storedElements)
+
+            servletResponse.value =
+                "{\"status\": \"error\", \"reason\": \"EMPTY_OVERWRITE\", \"storedElements\": $storedElements, \"incomingElements\": $incomingElements, \"message\": \"Refused to overwrite the local API documentation: the incoming document contains no element with a code body, but $storedElements element(s) are currently stored. This usually means a failed read or a broken synchronization. Resend with ForceEmpty=true to overwrite anyway.\"}"
+            servletResponse.httpStatusCode = HttpURLConnection.HTTP_CONFLICT
+
+            return PluginServletActionRetVal(servletResponse)
+          }
+          // #endregion
 
           lock.write {
             documentation = toWrite
@@ -353,6 +398,67 @@ class StructuredDataStoreAction : IPluginServletAction {
     val content = dbLoad(documentationKey)
 
     lock.write { documentation = content ?: "" }
+  }
+
+  /**
+   * Logs what the stored documentation actually contains — per section and, most importantly, per
+   * STANDARD CONFIGURATION.
+   *
+   * The form-level CodBi panel builds its "standard configurations" tree from `fileListing` alone
+   * and the designer DROPS every entry of it that the stored `detStandards` does not define with a
+   * non-empty `Description` (see `LocalDocInterface`). When one local configuration shows up there
+   * and another does not, the answer is exactly these numbers per entry, so print them:
+   * - `description` empty → the designer hides the configuration (it is treated as a tree path
+   *   segment)
+   * - `fileListing` missing the `<id>.js` entry → the configuration can never be listed
+   * - `code` empty → the JavaScript lives in the separate `<detail>_<element>` code row
+   *
+   * @param json The stored documentation JSON.
+   */
+  private fun logDocumentationSummary(json: String) {
+    try {
+      val root = gson.fromJson(json, JsonObject::class.java) ?: return
+      val logger = LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
+      val counts =
+          DOCUMENTATION_SECTIONS.joinToString(", ") { section ->
+            "$section=${root.getAsJsonObject(section)?.size() ?: 0}"
+          }
+      val fileListing = root.get("fileListing")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+
+      logger.info(
+          "[[ CodBi / LocalAPIDoc ] Retrieve: documentation={} char(s) | {} | fileListing={} ]",
+          json.length,
+          counts,
+          if (fileListing.isBlank()) "<empty>" else fileListing)
+
+      val standards = root.getAsJsonObject("detStandards") ?: return
+
+      if (standards.size() == 0) {
+        logger.warn(
+            "[[ CodBi / LocalAPIDoc ] Retrieve: detStandards is EMPTY — every local standard configuration is invisible in the form panel. ]")
+      }
+
+      for (entry in standards.entrySet()) {
+        val def = entry.value as? JsonObject
+        val description = def?.get("Description")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+        val code = def?.get("Code")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+
+        logger.info(
+            "[[ CodBi / LocalAPIDoc ] Retrieve: detStandards['{}'] description={} char(s){} | code={} char(s){} | properties=[{}] ]",
+            entry.key,
+            description.length,
+            if (description.isBlank()) " <-- EMPTY: the designer HIDES this configuration" else "",
+            code.length,
+            if (code.isBlank()) " <-- empty (JavaScript likely in the code row)" else "",
+            def?.keySet()?.joinToString(", ") ?: "")
+      }
+    } catch (X: Exception) {
+      LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
+          .warn(
+              "[[ CodBi / LocalAPIDoc ] Could not summarise the stored documentation ({}: {}) ]",
+              X.javaClass.name,
+              X.message)
+    }
   }
 
   /**
@@ -440,6 +546,53 @@ class StructuredDataStoreAction : IPluginServletAction {
   // region Database Operations
 
   /**
+   * Counts the elements of a documentation JSON that actually carry a code body.
+   *
+   * The count is what the `UPDATE` wipe guard compares: `storedElements > 0` and `incomingElements
+   * == 0` means "the caller is about to delete the whole library", which is only allowed after an
+   * explicit confirmation.
+   *
+   * A parsing accident must never block a legitimate save, so any failure yields `0` (the guard
+   * stays silent) and is only logged.
+   *
+   * @param json The documentation JSON, or `null`/blank when nothing is stored yet.
+   * @return The number of entries with a non-blank `Code` across all element sections.
+   */
+  private fun countDocumentedElements(json: String?): Int {
+    if (json.isNullOrBlank()) {
+      return 0
+    }
+
+    return try {
+      val root = gson.fromJson(json, JsonObject::class.java) ?: return 0
+      var count = 0
+
+      for (sectionName in DOCUMENTATION_SECTIONS) {
+        val section = root.getAsJsonObject(sectionName) ?: continue
+
+        for (entry in section.entrySet()) {
+          val element = entry.value as? JsonObject ?: continue
+          val code = element.get("Code")?.takeIf { it.isJsonPrimitive }?.asString
+
+          if (!code.isNullOrBlank()) {
+            count++
+          }
+        }
+      }
+
+      count
+    } catch (X: Exception) {
+      LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
+          .warn(
+              "[[ CodBi / LocalAPIDoc ] Could not count the documented elements ({}: {}), the wipe guard is skipped. ]",
+              X.javaClass.name,
+              X.message)
+
+      0
+    }
+  }
+
+  /**
    * Loads a value from the `codbi_local_apidoc` table by key.
    *
    * @param key The data_key to look up.
@@ -471,8 +624,17 @@ class StructuredDataStoreAction : IPluginServletAction {
 
       return value
     } catch (X: Exception) {
+      // Log the throwable ITSELF, not only its message: a failing persistence unit (e.g. a
+      // Liquibase checksum validation error that aborted the plugin's migration run, leaving
+      // the EMF unusable) can only be diagnosed from the class name + stack trace. Dropping it
+      // turned a hard storage failure into an empty Local API-Doc manager with no trace at all.
       LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
-          .error("[[ CodBi / LocalAPIDoc ] Error loading key '$key': ${X.message} ]")
+          .error(
+              "[[ CodBi / LocalAPIDoc ] Error loading key '{}': {}: {} ]",
+              key,
+              X.javaClass.name,
+              X.message,
+              X)
 
       return null
     } finally {
@@ -529,7 +691,12 @@ class StructuredDataStoreAction : IPluginServletAction {
       }
 
       LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
-          .error("[[ CodBi / LocalAPIDoc ] Error saving key '$key': ${X.message} ]")
+          .error(
+              "[[ CodBi / LocalAPIDoc ] Error saving key '{}': {}: {} ]",
+              key,
+              X.javaClass.name,
+              X.message,
+              X)
 
       return false
     } finally {
@@ -573,7 +740,12 @@ class StructuredDataStoreAction : IPluginServletAction {
       }
 
       LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
-          .error("[[ CodBi / LocalAPIDoc ] Error deleting key '$key': ${X.message} ]")
+          .error(
+              "[[ CodBi / LocalAPIDoc ] Error deleting key '{}': {}: {} ]",
+              key,
+              X.javaClass.name,
+              X.message,
+              X)
     } finally {
       try {
         em.close()
@@ -617,7 +789,12 @@ class StructuredDataStoreAction : IPluginServletAction {
 
       LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
           .error(
-              "[[ CodBi / LocalAPIDoc ] Error renaming key '$oldKey' to '$newKey': ${X.message} ]")
+              "[[ CodBi / LocalAPIDoc ] Error renaming key '{}' to '{}': {}: {} ]",
+              oldKey,
+              newKey,
+              X.javaClass.name,
+              X.message,
+              X)
     } finally {
       try {
         em.close()

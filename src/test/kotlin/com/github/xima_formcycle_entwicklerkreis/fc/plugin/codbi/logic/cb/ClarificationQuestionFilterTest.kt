@@ -70,6 +70,39 @@ class ClarificationQuestionFilterTest {
   }
 
   @Test
+  fun `a re-ask of a later question in an earlier numbered blob is detected`() {
+    // Reported duplicate loop: the blob's SECOND question ("Veranstaltung") was re-asked after it
+    // had already been answered, while only the first question was recognized as a repeat.
+    val asked =
+        listOf(
+            "1. Wie soll das Feld \u201EArt des Gesch\u00E4fts\u201C dargestellt werden?\n" +
+                "2. Bitte geben Sie die Auswahlm\u00F6glichkeiten f\u00FCr das Feld \u201EVeranstaltung\u201C an (Anzeige-Text | Wert).")
+    assertTrue(
+        ClarificationQuestionFilter.isAlreadyAsked(
+            "Bitte geben Sie die Auswahlm\u00F6glichkeiten f\u00FCr das Feld \u201EVeranstaltung\u201C an (Anzeige-Text | Wert). Sie k\u00F6nnen weitere Optionen frei eingeben.",
+            asked))
+  }
+
+  @Test
+  fun `the same quoted field is the same decision even when re-worded`() {
+    assertTrue(
+        ClarificationQuestionFilter.isAlreadyAsked(
+            "Bitte geben Sie die Auswahlm\u00F6glichkeiten f\u00FCr das Feld \u201EVeranstaltung\u201C an (Anzeige-Text | Wert).",
+            listOf(
+                "Welche Auswahl-Optionen sollen im Dropdown-Feld \u201EVeranstaltung\u201C angezeigt werden?")))
+  }
+
+  @Test
+  fun `different quoted fields are not the same decision`() {
+    // Same boilerplate sentence, but the quoted field name differs — this is a NEW decision.
+    assertFalse(
+        ClarificationQuestionFilter.isAlreadyAsked(
+            "Bitte geben Sie die Auswahlm\u00F6glichkeiten f\u00FCr das Feld \u201EAnbieter\u201C an (Anzeige-Text | Wert).",
+            listOf(
+                "Bitte geben Sie die Auswahlm\u00F6glichkeiten f\u00FCr das Feld \u201EVeranstaltung\u201C an (Anzeige-Text | Wert).")))
+  }
+
+  @Test
   fun `a genuinely different question is kept`() {
     val asked = listOf("Wie viele Tage sollen angezeigt werden?")
     assertFalse(

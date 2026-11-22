@@ -1273,17 +1273,14 @@ class Standard : LLAMA() {
    */
   internal fun resolveReasoningEffort(modelId: String): String? {
     val resolved = requestReasoningEffort.get() ?: configuredReasoningEffort(modelId)
-    // BUILD passes are CAPPED at the lowest level. Building a form from a document is a
-    // transcription
-    // task: the model must emit a large JSON document, and every token spent thinking is a token
-    // not
-    // spent on the answer. A reasoning provider left on its default (or on `medium`/`high`)
-    // otherwise
-    // answers a document build with EMPTY content and a 100k+ char analysis. The cap is a MAXIMUM,
-    // so
-    // an explicitly configured `low` stays `low`, and the chat/workflow/translate passes (no cap
-    // set)
-    // keep the user's or the plugin's setting unchanged.
+    // BUILD passes are CAPPED at the lowest level. Building a form OR a workflow from a document is
+    // a transcription task: the model must emit a large JSON document, and every token spent
+    // thinking is a token not spent on the answer. A reasoning provider left on its default (or on
+    // `medium`/`high`) otherwise answers a build with EMPTY content and a 100k+ char analysis
+    // (observed on a 5-image request: 35598 reasoning tokens, `content` empty — the workflow pass
+    // then had nothing to parse). The cap is a MAXIMUM, so an explicitly configured `low` stays
+    // `low`, and the chat/classify/translate passes (no cap set) keep the user's or the plugin's
+    // setting unchanged.
     val cap = buildPassReasoningCap.get() ?: return resolved
     return if (reasoningRank(resolved) > reasoningRank(cap)) cap else resolved
   }

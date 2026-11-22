@@ -1300,11 +1300,97 @@ export function enableLocalDocInterface(): void {
             window.CodbiPluginData.fileListing = JSON.stringify([
               ...new Set([...parseFileListResponse(builtinFileListing), ...newFl]),
             ]);
+            // #region DIAGNOSTIC: why is a standard configuration missing from the form panel?
+            // The form panel's tree (`MultiSelect.populateStandards`) is built from
+            // `CodbiPluginData.fileListing` and from NOTHING else, and this block is the only place
+            // that filters it. One verdict per STORED configuration plus the final listing, so a
+            // missing id can be traced to its reason instead of guessed:
+            //   - not in `detStandards`             -> never stored (check the server's Retrieve log)
+            //   - in `detStandards`, description "" -> hidden on purpose (treated as a path segment)
+            //   - in `detStandards` but no `.js`    -> cannot be listed at all
+            //   - matches a built-in                -> always listed
+            console.info(
+              "[[ CodBi ][ StandardListing ] stored standard configurations:",
+              Object.keys(response.detStandards ?? {}).map((key) => {
+                const def = response.detStandards[key] as { Description?: string; Code?: string } | null;
+                const description = String(def?.Description ?? "");
+                const lower = key.toLowerCase();
+                return {
+                  id: key,
+                  description:
+                    description === "" ? "<EMPTY - hidden by the designer>" : `${description.length} char(s)`,
+                  codeLength: String(def?.Code ?? "").length,
+                  inStoredFileListing: storedEntries.some((file) => baseName(file).toLowerCase() === lower),
+                  matchesBuiltin: builtinNames.has(lower),
+                };
+              }),
+            );
+            console.info(
+              "[[ CodBi ][ StandardListing ] stored fileListing:",
+              storedEntries,
+              "| builtin fileListing:",
+              parseFileListResponse(builtinFileListing),
+              "| dropped (no detStandards entry with a description):",
+              dropped,
+              "| merged fileListing (before deriving missing entries):",
+              JSON.parse(String(window.CodbiPluginData.fileListing ?? "[]")),
+            );
+            // #endregion
           } else {
             // No stored standards at all: the listing is the pure built-in one. Ghosts of deleted
             // local configurations must not survive here either.
             window.CodbiPluginData.fileListing = JSON.stringify(parseFileListResponse(builtinFileListing));
+            console.info(
+              "[[ CodBi ][ StandardListing ] the stored documentation carries NO fileListing - only " +
+                "built-in configurations reach the form panel. Stored detStandards key(s):",
+              Object.keys(response.detStandards ?? {}),
+              "| builtin listing:",
+              parseFileListResponse(builtinFileListing),
+            );
           }
+
+          // #region Derive missing listing entries from the stored documentation
+          // `fileListing` is the ONLY source of the form panel's standard-configuration tree
+          // (`MultiSelect.populateStandards`), and an entry whose `<id>.js` never made it into that
+          // array can NEVER be listed - no matter that `detStandards` defines it completely. That
+          // happened for configurations committed before the writer started appending the file name,
+          // and it happens for every writer that does not touch the listings. Derive the file names
+          // from the stored entries themselves, using the very same "non-empty Description" rule the
+          // listings use, so anything the documentation DEFINES becomes selectable. Idempotent: the
+          // names are de-duplicated on every merge.
+          const derivedFileNames = (declared: Record<string, unknown> | undefined): string[] =>
+            Object.entries(declared ?? {})
+              .filter(([, def]) => String((def as { Description?: string } | null)?.Description ?? "").trim() !== "")
+              .map(([key]) => `${key}.js`);
+          const unionWithFileNames = (serialized: string | undefined, extra: readonly string[]): string =>
+            JSON.stringify([...new Set([...parseFileListResponse(String(serialized ?? "[]")), ...extra])]);
+
+          const derivedStandards = derivedFileNames(response.detStandards);
+          const derivedFunctionalities = derivedFileNames(response.detFunctionalities);
+          const derivedPlaceholders = derivedFileNames(response.detElementplaceholder);
+
+          window.CodbiPluginData.fileListing = unionWithFileNames(window.CodbiPluginData.fileListing, derivedStandards);
+          window.CodbiPluginData.fslFunctionalities = unionWithFileNames(
+            window.CodbiPluginData.fslFunctionalities,
+            derivedFunctionalities,
+          );
+          window.CodbiPluginData.fslElementplaceholder = unionWithFileNames(
+            window.CodbiPluginData.fslElementplaceholder,
+            derivedPlaceholders,
+          );
+
+          console.info(
+            "[[ CodBi ][ StandardListing ] ensured listing entries for stored element(s) — standard " +
+              "configurations:",
+            derivedStandards,
+            "| functionalities:",
+            derivedFunctionalities,
+            "| element placeholders:",
+            derivedPlaceholders,
+            "| final fileListing the panel receives:",
+            JSON.parse(String(window.CodbiPluginData.fileListing ?? "[]")),
+          );
+          // #endregion
 
           // #region Prune LOCAL entries the stored documentation no longer contains
           // A deleted local element is simply absent from the response, but the merges above only ADD
@@ -1328,12 +1414,25 @@ export function enableLocalDocInterface(): void {
           // LOCAL standard configurations WITHOUT a description are only tree path segments for the
           // manager (it hides and never offers them), but the per-element panel offered them as dead
           // rows. Drop them here so both surfaces agree.
+          const hiddenWithoutDescription: string[] = [];
           for (const key of Object.keys(window.CodbiPluginData.detStandards)) {
             const entry = window.CodbiPluginData.detStandards[key] as { local?: boolean; Description?: string };
             if (entry?.local === true && String(entry?.Description ?? "").trim() === "") {
               delete (window.CodbiPluginData.detStandards as Record<string, unknown>)[key];
               removedLocals.push(key.toLowerCase());
+              hiddenWithoutDescription.push(key);
             }
+          }
+          if (hiddenWithoutDescription.length > 0) {
+            // DIAGNOSTIC: the most common reason for "my local standard configuration is not listed" —
+            // it is stored, but WITHOUT a description, so it counts as a tree path segment and is
+            // hidden here AND removed from the form panel's `fileListing`. Give it a description in the
+            // local API-doc manager to make it selectable.
+            console.info(
+              "[[ CodBi ][ StandardListing ] hid local standard configuration(s) WITHOUT a description " +
+                "(also removed from the form panel listing):",
+              hiddenWithoutDescription,
+            );
           }
           if (removedLocals.length > 0) {
             pruneLocalFileListings(removedLocals);

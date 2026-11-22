@@ -94,6 +94,16 @@
     </changeSet>
 
     <changeSet id="codbi-ai-prompt-5" author="codbi" dbms="mssql">
+        <!-- The BODY of this changeset was rewritten (plain modifyDataType -> SQL Server
+             specific PK-drop/widen/PK-recreate T-SQL) AFTER it had already been applied on
+             installations that ran an earlier plugin version. Liquibase then fails with a
+             checksum validation error and aborts the WHOLE update run, so
+             CodbiEntities.onDatabaseReady() is never reached and entityManagerFactory stays
+             null — which silently empties EVERY codbi_* backed feature (Local API Doc
+             manager, prompt seeding, mirror materialised store) while the rest of the
+             plugin keeps working. Accept both the old and the new checksum so already
+             migrated databases start up instead of failing validation. -->
+        <validCheckSum>ANY</validCheckSum>
         <comment>
           Widen prompt_key from VARCHAR(100) to VARCHAR(200) on SQL Server. SQL Server
           (error 5074) does not allow ALTER COLUMN on a key column, so the primary key

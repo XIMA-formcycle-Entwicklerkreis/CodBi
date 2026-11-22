@@ -35,6 +35,7 @@
   { "file": "codbi-chat-system-prompt.md", "key": "codbi.chat_system_prompt" },
   { "file": "codbi-chat-matomo-configured.md", "key": "codbi.chat_matomo_configured" },
   { "file": "codbi-chat-matomo-not-configured.md", "key": "codbi.chat_matomo_not_configured" },
+  { "file": "codbi-chat-history.md", "key": "codbi.chat_history" },
   { "file": "codbi-matomo-stats-configured.md", "key": "codbi.matomo_stats_configured" },
   { "file": "codbi-matomo-stats-not-configured.md", "key": "codbi.matomo_stats_not_configured" },
   { "file": "codbi-fallback-form-system.md", "key": "codbi.fallback_form_system" },

@@ -654,6 +654,16 @@ interface HistoryTimelineEntry {
   changed?: number;
 }
 
+/** One saved state of the form (a save backup "Speicherung" or an explicit version). The COMPLETE,
+ *  limit-independent list drives the time-slice slider so every saved state is a stop. */
+interface HistorySnapshotEntry {
+  label?: string;
+  source?: string;
+  version?: number | null;
+  at?: string | null;
+  author?: string | null;
+}
+
 /** One changed attribute of an element event. */
 interface HistoryNodeEventField {
   attr?: string;
@@ -690,6 +700,8 @@ interface HistoryDiagramNode {
   name?: string | null;
   path?: string;
   type?: string;
+  /** Stable technical id of the element (workflow nodes carry a `uuid`). */
+  uuid?: string | null;
   /** Index of this node's parent in the same node array (absent for a root). */
   parent?: number | null;
   /** Per-element change events (who changed which attribute when). */
@@ -698,6 +710,12 @@ interface HistoryDiagramNode {
   created?: HistoryNodeCreated | null;
   /** True for a REMOVED element, rendered as a faded ghost node. */
   removed?: boolean;
+}
+
+/** A parent→child edge of the workflow node tree, referenced by the nodes' `uuid`s. */
+interface WorkflowEdge {
+  from?: string | null;
+  to?: string | null;
 }
 
 /** A laid-out diagram box (x/y is the vertical CENTER of the box). */
@@ -736,6 +754,17 @@ const EMPTY_DIAGRAM_LAYOUT: HistoryDiagramLayout = {
   height: 40,
 };
 
+/** One draggable "time slice" stop on the vertical history slider rail. Each stop corresponds to a
+ *  saved state (Speicherung / workflow backup) of the form. `top` (0..100) is the vertical position
+ *  of the stop on the rail; selecting it re-filters the diagram so only changes recorded up to and
+ *  including `at` remain marked as changed/added. */
+interface HistorySliceStop {
+  at: string;
+  author: string | null;
+  label: string;
+  top: number;
+}
+
 /** Structured FORMCYCLE version history attached to a chat answer. */
 interface HistoryReport {
   kind?: string;
@@ -747,6 +776,8 @@ interface HistoryReport {
   };
   timeline?: HistoryTimelineEntry[];
   versions?: HistoryVersionEntry[];
+  /** The COMPLETE list of every saved state of the form (see HistorySnapshotEntry). */
+  snapshots?: HistorySnapshotEntry[];
   summary?: {
     versionsInRange?: number;
     added?: number;
@@ -761,7 +792,7 @@ interface HistoryReport {
     backupsAvailable?: number;
     note?: string;
     history?: Array<Record<string, unknown>>;
-    diagram?: { type?: string; nodes?: HistoryDiagramNode[] };
+    diagram?: { type?: string; nodes?: HistoryDiagramNode[]; links?: WorkflowEdge[] };
   };
   warnings?: string[];
 }
@@ -1241,6 +1272,10 @@ export class AiAssistant implements OnInit, OnDestroy {
   /** Our OWN maximize state — PrimeNG's maximizable depends on an animation lifecycle that does not
    *  run in this embedded context (its `container` stays undefined), so we size the dialog directly. */
   historyGraphMaximized = false;
+  /** Selected time-slice cutoff per rendered graph instance, keyed by `${scope}:${kind}`. A `null`
+   *  entry means "show everything" (the default, newest state). Setting a cutoff re-filters each
+   *  node box so only changes whose `at`/`created.at` fall on or before the cutoff stay marked. */
+  private readonly historyTimeSlice = new Map<string, string | null>();
 
   /** Dialog size for the current maximize state (CSS transition animates the change). */
   get historyGraphDialogStyle(): Record<string, string> {
@@ -5062,7 +5097,10 @@ export class AiAssistant implements OnInit, OnDestroy {
     if (!history) return EMPTY_DIAGRAM_LAYOUT;
     const cached = this.historyFlowLayouts.get(history);
     if (cached) return cached;
-    const layout = this.layoutHistoryFlow(history.workflow?.diagram?.nodes ?? []);
+    const layout = this.layoutHistoryFlow(
+      history.workflow?.diagram?.nodes ?? [],
+      history.workflow?.diagram?.links ?? [],
+    );
     this.historyFlowLayouts.set(history, layout);
     return layout;
   }
@@ -5173,21 +5211,77 @@ export class AiAssistant implements OnInit, OnDestroy {
       links,
       // Extra horizontal room for the floating detail card (it is opened next to the node).
       width: 32 + (maxDepth + 1) * colW + 380,
-      height: nextY + rowH / 2,
+      height: nextY + rowH / 2 + AiAssistant.HISTORY_DIAGRAM_BOTTOM_PAD,
     };
   }
 
-  /** Lays out the workflow elements as a vertical flow (one box per element, arrows downward). */
-  private layoutHistoryFlow(nodes: HistoryDiagramNode[]): HistoryDiagramLayout {
+  /** Empty space (px) added below the last diagram node so it is not clipped by the panel edge. */
+  private static readonly HISTORY_DIAGRAM_BOTTOM_PAD = 64;
+
+  /**
+   * Lays out the workflow elements along their execution paths from left to right: each column is a
+   * "layer" (nodes at the same execution depth), and every node is linked to its children by a
+   * left-to-right elbow connector. When the payload carries no edges (older backups or a flat
+   * graph) it falls back to the previous vertical flow so the graph stays readable.
+   */
+  private layoutHistoryFlow(nodes: HistoryDiagramNode[], edges: WorkflowEdge[] = []): HistoryDiagramLayout {
     if (nodes.length === 0) return EMPTY_DIAGRAM_LAYOUT;
     const boxW = 200;
     const boxH = this.historyDiagramBoxHeight;
     const gap = 26;
-    const x = 16;
+    const startX = 16;
+    const startY = 24;
+    const colW = 240;
     const keys = this.historyNodeKeys(nodes).map((key) => `wf:${key}`);
+
+    // Resolve the uuid edges onto node indices.
+    const uuidToIndex = new Map<string, number>();
+    nodes.forEach((n, i) => {
+      if (n.uuid) uuidToIndex.set(n.uuid, i);
+    });
+    const children: number[][] = nodes.map(() => []);
+    const hasParent = new Array<boolean>(nodes.length).fill(false);
+    edges.forEach((e) => {
+      if (!e.from || !e.to) return;
+      const from = uuidToIndex.get(e.from);
+      const to = uuidToIndex.get(e.to);
+      if (from === undefined || to === undefined || from === to) return;
+      if (!children[from].includes(to)) children[from].push(to);
+      hasParent[to] = true;
+    });
+    const hasEdges = edges.some((e) => e.from && e.to);
+
+    // Assign every node a layer = longest path from a root, so a path is read left to right.
+    const layer = new Array<number>(nodes.length).fill(0);
+    const roots = nodes.map((_, i) => i).filter((i) => !hasParent[i]);
+    const visited = new Array<boolean>(nodes.length).fill(false);
+    const topoOrder: number[] = [];
+    const topsort = (index: number): void => {
+      if (visited[index]) return;
+      visited[index] = true;
+      topoOrder.push(index);
+      children[index].forEach((c) => {
+        layer[c] = Math.max(layer[c], layer[index] + 1);
+        topsort(c);
+      });
+    };
+    roots.forEach(topsort);
+    // Orphans / cycles that are not reachable from a root get their own first column.
+    nodes.forEach((_, i) => {
+      if (!visited[i]) {
+        layer[i] = 0;
+        topoOrder.push(i);
+      }
+    });
+    // A stable vertical slot = order of first appearance in the topological walk.
+    const slot = new Array<number>(nodes.length).fill(0);
+    topoOrder.forEach((i, s) => {
+      slot[i] = s;
+    });
+
     const boxes: HistoryDiagramBox[] = nodes.map((n, i) => ({
-      x,
-      y: 24 + i * (boxH + gap),
+      x: startX + (hasEdges ? layer[i] * colW : 0),
+      y: startY + slot[i] * (boxH + gap),
       label: this.diagramNodeLabel(n),
       key: keys[i],
       index: i,
@@ -5196,16 +5290,37 @@ export class AiAssistant implements OnInit, OnDestroy {
       created: n.created ?? null,
       changedDescendants: [],
     }));
-    const links: HistoryDiagramLink[] = nodes.slice(1).map((_, i) => {
-      const y1 = boxes[i].y + boxH / 2;
-      const y2 = boxes[i + 1].y - boxH / 2;
-      return { d: `M ${x + boxW / 2} ${y1} V ${y2}` };
-    });
+
+    let links: HistoryDiagramLink[] = [];
+    if (hasEdges) {
+      // Left-to-right elbow connectors: out of the parent's right edge, into the child's left edge.
+      links = [];
+      children.forEach((kids, i) => {
+        kids.forEach((child) => {
+          const x1 = boxes[i].x + boxW;
+          const y1 = boxes[i].y;
+          const x2 = boxes[child].x;
+          const y2 = boxes[child].y;
+          const midX = (x1 + x2) / 2;
+          links.push({ d: `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}` });
+        });
+      });
+    } else {
+      // No connectivity info: keep a simple downward chain between consecutive nodes.
+      links = nodes.slice(1).map((_, i) => {
+        const y1 = boxes[i].y + boxH / 2;
+        const y2 = boxes[i + 1].y - boxH / 2;
+        return { d: `M ${startX + boxW / 2} ${y1} V ${y2}` };
+      });
+    }
+
+    const maxLayer = hasEdges ? nodes.reduce((max, _n, i) => Math.max(max, layer[i]), 0) : 0;
+    const bottom = startY + nodes.length * (boxH + gap);
     return {
       boxes,
       links,
-      width: x + boxW + 32 + 380,
-      height: 32 + nodes.length * (boxH + gap),
+      width: startX + (maxLayer + 1) * colW + 32 + 380,
+      height: bottom + AiAssistant.HISTORY_DIAGRAM_BOTTOM_PAD,
     };
   }
 
@@ -5215,6 +5330,62 @@ export class AiAssistant implements OnInit, OnDestroy {
     const kind = (node.kind ?? node.type ?? "").trim();
     const text = kind && kind !== base ? `${base} · ${kind}` : base;
     return text.length > 28 ? `${text.slice(0, 27)}…` : text;
+  }
+
+  /** Lazily created 2D context used to measure diagram label widths for truncation. */
+  private labelMeasure: { ctx: CanvasRenderingContext2D } | null = null;
+
+  /**
+   * The label of a diagram box, truncated so it never overflows the rounded box rect. The box width
+   * differs by kind (workflow 200px, form tree 170px) and the text starts right of the change dot, so
+   * the available width is measured with the real font and `…`-appended when it does not fit.
+   */
+  historyBoxText(kind: string, box: HistoryDiagramBox): string {
+    const text = box.label ?? "";
+    const boxW = this.historyBoxWidth(kind);
+    // Text x is b.x+18 when a change dot is drawn (see template), else b.x+8. Use the tighter (dot)
+    // offset so the label never collides with the dot; box rect has 6px corner radius.
+    const avail = boxW - 18 - 9;
+    return this.fitLabel(text, avail);
+  }
+
+  /** The horizontal size of a diagram box, matching the layout width used for the given kind. */
+  historyBoxWidth(kind: string): number {
+    return kind === "workflow" ? 200 : this.historyDiagramBoxWidth;
+  }
+
+  /** Truncates a label with an ellipsis so it fits `avail` px in the 11px box font. */
+  private fitLabel(text: string, avail: number): string {
+    if (avail <= 0 || !text) return "";
+    if (!this.labelMeasure) {
+      const canvas = document.createElement("canvas");
+      this.labelMeasure = { ctx: canvas.getContext("2d") as CanvasRenderingContext2D };
+    }
+    const ctx = this.labelMeasure.ctx;
+    ctx.font = "11px system-ui, -apple-system, 'Segoe UI', sans-serif";
+    if (ctx.measureText(text).width <= avail) return text;
+    // Binary search the longest prefix whose width fits, then append an ellipsis.
+    let lo = 1;
+    let hi = text.length;
+    let best = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const w = ctx.measureText(text.slice(0, mid)).width;
+      if (w <= avail) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (best >= text.length) return text;
+    let cut = best;
+    let shown = text.slice(0, cut) + "…";
+    while (cut > 0 && ctx.measureText(shown).width > avail) {
+      cut -= 1;
+      shown = text.slice(0, cut) + "…";
+    }
+    return shown;
   }
 
   /** Unique, stable keys for the diagram nodes (technical name → path → index). */
@@ -5237,6 +5408,181 @@ export class AiAssistant implements OnInit, OnDestroy {
   historyGraphTitle(history: HistoryReport | null | undefined, kind: string): string {
     if (kind === "workflow") return "Workflow";
     return `Aufbau — ${history?.diagram?.title ?? "Formular"}`;
+  }
+
+  /** Resolves the currently selected time-slice cutoff for a rendered graph instance. */
+  private historyCutoff(scope: string, kind: string): string | null {
+    return this.historyTimeSlice.get(`${scope}:${kind}`) ?? null;
+  }
+
+  /** Whether the time-slice slider should be shown (needs at least two saved states). */
+  historySliceVisible(history: HistoryReport | null | undefined, kind: string): boolean {
+    return this.historySliceStops(history, kind).length > 1;
+  }
+
+  /** The stops (saved states / Speicherungen) of the time-slice slider, oldest at the top. */
+  historySliceStops(history: HistoryReport | null | undefined, kind: string): HistorySliceStop[] {
+    if (!history) return [];
+    const raw: Array<{ at: string; author: string | null; label: string }> = [];
+    if (kind === "workflow") {
+      for (const w of this.historyWorkflowEntries(history)) {
+        if (!w.at) continue;
+        raw.push({
+          at: w.at,
+          author: w.author,
+          label: w.name?.trim() || "Workflow-Aktualisierung",
+        });
+      }
+    } else {
+      // The COMPLETE `history.snapshots` list (every save backup + every explicit version) drives the
+      // time-slice slider, so each saved state of the form is a stop — independent of the diff limit.
+      // Older payloads fall back to the diffed `versions` and then the chart `timeline`.
+      const snapshots = history.snapshots ?? [];
+      if (snapshots.length > 0) {
+        for (const s of snapshots) {
+          const at = s.at ?? null;
+          if (!at) continue;
+          raw.push({
+            at,
+            author: s.author ?? null,
+            label:
+              [s.label, s.version != null ? `Version ${s.version}` : null, s.source]
+                .filter((val) => !!val)
+                .join(" · ") || "Speicherung",
+          });
+        }
+      }
+      if (raw.length === 0) {
+        for (const v of history.versions ?? []) {
+          const at = v.publishedAt ?? v.modifiedAt ?? null;
+          if (!at) continue;
+          raw.push({
+            at,
+            author: v.author ?? v.editor ?? null,
+            label:
+              [v.label, v.version != null ? `Version ${v.version}` : null, v.source]
+                .filter((val) => !!val)
+                .join(" · ") || "Speicherung",
+          });
+        }
+      }
+      if (raw.length === 0) {
+        for (const t of history.timeline ?? []) {
+          if (!t.date) continue;
+          raw.push({
+            at: t.date,
+            author: t.author ?? null,
+            label:
+              [t.label, t.version != null ? `Version ${t.version}` : null, t.source]
+                .filter((val) => !!val)
+                .join(" · ") || "Speicherung",
+          });
+        }
+      }
+    }
+    raw.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    if (raw.length === 1) {
+      return [{ ...raw[0], top: 50 }];
+    }
+    return raw.map((r, i) => ({
+      ...r,
+      top: (i / (raw.length - 1)) * 100,
+    }));
+  }
+
+  /** Compact display of an ISO/date-time string for the slider labels. */
+  private historyShortTime(at: string): string {
+    const trimmed = at.replace(/\.[0-9]{1,6}Z$/i, "Z");
+    const d = new Date(trimmed);
+    if (Number.isNaN(d.getTime())) return at;
+    return d.toLocaleString([], {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  /** Vertical label of a time-slice stop: time + user. */
+  historySliceStopLabel(stop: HistorySliceStop): string {
+    const when = this.historyShortTime(stop.at);
+    return stop.author ? `${when} · ${stop.author}` : when;
+  }
+
+  /** Whether a stop is the currently active one. */
+  historySliceActive(scope: string, kind: string, stop: HistorySliceStop): boolean {
+    return this.historyCutoff(scope, kind) === stop.at;
+  }
+
+  /** Selects a time-slice stop (toggling back to "everything" when it is already selected). */
+  historySliceSelect(scope: string, kind: string, stop: HistorySliceStop): void {
+    const key = `${scope}:${kind}`;
+    const next = this.historyCutoff(scope, kind) === stop.at ? null : stop.at;
+    this.historyTimeSlice.set(key, next);
+    this.expandedHistoryNode = null;
+    this.cdr.markForCheck();
+  }
+
+  /** The events of a node box, filtered by the active time-slice cutoff. */
+  historyVisibleEvents(scope: string, kind: string, box: HistoryDiagramBox): HistoryNodeEvent[] {
+    const cutoff = this.historyCutoff(scope, kind);
+    if (!cutoff) return box.events;
+    return box.events.filter((e) => (e.at ?? "") <= cutoff);
+  }
+
+  /** Number of events of a node box visible within the active time-slice. */
+  historyVisibleEventsLength(scope: string, kind: string, box: HistoryDiagramBox): number {
+    return this.historyVisibleEvents(scope, kind, box).length;
+  }
+
+  /** Whether a node box counts as "changed/added" within the active time-slice. */
+  historyVisibleChanged(scope: string, kind: string, box: HistoryDiagramBox): boolean {
+    return this.historyVisibleEventsLength(scope, kind, box) > 0;
+  }
+
+  /** Whether the "created" indicator of a node box is visible within the active time-slice. */
+  historyVisibleCreated(scope: string, kind: string, box: HistoryDiagramBox): boolean {
+    if (box.node.removed) return true;
+    if (!box.node.created || !box.node.created.at) return box.node.created != null;
+    const cutoff = this.historyCutoff(scope, kind);
+    if (!cutoff) return true;
+    return box.node.created.at <= cutoff;
+  }
+
+  /**
+   * Whether a node does NOT yet exist at the selected time-slice cutoff, i.e. it was only added in a
+   * LATER (future) snapshot. Such nodes stay visible so the structure is readable, but are marked as
+   * "Zukunft" (dashed/faded) so it is obvious they are generated only in a later timeline.
+   */
+  historyFutureNode(scope: string, kind: string, box: HistoryDiagramBox): boolean {
+    if (box.node.removed) return false;
+    if (!box.node.created || !box.node.created.at) return false;
+    const cutoff = this.historyCutoff(scope, kind);
+    if (!cutoff) return false;
+    return box.node.created.at > cutoff;
+  }
+
+  /** Descendant boxes that still count as "changed" within the active time-slice. */
+  historyVisibleChangedDescendantBoxes(
+    scope: string,
+    kind: string,
+    history: HistoryReport | null | undefined,
+    box: HistoryDiagramBox,
+  ): HistoryDiagramBox[] {
+    if (!history || box.changedDescendants.length === 0) return [];
+    const layout = this.historyDiagramLayout(history);
+    return box.changedDescendants
+      .map((i) => layout.boxes[i])
+      .filter((b): b is HistoryDiagramBox => !!b && this.historyVisibleChanged(scope, kind, b));
+  }
+
+  /** Latest visible change of a descendant, shown on the parent's badge. */
+  historyVisibleLastChangeLabel(scope: string, kind: string, box: HistoryDiagramBox): string {
+    const events = this.historyVisibleEvents(scope, kind, box);
+    const last = events[events.length - 1];
+    if (!last) return "";
+    return [this.historyEventActionLabel(last.action), last.snapshot, last.author].filter((v) => !!v).join(" · ");
   }
 
   /** Unique SVG marker id per rendered diagram instance (chat vs popup, form vs workflow). */

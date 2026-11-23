@@ -2,6 +2,8 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.history
 
 import com.alibaba.fastjson.JSON
 import com.alibaba.fastjson.JSONObject
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiEntities
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiAssistantLog
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.MirrorFormAccess
 import com.google.gson.JsonArray
 import com.google.gson.JsonNull
@@ -118,7 +120,7 @@ object FormHistoryReport {
     if (snapshots.isEmpty()) {
       warnings.add(
           "No form snapshots could be read (no explicit version and no readable save backup).")
-      return payloadWithWarnings(warnings, request, formKey, collection)
+      return payloadWithWarnings(warnings, request, formKey, formName, userContext, collection)
     }
 
     val selected = selectSnapshots(snapshots, request)
@@ -263,10 +265,27 @@ object FormHistoryReport {
           })
     }
 
-    val workflow = JsonObject()
-    if (request.scope == "workflow" || request.scope == "both") {
-      addWorkflowHistory(request, formKey, formName, userContext, workflow, warnings)
+    // The COMPLETE, limit-independent list of every saved state of the form (all save backups plus
+    // all explicit versions). This drives the time-slice slider so the user sees every Speicherung
+    // —
+    // not just the `limit`-bounded diffed subset. It stays small (one line per state), while the
+    // AI-facing `versions` array keeps only the diffed pairs for the prompt budget.
+    val snapshotsJson = JsonArray()
+    collection.snapshots.forEach { s ->
+      snapshotsJson.add(
+          JsonObject().apply {
+            addProperty("label", s.label)
+            addProperty("version", s.versionNumber)
+            addProperty("at", s.at)
+            addProperty("author", s.author)
+            addProperty("source", s.source)
+          })
     }
+
+    // The workflow graph is always populated when a workflow exists (>= 2 backups), independent of
+    // `scope`. It is shown in the chat/popup graphic and carries its own timeline.
+    val workflow = JsonObject()
+    addWorkflowHistory(request, formKey, formName, userContext, workflow, warnings)
 
     // Structure diagram of the newest snapshot in range (or the newest overall).
     val diagramSource = selected.lastOrNull() ?: snapshots.last()
@@ -362,6 +381,7 @@ object FormHistoryReport {
         JsonObject().apply {
           addProperty("scope", request.scope)
           add("snapshotCounts", meta)
+          add("snapshots", snapshotsJson)
           add("versions", versionsJson)
           add("summary", summary)
           add("diagram", diagram)
@@ -374,6 +394,7 @@ object FormHistoryReport {
         JsonObject().apply {
           addProperty("kind", "version_history")
           add("snapshotCounts", meta.deepCopy())
+          add("snapshots", snapshotsJson.deepCopy())
           add("timeline", timeline)
           add("versions", versionsJson.deepCopy())
           add("summary", summary)
@@ -388,12 +409,30 @@ object FormHistoryReport {
       warnings: JsonArray,
       request: Request,
       formKey: String?,
+      formName: String?,
+      userContext: Any?,
       collection: Collection
   ): Payload {
+    val workflow = JsonObject()
+    addWorkflowHistory(request, formKey, formName, userContext, workflow, warnings)
+
+    val snapshotsJson = JsonArray()
+    collection.snapshots.forEach { s ->
+      snapshotsJson.add(
+          JsonObject().apply {
+            addProperty("label", s.label)
+            addProperty("version", s.versionNumber)
+            addProperty("at", s.at)
+            addProperty("author", s.author)
+            addProperty("source", s.source)
+          })
+    }
+
     val root =
         JsonObject().apply {
           addProperty("scope", request.scope)
           addProperty("formKey", formKey)
+          add("snapshots", snapshotsJson)
           add("versions", JsonArray())
           add(
               "snapshotCounts",
@@ -403,6 +442,7 @@ object FormHistoryReport {
                 addProperty("snapshots", collection.snapshots.size)
                 addProperty("comparisonPossible", false)
               })
+          if (workflow.size() > 0) add("workflow", workflow)
           add("warnings", warnings)
         }
     return Payload(root.toString(), root.deepCopy())
@@ -453,7 +493,7 @@ object FormHistoryReport {
               label = "Speicherung",
               versionNumber = latest.versionNumber,
               at = backup.createdAt,
-              author = backup.createdBy,
+              author = enrichSystemAuthor(formKey, backup.createdBy, backup.createdAt),
               editor = null,
               source = "backup",
               json = json))
@@ -470,7 +510,9 @@ object FormHistoryReport {
               label = "Version ${version.versionNumber}",
               versionNumber = version.versionNumber,
               at = version.modifiedAt ?: version.createdAt,
-              author = version.createdBy,
+              author =
+                  enrichSystemAuthor(
+                      version.createdBy, formKey, version.modifiedAt ?: version.createdAt),
               editor = version.modifiedBy,
               source = "publish",
               json = json))
@@ -531,7 +573,9 @@ object FormHistoryReport {
               "FORMCYCLE keeps at most max_backups (default 10) per workflow version.")
       return
     }
-    val pairs = backups.takeLast((request.limit + 1).coerceAtLeast(2))
+    // Compare every workflow save backup so the time-slice slider shows each saved state. FORMCYCLE
+    // keeps at most max_backups (default 10) per version, so this stays cheap.
+    val pairs = backups
     val history = JsonArray()
     // Per-workflow-element events keyed by uuid, so the graph nodes become switches too.
     val eventMap = HashMap<String, JsonArray>()
@@ -630,6 +674,7 @@ object FormHistoryReport {
     target.add("history", history)
     val diagramSource = MirrorFormAccess.workflowBackupJson(userContext, pairs.last().id)
     val lines = WorkflowHistoryDiff.diagramLines(diagramSource, 40)
+    val links = WorkflowHistoryDiff.links(diagramSource, 80)
     target.add(
         "diagram",
         JsonObject().apply {
@@ -653,6 +698,22 @@ object FormHistoryReport {
                         add("events", events ?: JsonArray())
                         add("created", created ?: JsonNull.INSTANCE)
                       })
+                }
+              })
+          add(
+              "links",
+              JsonArray().also { arr ->
+                links.forEach { link ->
+                  // Only keep edges whose endpoints are among the rendered nodes, so the frontend
+                  // graph stays consistent with the visible node set.
+                  if (lines.any { it.uuid == link.fromUuid } &&
+                      lines.any { it.uuid == link.toUuid }) {
+                    arr.add(
+                        JsonObject().apply {
+                          addProperty("from", link.fromUuid)
+                          addProperty("to", link.toUuid)
+                        })
+                  }
                 }
               })
         })
@@ -687,6 +748,36 @@ object FormHistoryReport {
   }
 
   // endregion Build
+
+  // region Author resolution
+
+  /**
+   * Turns a `[System]` author into `[System(USER)]`: for save backups that FORMCYCLE wrote under
+   * its SYSTEM context (which carries no user ID), the probable causing user is looked up in
+   * CodBi's AI change log — the entry for the same form whose inference ended just before the
+   * backup was saved. This is the sequence when the editor was the AI assistant (the assistant
+   * returns the new form state and the frontend then saves it under the SYSTEM context). Falls back
+   * to the original `[System]` when no candidate is found, so the value always stays recognisable.
+   */
+  private fun enrichSystemAuthor(author: String?, formKey: String?, at: String?): String? {
+    val raw = author?.trim().orEmpty()
+    val username =
+        AiAssistantLog.resolveSystemAuthor(CodbiEntities.entityManagerFactory, formKey, at)
+    // [System] / System -> attribute the probable causing user, keep [System(...)] shape.
+    if (raw.equals("[system]", ignoreCase = true) || raw == "System") {
+      return if (username.isNullOrBlank()) raw else "[System($username)]"
+    }
+    // Bare form-key, e.g. "project-1010": FORMCYCLE stored the project key instead of a user name
+    // (save performed outside a real user session). Resolve the probable causing user the same way
+    // and keep the key recognisable: "project-1010 (via USER)".
+    if (raw.matches(FORM_KEY_ONLY) && username?.isNotBlank() == true) return "$raw (via $username)"
+    return raw
+  }
+
+  /** A bare CodBi form key like `project-123` (no human display name added). */
+  private val FORM_KEY_ONLY = Regex("^project-\\d+$")
+
+  // endregion Author resolution
 
   // region JSON helpers
 

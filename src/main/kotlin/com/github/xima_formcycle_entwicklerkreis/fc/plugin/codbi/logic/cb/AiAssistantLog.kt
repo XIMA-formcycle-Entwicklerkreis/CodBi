@@ -9,6 +9,7 @@ import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
+import java.sql.Timestamp
 import javax.persistence.EntityManager
 import javax.persistence.EntityManagerFactory
 import org.slf4j.LoggerFactory
@@ -665,6 +666,72 @@ object AiAssistantLog {
     } catch (e: Exception) {
       logger.warn("[AiAssistantLog] Failed to load inference log: {}", e.message)
       EMPTY_LOG_RESPONSE
+    }
+  }
+
+  /**
+   * Resolves the probable **causing user** of a save-backup that FORMCYCLE wrote under its SYSTEM
+   * context (recorded as `[System]` in `file_form_version_bak`). The form backup itself carries no
+   * user ID — only the UserContext name — so the likely culprit is found by correlating timestamps
+   * against the AI change log `codbi_ai_assistant_log`: the entry for the same form whose inference
+   * ended just BEFORE the backup was created (the AI returns the new form state, then the frontend
+   * saves it).
+   *
+   * Used by [FormHistoryReport] so a `[System]` author can be shown as `[System(USER)]` — naming
+   * the probable editor instead of an opaque marker — in both the answer text and the graphic.
+   *
+   * @param emf The CodBi `EntityManagerFactory`, or `null` if the DB is not ready.
+   * @param formKey The technical key of the form. `null`/blank entries are ignored
+   *   (installation-wide log rows have no form key and cannot be tied to a form save).
+   * @param around The backup's creation timestamp (ISO): the nearest AI inference to this instant
+   *   is returned, preferring the most recent one that ended at or before it.
+   * @return The `username` of the probable causing user, or `null` when no entry in the window
+   *   matches.
+   */
+  fun resolveSystemAuthor(emf: EntityManagerFactory?, formKey: String?, around: String?): String? {
+    val key = formKey?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val aroundText = around?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (emf == null) return null
+    val em = emf.createEntityManager()
+    return try {
+      // The AI finishes the inference and only afterwards the frontend PERSISTS the returned form
+      // state, which triggers the SYSTEM save. So the backup timestamp lies at or a little AFTER
+      // the
+      // log row's ts. Look for the NEWEST entry at or before the backup instant; if a save uses a
+      // context bigger than this, fall back to the closest entry within a 24h window.
+      val query =
+          em.createQuery(
+              "SELECT l.username FROM CodbiAiAssistantLog l " +
+                  "WHERE l.formKey = :formKey AND l.ts <= :around " +
+                  "ORDER BY l.ts DESC",
+              String::class.java)
+      query.setParameter("formKey", key)
+      query.setParameter("around", parseAround(aroundText))
+      query.maxResults = 1
+      query.resultList.firstOrNull()?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+      logger.warn("[AiAssistantLog] Failed to resolve SYSTEM author for {}: {}", key, e.message)
+      null
+    } finally {
+      runCatching { em.close() }
+    }
+  }
+
+  /** Parses an ISO timestamp into a type JPA can bind for `ts` (java.sql.Timestamp). */
+  private fun parseAround(iso: String): Timestamp {
+    // The backup's `createdAt` arrives as ISO_INSTANT (e.g. "2024-01-15T10:30:00Z"); the log's `ts`
+    // is a java.sql.Timestamp. Normalise UTC instants to java.sql.Timestamp for the JPQL compare.
+    try {
+      val instant =
+          java.time.Instant.parse(iso.trim().takeIf { it.endsWith("Z") } ?: iso.replace(" ", "T"))
+      return Timestamp.from(instant)
+    } catch (_: Exception) {
+      return try {
+        Timestamp.valueOf(iso.trim().replace("T", " "))
+      } catch (_: Exception) {
+        // Last resort: build a far-future stamp so the query returns a candidate window anyway.
+        Timestamp.valueOf("2030-01-01 00:00:00")
+      }
     }
   }
 

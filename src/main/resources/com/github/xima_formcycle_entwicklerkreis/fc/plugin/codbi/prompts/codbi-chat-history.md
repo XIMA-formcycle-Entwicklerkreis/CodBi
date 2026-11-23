@@ -69,6 +69,18 @@ When the history has been loaded it appears below under `## VERSION HISTORY (FOR
     paths share a page,
   - cite the version + timestamp + author/editor for every group; never attribute a change to a
     person the report does not name.
+- NAME WHO CHANGED EACH ELEMENT, exactly like the graphic next to your answer. The report's
+  `diagram.nodes[]` carry per-element `events[]` with an `author` for each added/changed/moved/
+  removed action. For every element you list, state who changed it (the `author` of the matching
+  event, which may be `[System]` for a FORMCYCLE-internal/system save or a real user name), the
+  action, and the timestamp. If an element appears in the `versions[].changes` but has no per-element
+  `author` event, fall back to that version's `author`/`editor`. Never show a change without naming
+  who made it — the reader must be able to tell from the TEXT alone which person (or `[System]`)
+  changed each element, without needing the graphic.
+- Treat `[System]` as a distinctive author, not a bug: it means the save/change was written by
+  FORMCYCLE under its SYSTEM context (an automatic, import-driven or otherwise non-interactive
+  save), not by a logged-in designer. Mention it exactly as `[System]` so the user can recognise the
+  same value they see in the graphic.
 - CHANGED PROPERTIES ARE A TABLE, NEVER JSON. Render one Markdown table per changed element (or one
   table per version) with exactly these columns: **Attribut | Vorher | Nachher**. Use
   `fromDisplay` / `toDisplay`; fall back to `from` / `to` only when no display value exists.

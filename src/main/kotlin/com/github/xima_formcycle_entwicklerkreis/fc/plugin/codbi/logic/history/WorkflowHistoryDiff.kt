@@ -53,6 +53,9 @@ object WorkflowHistoryDiff {
   /** One line of the workflow diagram handed to the frontend. */
   data class DiagramLine(val depth: Int, val label: String, val type: String, val uuid: String)
 
+  /** A parent→child edge of the workflow node tree, referenced by the nodes' `uuid`s. */
+  data class Link(val fromUuid: String, val toUuid: String)
+
   private const val MAX_VALUE_CHARS = 220
 
   // region Extraction
@@ -221,6 +224,67 @@ object WorkflowHistoryDiff {
     return elements(json).take(maxNodes).map { e ->
       DiagramLine(depth = 0, label = e.label, type = e.type, uuid = e.uuid)
     }
+  }
+
+  /**
+   * Extracts the parent→child edges of the workflow node tree from a persisted `getPersistJson()`
+   * payload, returned as uuid pairs.
+   *
+   * The persist format is not an API contract, so the walker is tolerant: any object that carries a
+   * `uuid` is treated as a node; a node's ordered children live in its `children` array (nested
+   * node objects) and each task's node tree hangs off that task's `rootNode` object. The walker
+   * descends into both regardless of the surrounding wrapper objects, and de-duplicates the
+   * resulting edges. It deliberately does NOT reuse [elements] (which short-circuits once an object
+   * looks like an element), because the workflow nodes are nested and must be traversed to the
+   * leaves.
+   */
+  fun links(json: String?, maxNodes: Int = 40): List<Link> {
+    if (json.isNullOrBlank()) return emptyList()
+    val root =
+        try {
+          JsonParser.parseString(json)
+        } catch (_: Exception) {
+          return emptyList()
+        }
+    val out = LinkedHashSet<Link>()
+    val seenNodes = HashSet<String>()
+
+    fun walk(node: JsonElement?, depth: Int) {
+      if (node == null || depth > 60) return
+      when {
+        node.isJsonArray -> {
+          val arr = node.asJsonArray
+          for (i in 0 until arr.size()) walk(arr.get(i), depth + 1)
+        }
+        node.isJsonObject -> {
+          val obj = node.asJsonObject
+          val uuid = obj.string("uuid")
+          val children = obj.get("children")?.takeIf { it.isJsonArray }?.asJsonArray
+          if (uuid != null && !seenNodes.contains(uuid)) {
+            seenNodes.add(uuid)
+            children?.forEach { child ->
+              if (child.isJsonObject) {
+                val childUuid = child.asJsonObject.string("uuid")
+                if (childUuid != null && childUuid != uuid) {
+                  out.add(Link(uuid, childUuid))
+                }
+                walk(child, depth + 1)
+              }
+            }
+          } else {
+            // Non-node container (e.g. a workflow task) — descend into its node tree and the
+            // node tree of any nested wrapper.
+            obj.get("rootNode")?.takeIf { it.isJsonObject }?.let { walk(it, depth + 1) }
+            children?.forEach { walk(it, depth + 1) }
+            for ((_, value) in obj.entrySet()) {
+              if (value.isJsonObject || value.isJsonArray) walk(value, depth + 1)
+            }
+          }
+        }
+      }
+    }
+    walk(root, 0)
+    return out.take(maxNodes).toList()
   }
 
   // endregion Diagram

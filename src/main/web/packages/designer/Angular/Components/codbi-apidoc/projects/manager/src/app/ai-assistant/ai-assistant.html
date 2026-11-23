@@ -8,7 +8,7 @@
             <div class="cb-ai-history-graph">
                 <div class="cb-ai-history-graph-head">
                     <span class="cb-ai-history-tree-title">{{ historyGraphTitle(history, kind) }}</span>
-                    @if (scope === 'chat' && kind === 'form') {
+                    @if (scope === 'chat' && (kind === 'form' || kind === 'workflow')) {
                         <button
                             type="button"
                             class="cb-ai-history-expand"
@@ -19,6 +19,7 @@
                         </button>
                     }
                 </div>
+                <div class="cb-ai-history-graph-main">
                 <div class="cb-ai-history-graph-scroll">
                     <div
                         class="cb-ai-history-canvas"
@@ -50,19 +51,21 @@
                             @for (b of graph.boxes; track b.index) {
                                 <g
                                     class="cb-ai-history-node"
-                                    [class.cb-ai-history-node--changed]="b.events.length > 0"
+                                    [class.cb-ai-history-node--changed]="historyVisibleChanged(scope, kind, b)"
                                     [class.cb-ai-history-node--removed]="b.node.removed === true"
+                                    [class.cb-ai-history-node--future]="historyFutureNode(scope, kind, b)"
                                     [class.cb-ai-history-node--open]="isHistoryNodeExpanded(b.key)"
                                     [id]="historyNodeDomId(scope, kind, b)"
+                                    [attr.title]="historyFutureNode(scope, kind, b) ? 'Element existiert in diesem Stand noch nicht (wird in einem späteren Stand erzeugt)' : ''"
                                     (click)="toggleHistoryNode(b.key)">
                                     <rect
                                         class="cb-ai-history-box"
                                         [attr.x]="b.x"
                                         [attr.y]="b.y - historyDiagramBoxHeight / 2"
-                                        [attr.width]="historyDiagramBoxWidth"
+                                        [attr.width]="historyBoxWidth(kind)"
                                         [attr.height]="historyDiagramBoxHeight"
                                         rx="6"></rect>
-                                    @if (b.events.length > 0) {
+                                    @if (historyVisibleChanged(scope, kind, b)) {
                                         <circle
                                             class="cb-ai-history-dot"
                                             [attr.cx]="b.x + 10"
@@ -71,17 +74,17 @@
                                     }
                                     <text
                                         class="cb-ai-history-box-text"
-                                        [attr.x]="b.events.length > 0 ? b.x + 18 : b.x + 8"
-                                        [attr.y]="b.y + 4">{{ b.label }}</text>
+                                        [attr.x]="historyVisibleEventsLength(scope, kind, b) > 0 ? b.x + 18 : b.x + 8"
+                                        [attr.y]="b.y + 4">{{ historyBoxText(kind, b) }}</text>
                                     @if (b.changedDescendants.length > 0) {
                                         <g class="cb-ai-history-count">
                                             <circle
-                                                [attr.cx]="b.x + historyDiagramBoxWidth - 10"
+                                                [attr.cx]="b.x + historyBoxWidth(kind) - 10"
                                                 [attr.cy]="b.y - historyDiagramBoxHeight / 2 + 10"
                                                 r="9"></circle>
                                             <text
                                                 class="cb-ai-history-count-text"
-                                                [attr.x]="b.x + historyDiagramBoxWidth - 10"
+                                                [attr.x]="b.x + historyBoxWidth(kind) - 10"
                                                 [attr.y]="b.y - historyDiagramBoxHeight / 2 + 14">{{ b.changedDescendants.length }}</text>
                                         </g>
                                     }
@@ -105,11 +108,16 @@
                                                         (click)="toggleHistoryNode(b.key)"
                                                         aria-label="Close">×</button>
                                                 </div>
-                                                <div class="cb-ai-history-cell-created">{{ historyCreatedLabel(b) }}</div>
-                                                @if (b.events.length === 0) {
+                                                @if (historyFutureNode(scope, kind, b)) {
+                                                    <div class="cb-ai-history-cell-future">In diesem Stand noch nicht vorhanden — wird erst in einem späteren Stand erzeugt.</div>
+                                                }
+                                                @if (historyVisibleCreated(scope, kind, b)) {
+                                                    <div class="cb-ai-history-cell-created">{{ historyCreatedLabel(b) }}</div>
+                                                }
+                                                @if (historyVisibleEventsLength(scope, kind, b) === 0) {
                                                     <div class="cb-ai-history-cell-empty">Keine Änderungen im verglichenen Zeitraum.</div>
                                                 } @else {
-                                                    @for (e of b.events; track $index) {
+                                                    @for (e of historyVisibleEvents(scope, kind, b); track $index) {
                                                         <div class="cb-ai-history-event">
                                                             <div class="cb-ai-history-event-head">
                                                                 <span class="cb-ai-history-event-action cb-ai-history-event-action--{{ e.action }}">{{ historyEventActionLabel(e.action) }}</span>
@@ -144,13 +152,13 @@
                                                 @if (b.changedDescendants.length > 0) {
                                                     <div class="cb-ai-history-cell-subs">
                                                         <div class="cb-ai-history-cell-subs-title">Geänderte Unterelemente</div>
-                                                        @for (sub of historyChangedDescendantBoxes(history, b); track sub.index) {
+                                                        @for (sub of historyVisibleChangedDescendantBoxes(scope, kind, history, b); track sub.index) {
                                                             <button
                                                                 type="button"
                                                                 class="cb-ai-history-subbadge"
                                                                 (click)="focusHistoryNode($event, scope, kind, sub)">
                                                                 <span class="cb-ai-history-subbadge-name">{{ sub.label }}</span>
-                                                                <span class="cb-ai-history-subbadge-meta">{{ historyNodeLastChangeLabel(sub) }}</span>
+                                                                <span class="cb-ai-history-subbadge-meta">{{ historyVisibleLastChangeLabel(scope, kind, sub) }}</span>
                                                             </button>
                                                         }
                                                     </div>
@@ -162,6 +170,24 @@
                             }
                         </svg>
                     </div>
+                </div>
+                @if (historySliceVisible(history, kind)) {
+                    <div class="cb-ai-history-timeslice" role="slider" aria-label="Zeitraum">
+                        <div class="cb-ai-history-timeslice-rail"></div>
+                        @for (stop of historySliceStops(history, kind); track stop.at) {
+                            <div
+                                class="cb-ai-history-timeslice-stop"
+                                [class.cb-ai-history-timeslice-stop--active]="historySliceActive(scope, kind, stop)"
+                                [style]="{ top: stop.top + '%' }"
+                                title="Auf diesen Stand wechseln: {{ historySliceStopLabel(stop) }}"
+                                (click)="historySliceSelect(scope, kind, stop)">
+                                <span class="cb-ai-history-slice-peg"></span>
+                                <span class="cb-ai-history-slice-line"></span>
+                                <span class="cb-ai-history-slice-label">{{ historySliceStopLabel(stop) }}</span>
+                            </div>
+                        }
+                    </div>
+                }
                 </div>
             </div>
         }

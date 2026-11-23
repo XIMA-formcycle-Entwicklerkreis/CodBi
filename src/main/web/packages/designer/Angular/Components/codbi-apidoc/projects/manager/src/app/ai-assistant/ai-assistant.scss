@@ -2639,12 +2639,22 @@ cb-ai-assistant {
     padding-top: 0.4rem;
 }
 
+/* Flex row that places the scrollable diagram next to the vertical time-slice slider. */
+.cb-ai-history-graph-main {
+    display: flex;
+    align-items: stretch;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
 .cb-ai-history-graph-scroll {
     overflow: auto;
     max-height: 26em;
     padding: 0.25rem;
     border-radius: 8px;
     background: #f8fafc;
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .cb-ai-history-svg {
@@ -2746,8 +2756,111 @@ cb-ai-assistant {
     fill: #dc2626;
 }
 
+/* "Future" elements: they exist in the structure but were only ADDED in a later snapshot than the
+   selected time-slice. They stay visible for orientation but are clearly marked as not yet present. */
+.cb-ai-history-node--future .cb-ai-history-box {
+    fill: #f1f5f9;
+    stroke: #cbd5e1;
+    stroke-dasharray: 6 4;
+    opacity: 0.55;
+}
+
+.cb-ai-history-node--future .cb-ai-history-box-text {
+    fill: #94a3b8;
+    font-style: italic;
+}
+
+.cb-ai-history-node--future:hover .cb-ai-history-box {
+    opacity: 0.85;
+}
+
 .cb-ai-history-dot {
     fill: #d97706;
+}
+
+/* Vertical time-slice slider: one stop per saved state, oldest on top. Clicking a stop re-filters
+   the diagram so only changes up to that point stay marked as changed/added. */
+.cb-ai-history-timeslice {
+    position: relative;
+    flex: 0 0 150px;
+    width: 150px;
+    margin-right: 0.25rem;
+    cursor: pointer;
+    touch-action: none;
+}
+
+.cb-ai-history-timeslice-rail {
+    position: absolute;
+    top: 0.5rem;
+    bottom: 0.5rem;
+    left: 7px;
+    width: 2px;
+    background: #cbd5e1;
+    border-radius: 2px;
+}
+
+.cb-ai-history-timeslice-stop {
+    position: absolute;
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.cb-ai-history-slice-peg {
+    flex: 0 0 auto;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid #94a3b8;
+    background: #ffffff;
+    margin-left: 1px;
+    box-shadow: 0 0 0 1px #ffffff;
+    transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+
+.cb-ai-history-timeslice-stop--active .cb-ai-history-slice-peg {
+    border-color: #2563eb;
+    background: #2563eb;
+    transform: scale(1.15);
+}
+
+.cb-ai-history-timeslice-stop:hover .cb-ai-history-slice-peg {
+    border-color: #2563eb;
+}
+
+/* Short horizontal connector "pointing" at the stop position on the rail. */
+.cb-ai-history-slice-line {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 2px;
+    background: #cbd5e1;
+}
+
+.cb-ai-history-timeslice-stop--active .cb-ai-history-slice-line {
+    background: #2563eb;
+    height: 2px;
+}
+
+/* Horizontal label (time + user) beside its stop. */
+.cb-ai-history-slice-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 10px;
+    line-height: 1.1;
+    color: #64748b;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: left;
+}
+
+.cb-ai-history-timeslice-stop--active .cb-ai-history-slice-label {
+    color: #1d4ed8;
+    font-weight: 600;
 }
 
 .cb-ai-history-count circle {
@@ -2810,6 +2923,17 @@ cb-ai-assistant {
     font-size: 0.72rem;
     font-style: italic;
     color: #64748b;
+}
+
+/* Detail-card notice for a node that is only added in a LATER snapshot than the selected time-slice. */
+.cb-ai-history-cell-future {
+    font-size: 0.7rem;
+    font-style: italic;
+    color: #64748b;
+    background: #f1f5f9;
+    border: 1px dashed #cbd5e1;
+    border-radius: 6px;
+    padding: 0.25rem 0.4rem;
 }
 
 .cb-ai-history-event {
@@ -2994,15 +3118,30 @@ cb-ai-assistant {
     min-height: 0;
     display: flex;
     flex-direction: column;
+    gap: 0.75rem;
     overflow: hidden;
     padding: 0.25rem 0.5rem 0.5rem;
 }
 
+/* Each of the two graphs (form + workflow) is a separate titled panel. They split the dialog height
+   equally (flex-basis 0) and clip, so the graph's own scroll region below its head is bounded. */
 .cb-ai-history-dialog-body .cb-ai-history-graph {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #ffffff;
+    padding: 0.5rem;
+}
+
+/* The inner flex row (diagram + slider) must fill the graph's remaining height under its head so the
+   scroll region is bounded and overflows/scrolls instead of the two graphs overflowing the dialog. */
+.cb-ai-history-dialog-body .cb-ai-history-graph-main {
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 .cb-ai-history-dialog-body .cb-ai-history-graph-head {
@@ -3020,30 +3159,36 @@ cb-ai-assistant {
      * canvas (or deriving it from aspect-ratio) collapsed it when the dialog was maximized.
      */
     display: block;
-    overflow: auto;
+    /* Always present a vertical scrollbar so the user can clearly reach a tall tree's bottom; the
+       intrinsic canvas (--graph-h) is taller than the panel, so 'scroll' (not 'auto') reliably
+       creates a scrollbar instead of silently clipping the bottom. */
+    overflow-y: scroll;
+    overflow-x: auto;
+    overscroll-behavior: contain;
 }
 
 .cb-ai-history-dialog-body .cb-ai-history-canvas {
     /*
-     * WIDTH-DRIVEN sizing: the canvas takes the viewport width and the SVG below is in flow, so the
-     * canvas height follows from the graph's intrinsic viewBox ratio. A tall form tree therefore
-     * stays readable and scrolls vertically instead of being scaled down until the whole graph fits
-     * (which made every label tiny). Maximizing widens the viewport, so the diagram scales up.
+     * INTRINSIC sizing, identical to the chat graph: the canvas takes the graph's laid-out size
+     * (--graph-w × --graph-h). A tall form tree therefore has a tall, definite canvas, which makes
+     * the scroll region overflow and scroll in both axes (vertical for a tall tree, horizontal for a
+     * wide diagram), instead of clipping the bottom or letterboxing.
      */
     flex: 0 0 auto;
-    width: 100%;
-    height: auto;
+    width: var(--graph-w);
+    height: var(--graph-h);
     min-width: 0;
-    min-height: 0;
     margin-inline: 0;
 }
 
 .cb-ai-history-dialog-body .cb-ai-history-svg {
-    /* In flow (not absolute) so the canvas height is derived from the viewBox ratio. */
-    position: static;
-    inset: auto;
+    /* Absolute fill of the canvas, exactly like the chat graph, so the viewBox scales to the box. */
+    position: absolute;
+    inset: 0;
+    display: block;
     width: 100%;
-    height: auto;
+    height: 100%;
+    overflow: visible;
 }
 
 .cb-ai-history-dialog-head {

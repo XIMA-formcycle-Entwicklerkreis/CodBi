@@ -508,8 +508,22 @@
   padding: 6px 0 16px;
 }
 
-/* The two quick links (form assistant / local API doc) form ONE segmented control: no gap between
-   them, the first half rounded on the LEFT, the second on the RIGHT. Icon + short label each. */
+/* Container for the quick-link rows (assistant/doc row + history/workflow-history row). A stacked
+   flex column so each `.codbi-quick-actions` pair sits on its OWN line under the "Preview" switch.
+   `align-items: center` keeps each segmented pair centred, and `gap` puts "a bit of space"
+   BETWEEN the rows (the user's requested spacing). */
+.codbi-quick-links__rows {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Each pair of quick links (form assistant / local API doc, and form history / workflow history)
+   forms ONE segmented control: no gap between its halves, the first rounded on the LEFT, the second
+   on the RIGHT. Icon + short label each. */
 .codbi-quick-actions {
   display: inline-flex;
   align-items: stretch;

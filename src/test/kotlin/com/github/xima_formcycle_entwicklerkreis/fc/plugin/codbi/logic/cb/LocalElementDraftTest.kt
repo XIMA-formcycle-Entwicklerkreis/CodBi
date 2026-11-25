@@ -1219,4 +1219,82 @@ class LocalElementDraftTest {
         text.contains("baue einen Taschenrechner in das Fieldset ein"),
         "the USE-in-the-form counter-example must be named")
   }
+
+  /**
+   * The request→name lookup must be WORD-BOUNDED. Reported: the request "erstelle eine lokale
+   * funktionalität die die innerHTML des getaggten elements in der console ausgibt" matched an
+   * existing local functionality named `html` (the substring inside `innerHTML`), so the run became
+   * a CHANGE of that element and every name the user answered looked "already taken".
+   */
+  @Test
+  fun `a name inside a longer word never selects an existing element`() {
+    val request =
+        "erstelle eine lokale funktionalität die die innerHTML des getaggten elements in der console ausgibt."
+    // The reported trap: `html` sits inside `innerHTML`.
+    assertFalse(LocalElementDrafts.requestNamesElement(request, "html"), "innerHTML is not 'html'")
+    // …and a single generic segment is never recognised by scanning the request at all.
+    assertFalse(LocalElementDrafts.requestNamesElement(request, "console"))
+    // A dotted id that is not in the request is not "named" either.
+    assertFalse(LocalElementDrafts.requestNamesElement(request, "koala.konsole"))
+    // A dotted name that only appears as part of a longer token must not match.
+    assertFalse(LocalElementDrafts.requestNamesElement("nutze Konsole.Log2 bitte", "Konsole.Log"))
+  }
+
+  /** A dotted id is recognised in every spelling a human uses for it. */
+  @Test
+  fun `a dotted name is recognised in the spellings a user writes`() {
+    assertEquals(
+        true, LocalElementDrafts.requestNamesElement("Ändere Mein.Rechner bitte", "mein.rechner"))
+    assertEquals(
+        true,
+        LocalElementDrafts.requestNamesElement("ändere den Mein Rechner bitte", "mein.rechner"))
+    assertEquals(
+        true, LocalElementDrafts.requestNamesElement("ändere mein_rechner bitte", "mein.rechner"))
+    assertEquals(
+        true, LocalElementDrafts.requestNamesElement("ändere mein-rechner bitte", "mein.rechner"))
+    assertFalse(LocalElementDrafts.requestNamesElement(null, "mein.rechner"))
+    assertFalse(LocalElementDrafts.requestNamesElement("ändere Mein.Rechner", null))
+  }
+
+  /**
+   * A name that belongs to an element of ANOTHER kind can never be "overwritten": the draft must be
+   * told to pick a DIFFERENT name instead of being told to confirm an overwrite it cannot confirm
+   * (the model relayed that as "the name is already taken", whatever name the user answered).
+   */
+  @Test
+  fun `a name taken by another kind asks for a different name`() {
+    val draft = draft(functionalityDraft)
+    val existing = mapOf("mein.rechner" to LocalElementKind.ELEMENT_PLACEHOLDER)
+    val problems =
+        LocalElementDrafts.validate(
+            draft, LocalElementKind.FUNCTIONALITY, existing, allowOverwrite = false)
+    assertEquals(1, problems.size, problems.toString())
+    assertTrue(problems[0].contains("already taken"), problems.toString())
+    assertTrue(problems[0].contains("DIFFERENT dotted name"), problems.toString())
+    assertFalse(problems[0].contains("confirm the overwrite"), problems.toString())
+  }
+
+  /**
+   * The user's ANSWER to the server's name question outranks the target round's semantic guess.
+   * Reported: the creation request "erstelle eine lokale funktionalität die die innerHTML …
+   * ausgibt" was mapped onto `jim.stim` (the element an earlier run had created from the same
+   * words), the drafting pass was told "THIS IS A CHANGE REQUEST — answer with the SAME Name", and
+   * every name the user answered afterwards looked "already taken".
+   */
+  @Test
+  fun `an answered name the installation does not have defines a NEW element`() {
+    val existing = listOf("jim.stim", "mein.rechner")
+    // A brand-new name while the target round guessed an existing element → NEW element.
+    assertTrue(LocalElementDrafts.answeredNameDefinesNewElement("jim.stim", "jim.knopf", existing))
+    // The answer IS the picked element (any spelling) → a genuine change of it.
+    assertFalse(LocalElementDrafts.answeredNameDefinesNewElement("jim.stim", "jim.stim", existing))
+    assertFalse(LocalElementDrafts.answeredNameDefinesNewElement("Jim.Stim", "jim.stim", existing))
+    // The answer names ANOTHER existing element → not a new definition.
+    assertFalse(
+        LocalElementDrafts.answeredNameDefinesNewElement("jim.stim", "mein.rechner", existing))
+    // Nothing to decide without a target or an answer.
+    assertFalse(LocalElementDrafts.answeredNameDefinesNewElement(null, "jim.knopf", existing))
+    assertFalse(LocalElementDrafts.answeredNameDefinesNewElement("jim.stim", null, existing))
+    assertFalse(LocalElementDrafts.answeredNameDefinesNewElement("jim.stim", "  ", existing))
+  }
 }

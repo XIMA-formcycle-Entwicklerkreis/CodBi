@@ -463,6 +463,7 @@ class AICodBiAssistant : IPluginServletAction {
           "Log" -> handleLog(params)
           "SensitiveCheck" -> handleSensitiveCheck(params)
           "ApplyLogEntry" -> handleApplyLogEntry(params)
+          "HistoryReport" -> handleHistoryReport(params)
           "RestoreLocalElement" -> handleRestoreLocalElement(params)
           "TouchWorkflow" -> handleTouchWorkflow(params)
           "MirrorPush" -> handlePushMirror(params)
@@ -1113,6 +1114,50 @@ class AICodBiAssistant : IPluginServletAction {
         "{\"status\":\"ok\"$formPart,\"applied\":${gson.toJson(merged?.applied ?: emptyList<String>())}," +
             "\"resurrected\":${gson.toJson(merged?.resurrected ?: emptyList<String>())}," +
             "\"workflowApplied\":${gson.toJson(workflowApplied)}}")
+  }
+
+  /**
+   * Returns the full FORMCYCLE version-history report for the currently edited form WITHOUT any AI
+   * call. This is the "Form History" / "Workflow History" config-panel buttons' action: the report
+   * is built deterministically by [FormHistoryReport] and handed straight to the frontend, which
+   * opens the maximized history graph (`openHistoryGraph`). The AI chat path calls the same builder
+   * through the `need_form_history` signal; this handler is the standalone, non-AI twin.
+   *
+   * Request parameters:
+   * - `formKey` — technical key of the form (from the designer's `getCurrentFormKey()`).
+   * - `scope` — `"form"` (default), `"workflow"` or `"both"`: the snapshot window is the same; the
+   *   scope only selects which side of the report the frontend renders.
+   * - `limit` — how many newest snapshot pairs are diffed (default 20 = every stored change, the
+   *   "complete changes stored" request). Capped at the builder's [FormHistoryReport.Request.limit]
+   *   bound.
+   */
+  private fun handleHistoryReport(params: IPluginServletActionParams): IPluginServletActionRetVal {
+    val formKey =
+        params.requestParameters["formKey"]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    val scope =
+        params.requestParameters["scope"]?.firstOrNull()?.trim()?.lowercase()?.takeIf {
+          it in setOf("form", "workflow", "both")
+        } ?: "form"
+    val limit = params.requestParameters["limit"]?.firstOrNull()?.trim()?.toIntOrNull() ?: 20
+    val userContext =
+        try {
+          getUserContext(params)
+        } catch (e: Exception) {
+          logger.warn(
+              "[AICodBiAssistant] Could not resolve user context for history report: {}", e.message)
+          null
+        }
+    val report =
+        FormHistoryReport.build(
+            FormHistoryReport.Request(scope = scope, limit = limit), formKey, null, userContext)
+    logger.info(
+        "[AICodBiAssistant] HistoryReport: scope={}, formKey={}, diffed={} snapshot pair(s) — no inference",
+        scope,
+        formKey ?: "<none>",
+        report.payload.getAsJsonArray("timeline")?.size() ?: 0)
+    // The report payload is a pure, deterministic document (snapshots, versions, timeline, form
+    // diagram + workflow graph) — echoed to the frontend verbatim so the graph opens instantly.
+    return jsonResponse(report.payload.toString())
   }
 
   /**
@@ -1940,6 +1985,21 @@ class AICodBiAssistant : IPluginServletAction {
     // drafting pass sees them exactly like the form/workflow passes do.
     val clarificationHistory = parseClarificationHistory(params)
     val clarificationContext = buildClarificationContext(clarificationHistory)
+    // The answer to OUR OWN name question, readable BEFORE the drafting pass. Recognising it is
+    // reading an answer to a question the SERVER asked (never an interpretation of the user's
+    // wording), and it is what lets the target resolution below honour it: a user who answers a
+    // name
+    // the installation does NOT have is DEFINING a new element.
+    fun answeredElementName(): String? =
+        clarificationHistory
+            .lastOrNull {
+              it.question.contains("Namen", ignoreCase = true) ||
+                  it.question.contains("technical name", ignoreCase = true)
+            }
+            ?.answer
+            ?.trim()
+            ?.trim('"', '\'', '`', '\u201E', '\u201C', '\u2018', '\u2019', ' ', ':')
+            ?.takeIf { it.isNotBlank() }
     // The answers are handed to the model verbatim (see `clarificationContext` below). Deciding how
     // the user names an element — in any language, however phrased — is the MODEL's job, never a
     // pattern match over the request's words.
@@ -1969,20 +2029,13 @@ class AICodBiAssistant : IPluginServletAction {
 
     // An element the request already NAMES — in any spelling a human uses for it. The KEY of an
     // element is its lowercased dotted name, but nobody types that: "Mein Rechner", "mein_rechner"
-    // and
-    // "mein.rechner" all mean `Mein.Rechner`. A NORMALISED prompt
-    // (dots/underscores/dashes/whitespace
-    // collapsed to one space) is compared against the name and its space/underscore variants — a
-    // pure
-    // lookup of an id the installation already knows, never an interpretation of the request.
-    val plainPrompt = prompt.lowercase()
-    val normalizedPrompt = plainPrompt.replace(Regex("[\\s._\\-]+"), " ")
-    fun namesInRequest(name: String): Boolean {
-      val key = name.lowercase()
-      return plainPrompt.contains(key) ||
-          normalizedPrompt.contains(key.replace(".", " ")) ||
-          normalizedPrompt.contains(key.replace("_", " "))
-    }
+    // and "mein.rechner" all mean `Mein.Rechner`. The lookup is a PURE literal comparison of an id
+    // the installation already knows (never an interpretation of the request) and it is
+    // WORD-BOUNDED: a name may only match as a whole token sequence, never inside a longer word. A
+    // plain `contains` turned the request "… die innerHTML des getaggten Elements …" into a change
+    // request for an existing local element named `html` and made every name the user answered
+    // afterwards look "already taken" (see [LocalElementDrafts.requestNamesElement]).
+    fun namesInRequest(name: String): Boolean = LocalElementDrafts.requestNamesElement(prompt, name)
     // An answer to a question the SERVER asked that IS an existing name selects that element (this
     // is
     // how the answer to the target question below is picked up again — no second question, no
@@ -2025,6 +2078,21 @@ class AICodBiAssistant : IPluginServletAction {
         append("Taschenrechner\", \"das Adressfeld\"), or by a word of its short description.\n")
         append("- {\"status\":\"codbi_element_target\",\"new\":true} when the request asks for a ")
         append("NEW element that no listed element covers.\n")
+        // A CREATION request is ALWAYS "new", even when a listed element happens to cover the same
+        // behaviour: "erstelle eine lokale funktionalität die …", "create a functionality that …",
+        // "lege ein Element an …" define their OWN element. Mapping such a request onto an existing
+        // one turned it into a CHANGE of that element (reported: "erstelle eine lokale
+        // funktionalität
+        // die die innerHTML … ausgibt" → "the model chose the element 'jim.stim'"), after which the
+        // drafting pass was told to reuse that name and the user had to answer a name over and
+        // over.
+        append(
+            "A request that ASKS TO CREATE/DEFINE an element — any language, e.g. \"erstelle eine ")
+        append("lokale Funktionalität …\", \"lege ein Element an …\", \"create a functionality ")
+        append("…\", \"add a new EP …\", \"baue eine Standardkonfiguration …\" — is ALWAYS ")
+        append("{\"new\":true}, EVEN when one of the listed elements happens to cover the same ")
+        append("behaviour. The user wants an additional definition; never turn a creation request ")
+        append("into a change of an existing element.\n")
         append("- {\"status\":\"need_clarification\",\"questions\":[{\"id\":\"target\",")
         append("\"question\":\"<ONE question in the user's language>\",\"options\":[\"<name>\"],")
         append("\"allowFreeText\":true}]} when SEVERAL listed elements could be meant and the ")
@@ -2109,6 +2177,24 @@ class AICodBiAssistant : IPluginServletAction {
             requestedKind.draftValue)
         targetName = null
       }
+    }
+
+    // THE USER'S ANSWER OUTRANKS THE MODEL'S SEMANTIC GUESS. A creation request is often mapped
+    // onto
+    // an element that merely covers the same behaviour (reported: "erstelle eine lokale
+    // funktionalität die die innerHTML … ausgibt" → "the model chose the element 'jim.stim'", i.e.
+    // the element an EARLIER run had created from the same prompt). The drafting pass then received
+    // "THIS IS A CHANGE REQUEST — answer with the SAME Name", asked the user for a name, and every
+    // answered name looked "already taken". An answer that names an element the installation does
+    // NOT have proves the request defines a NEW element, so the change context is dropped.
+    val answeredNewName = answeredElementName()
+    if (LocalElementDrafts.answeredNameDefinesNewElement(
+        targetName, answeredNewName, existingNames.keys)) {
+      logger.info(
+          "[AICodBiAssistant] [LocalElement] the user answered the NEW name '{}' — drafting a NEW element instead of changing '{}'",
+          answeredNewName,
+          targetName)
+      targetName = null
     }
 
     // The chosen element's CURRENT definition and code — the change-only rule needs both (a
@@ -2388,18 +2474,7 @@ class AICodBiAssistant : IPluginServletAction {
     // reads an answer to a question the server asked — it does not interpret the user's wording,
     // and
     // the result is still validated as a dotted id.
-    val answeredName: String? =
-        if (!nameAlreadyAsked) null
-        else
-            clarificationHistory
-                .lastOrNull {
-                  it.question.contains("Namen", ignoreCase = true) ||
-                      it.question.contains("technical name", ignoreCase = true)
-                }
-                ?.answer
-                ?.trim()
-                ?.trim('"', '\'', '`', '\u201E', '\u201C', '\u2018', '\u2019', ' ', ':')
-                ?.takeIf { it.isNotBlank() }
+    val answeredName: String? = if (!nameAlreadyAsked) null else answeredElementName()
 
     // A model may "help" by slipping a KIND SEGMENT into the name the user answered — reported:
     // the answer `Mein.Wetter` was committed as `Mein.EP.Wetter`. The user's own answer wins
@@ -3344,27 +3419,40 @@ class AICodBiAssistant : IPluginServletAction {
                 null
               }
             }
-    try {
-      AiAssistantLog.recordInference(
-          emf,
-          params.requestParameters["prompt"]?.firstOrNull()
-              ?: ("Local CodBi element " + name + " (" + kind.draftValue + ")"),
-          LocalElementDrafts.INTENT,
-          modelId,
-          null /* formKey — a local definition belongs to the installation, not to a form */,
-          null /* workflowVersionId */,
-          change,
-          null /* workflowChanges */,
-          tokensIn,
-          tokensOut,
-          cost = cost,
-          currency = currency,
-          username = username,
-          clarification = jsonArrayParam("clarification"),
-          trips = jsonArrayParam("trips"))
-    } catch (e: Exception) {
-      logger.warn("[AICodBiAssistant] Failed to record the local element change log: {}", e.message)
-    }
+    // The entry has NO formKey (a local definition belongs to the installation, not to a form) and
+    // `intent = codbi-local-element`, so the change log shows it in its API-DOC view. The result is
+    // logged explicitly: a "the element was created but there is no entry in the change log" report
+    // must be answerable from the log — recorded=true means the entry EXISTS and the client is
+    // looking at the wrong view, recorded=false means the write itself failed.
+    val logRecorded =
+        try {
+          AiAssistantLog.recordInference(
+              emf,
+              params.requestParameters["prompt"]?.firstOrNull()
+                  ?: ("Local CodBi element " + name + " (" + kind.draftValue + ")"),
+              LocalElementDrafts.INTENT,
+              modelId,
+              null /* formKey — a local definition belongs to the installation, not to a form */,
+              null /* workflowVersionId */,
+              change,
+              null /* workflowChanges */,
+              tokensIn,
+              tokensOut,
+              cost = cost,
+              currency = currency,
+              username = username,
+              clarification = jsonArrayParam("clarification"),
+              trips = jsonArrayParam("trips"))
+        } catch (e: Exception) {
+          logger.warn(
+              "[AICodBiAssistant] Failed to record the local element change log: {}", e.message)
+          false
+        }
+    logger.info(
+        "[AICodBiAssistant] [LocalElement] COMMIT '{}' change-log entry recorded={} (intent='{}', formKey=<null> → API-DOC view)",
+        name,
+        logRecorded,
+        LocalElementDrafts.INTENT)
     // endregion
 
     val response = JsonObject()

@@ -81,7 +81,9 @@ object FormHistoryDiff {
        * Full tree path ("Seite 1 / Container / Feld"), used as the event key when name is blank.
        */
       val path: String,
-      val parentIndex: Int? = null
+      val parentIndex: Int? = null,
+      /** Displayable current properties (attribute → human-readable value) of the node. */
+      val props: Map<String, String> = emptyMap()
   )
 
   /**
@@ -474,6 +476,24 @@ object FormHistoryDiff {
 
   // region Diagram
 
+  /**
+   * Displayable current properties (attribute → human-readable value) of a form element, so the
+   * details panel of EVERY node shows its current state rather than only nodes that changed.
+   */
+  fun currentProps(node: Node): Map<String, String> {
+    val out = LinkedHashMap<String, String>()
+    if (node.name.isNotBlank()) out["Name"] = node.name
+    if (node.kind.isNotBlank()) out["Type"] = node.kind
+    for (key in node.props.keys.sorted()) {
+      if (key in STRUCTURAL_KEYS || key == "name") continue
+      val value = node.props.get(key) ?: continue
+      val text = displayValue(key, value)?.take(MAX_VALUE_CHARS) ?: continue
+      if (text.isBlank()) continue
+      out[key] = text
+    }
+    return out
+  }
+
   /** A depth-first preview of the form tree, capped so a huge form cannot flood the prompt. */
   fun treeLines(formJson: JSONObject?, maxNodes: Int = 80): List<TreeLine> {
     val nodes = flatten(formJson)
@@ -497,7 +517,8 @@ object FormHistoryDiff {
                 kind = child.kind,
                 name = child.name.ifBlank { null },
                 path = child.path,
-                parentIndex = parentIndex))
+                parentIndex = parentIndex,
+                props = currentProps(child)))
         if (out.size >= maxNodes) return
         walk(child.ref, index, depth + 1, seen)
       }

@@ -121,6 +121,18 @@ export class AiAssistantLog implements OnInit, OnDestroy {
   /** CodBi logo used in the full-prompt viewer header (same resource as the other CodBi dialogs). */
   readonly codbiLogoUrl =
     `${this.baseUrl}plugin?name=Resource&Path=/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/Symbol_CodBi.svg`;
+
+  /**
+   * Drops the module-level entry cache, so the next [load] really queries the database.
+   *
+   * The cache exists to make re-opening the panel instant, but a LOCAL API-DOC COMMIT changes what
+   * the log must show (a new `codbi-local-element` entry appears) — and a cached list would keep
+   * hiding it for the rest of the page session (reported: "the assistant created a local
+   * functionality … but there is no entry for that process in the change log").
+   */
+  static invalidateCache(): void {
+    logEntriesCache = null;
+  }
   /** Prompt text of the full-prompt viewer popup — `null` while the popup is closed. */
   activePrompt: string | null = null;
   /** The chat-reply node currently shown in the draggable Markdown/chart viewer — `null` when closed. */
@@ -613,6 +625,9 @@ export class AiAssistantLog implements OnInit, OnDestroy {
         // reopen shows the same numbers and the ACTIVE view's own summary.
         this.formTotals = logEntriesCache.formTotals ?? AiAssistantLog.totalsFrom(undefined);
         this.apiDocTotals = logEntriesCache.apiDocTotals ?? AiAssistantLog.totalsFrom(undefined);
+        // A LOCAL API-DOC commit carries no form key, so the FORM view filters it out — when the
+        // requested highlights occur only there, the API-DOC view is the one that shows them.
+        this.selectViewForHighlights();
         this.applyViewTotals();
         this.logs = this.buildTree(this.applyFilter(logEntriesCache.raw));
         this.expandSearchMatches();
@@ -713,8 +728,10 @@ export class AiAssistantLog implements OnInit, OnDestroy {
               ? (payload?.["totalsLocalElement"] as Record<string, unknown> | undefined)
               : undefined,
           );
-          this.applyViewTotals();
           this.rawEntries = raw;
+          // (see the cache path) keep the ACTIVE view consistent with the requested highlights.
+          this.selectViewForHighlights();
+          this.applyViewTotals();
           // Infinite-scroll metadata from the page-independent backend aggregate: `total` is the
           // TRUE number of recorded inferences for the form (not just this page's loaded count), and
           // `hasMore` tells us whether older entries can still be appended.
@@ -966,6 +983,40 @@ export class AiAssistantLog implements OnInit, OnDestroy {
     this.applyHighlights();
     this.markSensitiveNodes();
     this.cdr.markForCheck();
+  }
+
+  /**
+   * Selects the VIEW (form or API-doc) that can actually show the requested `[highlightElements]`.
+   *
+   * The two views are disjoint: [applyFilter] keeps only the half that matches
+   * [showApiDocLogs], and a local CodBi element commit is an API-DOC entry without a form key. The
+   * auto-open after such a run passes the committed element NAME as a highlight — in the FORM view
+   * that entry does not exist, so the log opened with NO entry and NO highlighted node, which is
+   * exactly how "the assistant created a local functionality but there is no entry for it in the
+   * change log" was reported. When the highlights occur ONLY in API-doc entries, the API-DOC view is
+   * therefore selected automatically (a highlight that exists in BOTH views changes nothing — the
+   * user's current view then stays valid).
+   */
+  private selectViewForHighlights(): void {
+    const names = this.highlightElements.map((e) => e.toLowerCase()).filter((e) => e.length > 0);
+    if (names.length === 0) return;
+    const mentions = (entry: Record<string, unknown>): boolean => {
+      // The element name can sit in the prompt, in `sensitiveUsed` or in the stored
+      // `form.localElement` payload — a substring test over the serialized entry covers all three
+      // (it is only used to DECIDE THE VIEW, never to mark anything).
+      let text = "";
+      try {
+        text = JSON.stringify(entry).toLowerCase();
+      } catch {
+        text = String(entry["prompt"] ?? "").toLowerCase();
+      }
+      return names.some((name) => text.includes(name));
+    };
+    const inApiDoc = this.rawEntries.some((entry) => this.isApiDocEntry(entry) && mentions(entry));
+    const inForm = this.rawEntries.some((entry) => !this.isApiDocEntry(entry) && mentions(entry));
+    if (inApiDoc && !inForm) {
+      this.showApiDocLogs = true;
+    }
   }
 
   /**

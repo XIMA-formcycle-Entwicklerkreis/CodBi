@@ -49,6 +49,8 @@ object FormHistoryReport {
   private const val MAX_CHANGED = 25
   private const val MAX_MOVED = 10
   private const val MAX_FIELDS = 8
+  /** Maximum characters of a property value echoed into a workflow property snapshot. */
+  private const val MAX_VALUE_CHARS = 300
 
   /** The AI's history-request signal. */
   data class Request(
@@ -174,7 +176,7 @@ object FormHistoryReport {
           JsonObject().apply {
             addProperty("snapshot", current.label)
             addProperty("at", current.at)
-            addProperty("author", current.author)
+            addProperty("author", enrichSystemAuthor(current.author, formKey, current.at))
             addProperty("action", action)
             if (fields != null) add("fields", fields)
             if (from != null) addProperty("from", from)
@@ -246,7 +248,7 @@ object FormHistoryReport {
             addProperty("version", current.versionNumber)
             addProperty("previousLabel", previous.label)
             addProperty("publishedAt", current.at)
-            addProperty("author", current.author)
+            addProperty("author", enrichSystemAuthor(current.author, formKey, current.at))
             addProperty("editor", current.editor)
             add("changes", changes)
           }
@@ -257,7 +259,7 @@ object FormHistoryReport {
             addProperty("source", current.source)
             addProperty("version", current.versionNumber)
             addProperty("date", current.at)
-            addProperty("author", current.author)
+            addProperty("author", enrichSystemAuthor(current.author, formKey, current.at))
             addProperty("added", diff.added.size)
             addProperty("removed", diff.removed.size)
             addProperty("moved", diff.moved.size)
@@ -277,7 +279,7 @@ object FormHistoryReport {
             addProperty("label", s.label)
             addProperty("version", s.versionNumber)
             addProperty("at", s.at)
-            addProperty("author", s.author)
+            addProperty("author", enrichSystemAuthor(s.author, formKey, s.at))
             addProperty("source", s.source)
           })
     }
@@ -306,6 +308,9 @@ object FormHistoryReport {
             addProperty("parent", line.parentIndex)
             if (events != null) add("events", events)
             add("created", created ?: JsonNull.INSTANCE)
+            add(
+                "currentProps",
+                JsonObject().apply { line.props.forEach { (k, v) -> addProperty(k, v) } })
           })
     }
     // Append removed "ghost" elements, attached to the closest existing parent by label. An element
@@ -548,6 +553,22 @@ object FormHistoryReport {
     return all.takeLast((request.limit + 1).coerceAtLeast(2))
   }
 
+  /**
+   * A per-backup property snapshot of one workflow element. The details panel reads these
+   * serialised snapshots (each with the backup timestamp `at`) so it can display the node's
+   * properties exactly as they were at the time selected in the timeline.
+   */
+  private fun workflowElementProps(e: WorkflowHistoryDiff.Element, at: String?): JsonObject {
+    val props = JsonObject()
+    props.addProperty("Name", e.label)
+    props.addProperty("Type", e.type)
+    for ((k, v) in e.params) props.addProperty(k, v.take(MAX_VALUE_CHARS))
+    return JsonObject().apply {
+      addProperty("at", at)
+      add("props", props)
+    }
+  }
+
   /** Workflow history from the rotated backups of the active workflow version. */
   private fun addWorkflowHistory(
       request: Request,
@@ -579,6 +600,15 @@ object FormHistoryReport {
     val history = JsonArray()
     // Per-workflow-element events keyed by uuid, so the graph nodes become switches too.
     val eventMap = HashMap<String, JsonArray>()
+    // Removed workflow elements (by snapshot uuid) so the graph can render them stroke-through as
+    // ghost nodes even though they no longer exist in the live structure. Keyed by uuid,
+    // de-duplicated
+    // across every compared backup.
+    val removedByUuid = LinkedHashMap<String, WorkflowHistoryDiff.Element>()
+    // Per-workflow-element property snapshots keyed by uuid: one entry per backup the element was
+    // present in, carrying the backup time so the frontend can pick the state at the selected
+    // timeline position.
+    val propsByUuid = HashMap<String, MutableList<JsonObject>>()
     var previousJson = MirrorFormAccess.workflowBackupJson(userContext, pairs.first().id)
     for (i in 1 until pairs.size) {
       val current = pairs[i]
@@ -594,12 +624,24 @@ object FormHistoryReport {
                 JsonObject().apply {
                   addProperty("snapshot", "Workflow-Sicherung")
                   addProperty("at", current.createdAt)
-                  addProperty("author", current.createdBy)
+                  addProperty(
+                      "author", enrichSystemAuthor(current.createdBy, formKey, current.createdAt))
                   addProperty("action", action)
                   if (fields != null) add("fields", fields)
                 })
       }
       for (e in diff.added) record(e.uuid, "added")
+      // Removed elements leave the live structure entirely, so without recording here their only
+      // trace would vanish from both the timeline events and the graph ghost nodes.
+      for (e in diff.removed) {
+        record(e.uuid, "removed")
+        removedByUuid.putIfAbsent(e.uuid, e)
+      }
+      // Capture a full property snapshot of every element present in this backup, so the details
+      // panel can show the node's properties at the selected time by replaying these snapshots.
+      for (e in WorkflowHistoryDiff.elements(currentJson)) {
+        propsByUuid.getOrPut(e.uuid) { ArrayList() }.add(workflowElementProps(e, current.createdAt))
+      }
       for (c in diff.changed) {
         val fields =
             JsonArray().also { arr ->
@@ -618,7 +660,7 @@ object FormHistoryReport {
           JsonObject().apply {
             addProperty("backupId", current.id)
             addProperty("at", current.createdAt)
-            addProperty("author", current.createdBy)
+            addProperty("author", enrichSystemAuthor(current.createdBy, formKey, current.createdAt))
             addProperty("name", current.name)
             addProperty("added", diff.added.size)
             addProperty("removed", diff.removed.size)
@@ -672,9 +714,56 @@ object FormHistoryReport {
       previousJson = currentJson
     }
     target.add("history", history)
-    val diagramSource = MirrorFormAccess.workflowBackupJson(userContext, pairs.last().id)
-    val lines = WorkflowHistoryDiff.diagramLines(diagramSource, 40)
-    val links = WorkflowHistoryDiff.links(diagramSource, 80)
+    // Structure comes from the LIVE workflow model (tasks via the process, nodes nested under each
+    // task's rootNode), so the graph matches the designer's left-to-right execution paths. The
+    // change badges are still taken from the opaque snapshot diff (eventMap is keyed by uuid), so
+    // we
+    // bridge the two via the snapshot's id→uuid map on the last backup.
+    val liveStructure =
+        MirrorFormAccess.workflowStructureJson(userContext, versionId)
+            ?: MirrorFormAccess.workflowBackupJson(userContext, pairs.last().id)
+    // The node set and the edge set must come from the SAME tolerant walk so the frontend graph
+    // keeps
+    // every backbone path: rendering only `FC_*`/parameter-carrying nodes (as the textual diff
+    // does)
+    // would drop structural containers like a task's SEQUENCE root, and with them every edge that
+    // runs through them — collapsing the flow to a single vertical stack. Using graphNodes() (keyed
+    // by the same identity as links()) makes the two sets consistent and the paths visible.
+    val graphNodes = WorkflowHistoryDiff.graphNodes(liveStructure, 60)
+    val links = WorkflowHistoryDiff.links(liveStructure, 80)
+    val snapshotJson = MirrorFormAccess.workflowBackupJson(userContext, pairs.last().id)
+    val uuidById = WorkflowHistoryDiff.identityMap(snapshotJson)
+    // Current (latest-state) properties of every workflow graph node, so the details panel of every
+    // node shows its "Aktuelle Eigenschaften" even when it never changed in the compared range. The
+    // map is keyed by the SAME graph identity (uuid or `id:N`) that graphNodes() renders with, so
+    // every drawn node — live or ghost — is matched without relying on the snapshot uuid mapping.
+    val currentPropsByGraphId =
+        WorkflowHistoryDiff.graphNodeCurrentProps(liveStructure).mapValues { (_, kv) ->
+          JsonObject().apply { kv.forEach { (k, v) -> addProperty(k, v) } }
+        }
+    // Ghost nodes reference their snapshot uuid; bridge it to a matching graph identity so they too
+    // get their current properties when an entry survives in the live structure.
+    val snapshotPropByUuid =
+        HashMap<String, JsonObject>().apply {
+          for (e in WorkflowHistoryDiff.elements(snapshotJson)) {
+            val j = JsonObject()
+            j.addProperty("Name", e.label)
+            j.addProperty("Type", e.type)
+            for ((k, v) in e.params) j.addProperty(k, v.take(MAX_VALUE_CHARS))
+            put(e.uuid, j)
+          }
+        }
+    // Workflow ghost nodes are keyed by their snapshot uuid (the removed-diff identity). Mark every
+    // uuid already present among the live nodes so a removed-but-re-added element is never
+    // duplicated
+    // and the stroke-through overlay only applies to genuinely absent nodes.
+    val liveUuids =
+        graphNodes
+            .mapNotNull { node ->
+              val liveId = node.uuid.removePrefix("id:")
+              if (node.uuid.startsWith("id:")) uuidById[liveId] ?: node.uuid else node.uuid
+            }
+            .toSet()
     target.add(
         "diagram",
         JsonObject().apply {
@@ -682,21 +771,72 @@ object FormHistoryReport {
           add(
               "nodes",
               JsonArray().also { arr ->
-                lines.forEach { line ->
-                  val events = eventMap[line.uuid]
+                graphNodes.forEach { node ->
+                  // Live nodes are keyed `id:N`; resolve that numeric id to the snapshot's uuid so
+                  // the change events recorded against it still attach.
+                  val liveId = node.uuid.removePrefix("id:")
+                  val snapshotUuid =
+                      liveId.takeIf { node.uuid.startsWith("id:") }?.let { uuidById[it] }
+                  val events =
+                      snapshotUuid?.let { eventMap[it] }
+                          ?: uuidById[node.uuid]?.let { eventMap[it] }
+                          ?: eventMap[node.uuid]
                   val created =
                       events?.firstOrNull {
                         it.isJsonObject && it.asJsonObject.string("action") == "added"
                       }
+                  val props = snapshotUuid?.let { propsByUuid[it] }
                   arr.add(
                       JsonObject().apply {
-                        addProperty("label", line.label)
-                        addProperty("type", line.type)
-                        addProperty("kind", line.type)
-                        addProperty("name", line.label)
-                        addProperty("uuid", line.uuid)
+                        addProperty("label", node.label)
+                        addProperty("type", node.type)
+                        addProperty("kind", node.type)
+                        addProperty("name", node.label)
+                        addProperty("uuid", node.uuid)
                         add("events", events ?: JsonArray())
                         add("created", created ?: JsonNull.INSTANCE)
+                        add(
+                            "props",
+                            props?.let { JsonArray().also { a -> it.forEach { a.add(it) } } }
+                                ?: JsonArray())
+                        add(
+                            "currentProps",
+                            currentPropsByGraphId[node.uuid]
+                                ?: snapshotUuid?.let { snapshotPropByUuid[it] }
+                                ?: JsonObject())
+                      })
+                }
+                // Append the removed "ghost" workflow providers: they no longer exist in the live
+                // structure, but the user must still see them stroke-through in the graph and in
+                // the
+                // timeline. The frontend reads `removed: true` to apply its line-through style.
+                removedByUuid.values.take(60).forEach { e ->
+                  if (e.uuid in liveUuids) return@forEach
+                  val events = eventMap[e.uuid]
+                  val created =
+                      events?.firstOrNull {
+                        it.isJsonObject && it.asJsonObject.string("action") == "added"
+                      }
+                  val props = propsByUuid[e.uuid]
+                  arr.add(
+                      JsonObject().apply {
+                        addProperty("label", e.label)
+                        addProperty("type", e.type)
+                        addProperty("kind", e.type)
+                        addProperty("name", e.label)
+                        addProperty("uuid", e.uuid)
+                        addProperty("removed", true)
+                        add("events", events ?: JsonArray())
+                        add("created", created ?: JsonNull.INSTANCE)
+                        add(
+                            "props",
+                            props?.let { JsonArray().also { a -> it.forEach { a.add(it) } } }
+                                ?: JsonArray())
+                        add(
+                            "currentProps",
+                            snapshotPropByUuid[e.uuid]
+                                ?: currentPropsByGraphId[e.uuid]
+                                ?: JsonObject())
                       })
                 }
               })
@@ -706,8 +846,8 @@ object FormHistoryReport {
                 links.forEach { link ->
                   // Only keep edges whose endpoints are among the rendered nodes, so the frontend
                   // graph stays consistent with the visible node set.
-                  if (lines.any { it.uuid == link.fromUuid } &&
-                      lines.any { it.uuid == link.toUuid }) {
+                  if (graphNodes.any { it.uuid == link.fromUuid } &&
+                      graphNodes.any { it.uuid == link.toUuid }) {
                     arr.add(
                         JsonObject().apply {
                           addProperty("from", link.fromUuid)
@@ -769,8 +909,8 @@ object FormHistoryReport {
     }
     // Bare form-key, e.g. "project-1010": FORMCYCLE stored the project key instead of a user name
     // (save performed outside a real user session). Resolve the probable causing user the same way
-    // and keep the key recognisable: "project-1010 (via USER)".
-    if (raw.matches(FORM_KEY_ONLY) && username?.isNotBlank() == true) return "$raw (via $username)"
+    // and return the real user's name so the graph never shows a non-user like "project-1010".
+    if (raw.matches(FORM_KEY_ONLY) && username?.isNotBlank() == true) return username
     return raw
   }
 

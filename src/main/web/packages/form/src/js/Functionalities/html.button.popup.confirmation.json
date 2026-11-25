@@ -1,0 +1,55 @@
+{
+  "Description": "/classes/Functionalities_html_button_popup_confirmation.HTML_Button_Popup_Confirmation.html#functionality",
+  "Summary": {
+    "en": "Shows a modal confirmation-dialog when a button is clicked; the configured action only fires after the user confirms.",
+    "de": "Zeigt beim Klick auf einen Button einen modalen Bestätigungs-Dialog; die konfigurierte Aktion wird erst nach Bestätigung ausgelöst.",
+    "it": "Mostra una finestra di dialogo di conferma al clic su un pulsante; l'azione configurata viene eseguita solo dopo la conferma."
+  },
+  "Parameter": {
+    "content": "The HTML that is displayed inside the confirmation-dialog. Default: a generic confirmation text.",
+    "abortlabel": "The plain-text shown inside the abort-button. Ignored when 'aborthtml' is configured. Default: 'Abbrechen'.",
+    "aborthtml": "The HTML shown inside the abort-button. Takes precedence over 'abortlabel'.",
+    "abortcss": "The CSS applied to the abort-button.",
+    "confirmlabel": "The plain-text shown inside the confirm-button. Ignored when 'confirmhtml' is configured. Default: 'OK'.",
+    "confirmhtml": "The HTML shown inside the confirm-button. Takes precedence over 'confirmlabel'.",
+    "confirmcss": "The CSS applied to the confirm-button.",
+    "dialogcss": "The CSS applied to the dialog element itself."
+  },
+  "parameters": {
+    "content": {
+      "type": "string",
+      "default": "The HTML that is displayed inside the confirmation-dialog. Default: a generic confirmation text."
+    },
+    "abortlabel": {
+      "type": "string",
+      "default": "The plain-text shown inside the abort-button. Ignored when 'aborthtml' is configured. Default: 'Abbrechen'."
+    },
+    "aborthtml": {
+      "type": "string",
+      "default": "The HTML shown inside the abort-button. Takes precedence over 'abortlabel'."
+    },
+    "abortcss": {
+      "type": "css",
+      "default": "The CSS applied to the abort-button.",
+      "cssKind": "declarations"
+    },
+    "confirmlabel": {
+      "type": "string",
+      "default": "The plain-text shown inside the confirm-button. Ignored when 'confirmhtml' is configured. Default: 'OK'."
+    },
+    "confirmhtml": {
+      "type": "string",
+      "default": "The HTML shown inside the confirm-button. Takes precedence over 'confirmlabel'."
+    },
+    "confirmcss": {
+      "type": "css",
+      "default": "The CSS applied to the confirm-button.",
+      "cssKind": "declarations"
+    },
+    "dialogcss": {
+      "type": "css",
+      "default": "The CSS applied to the dialog element itself.",
+      "cssKind": "declarations"
+    }
+  }
+}

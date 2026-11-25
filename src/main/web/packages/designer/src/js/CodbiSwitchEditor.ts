@@ -253,13 +253,24 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
   }
 
   /**
-   * Builds the two quick links shown below the "Preview" switch: the form assistant and the local API
-   * doc manager. Kept as ONE segmented control (no gap, adjacent halves rounded on their outer edge),
-   * each with an icon and a label.
+   * Dispatched by the "Form History" / "Workflow History" buttons so the mounted `cb-ai-assistant`
+   * host can fetch the history report and open the maximized graph. The `detail.kind` selects which
+   * side we render: `"form"` (structure diagram) or `"workflow"` (workflow graph).
+   */
+  private static readonly HISTORY_OPEN_EVENT = "codbi:history:open";
+
+  /**
+   * Builds the quick links shown below the "Preview" switch: the form assistant and the local API
+   * doc manager, and — below them — the "Form History" / "Workflow History" buttons. Each pair is
+   * ONE segmented control (no gap, adjacent halves rounded on their outer edge); a bit of space
+   * separates the two rows (`codbi-quick-actions + .codbi-quick-actions` margin in frame.css).
    */
   private buildQuickActions(): HTMLDivElement {
-    const group = document.createElement("div");
-    group.className = "codbi-quick-actions";
+    const container = document.createElement("div");
+    container.className = "codbi-quick-links__rows";
+
+    const assistantGroup = document.createElement("div");
+    assistantGroup.className = "codbi-quick-actions";
     const assistant = this.buildQuickAction(
       "first",
       "pi pi-comments",
@@ -290,8 +301,34 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
         );
       },
     );
-    group.append(assistant, docs);
-    return group;
+    assistantGroup.append(assistant, docs);
+
+    const historyGroup = document.createElement("div");
+    historyGroup.className = "codbi-quick-actions";
+    const formHistory = this.buildQuickAction(
+      "first",
+      "pi pi-history",
+      "designer.quicklink.formhistory.label",
+      "designer.quicklink.formhistory",
+      () => {
+        // Tell the (always-mounted) `cb-ai-assistant` host to fetch + open the FORM structure graph.
+        document.dispatchEvent(new CustomEvent(CodbiSwitchEditor.HISTORY_OPEN_EVENT, { detail: { kind: "form" } }));
+      },
+    );
+    const workflowHistory = this.buildQuickAction(
+      "last",
+      "pi pi-sitemap",
+      "designer.quicklink.workflowhistory.label",
+      "designer.quicklink.workflowhistory",
+      () => {
+        // ... and the WORKFLOW graph.
+        document.dispatchEvent(new CustomEvent(CodbiSwitchEditor.HISTORY_OPEN_EVENT, { detail: { kind: "workflow" } }));
+      },
+    );
+    historyGroup.append(formHistory, workflowHistory);
+
+    container.append(assistantGroup, historyGroup);
+    return container;
   }
 
   /** Builds one `<label class="codbi-switch"><input><span.track>…</span></label>` switch. */

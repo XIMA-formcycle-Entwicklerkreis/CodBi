@@ -13,6 +13,7 @@ import de.xima.fc.form.common.models.IXFormRenderContext
 import de.xima.fc.form.common.models.XButtonDescriptor
 import de.xima.fc.form.common.models.XForm
 import de.xima.fc.form.common.models.XItemRenderCtx
+import java.util.UUID
 import org.slf4j.LoggerFactory
 
 /**
@@ -1833,6 +1834,285 @@ object MirrorFormAccess {
                   null
                 }
           }
+
+  /**
+   * Builds the **live** workflow structure JSON for a workflow version directly from the relational
+   * model (tasks via the process, nodes via their owning task), then assembles each task's
+   * `trigger` + `rootNode` and nests every node's `children`. This is the same JPQL the designer /
+   * assistant structure context uses — numeric ids, explicit `parent.id`/`rootNode.id`, nested
+   * `children` — so the tolerant graph walker
+   * ([com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.history.WorkflowHistoryDiff.collectGraph])
+   * can render the designer-matching execution paths (instead of an opaque snapshot whose schema it
+   * cannot reliably trace).
+   *
+   * @return the serialized JSON array string, or `null` when the version has no tasks / cannot be
+   *   read.
+   */
+  fun workflowStructureJson(userContext: Any?, workflowVersionId: Long): String? {
+    if (userContext == null || workflowVersionId <= 0) return null
+    return try {
+      val factoryClass = Class.forName("de.xima.fc.jpa.context.EntityContextFactory")
+      val ucClass = Class.forName("de.xima.fc.user.UserContext")
+      val entityContext =
+          factoryClass.getMethod("newEntityContext", ucClass).invoke(null, userContext)
+              ?: return null
+      try {
+        val em = entityContext.javaClass.getMethod("getEm").invoke(entityContext) ?: return null
+        val taskRows = jpqlRows(em, workflowVersionId, TASK_JPQL)
+        if (taskRows.isEmpty()) return null
+        val nodeRows = jpqlRows(em, workflowVersionId, NODE_JPQL)
+
+        val nodesById = HashMap<String, JSONObject>()
+        val childrenByParent = HashMap<String, MutableList<String>>()
+        for (row in nodeRows) {
+          // jpqlRows wraps each non-array result as `arrayOf(it)`, so NODE_JPQL (which selects
+          // whole
+          // entities) yields a single-element row whose [0] is the WorkflowNode entity.
+          if (row.isEmpty()) continue
+          // NODE_JPQL returns whole entities; resolve the semantic type/name via the entity class's
+          // getType()/getName()/getDescription() (same "IWorkflowNodeTypeProviding.getType()" that
+          // WorkflowMirrorAccess.sourceLane reflects) so the real FC_* and SEQUENCE types surface
+          // instead of the generic persisted `n.type` discriminator ("NODE"/"NODES").
+          val fields = row[0]?.let { nodeReflect(it) } ?: continue
+          if (fields.size < 6) continue
+          val id = fields[0]?.toString() ?: continue
+          val parentId = fields[5]?.toString()
+          if (!parentId.isNullOrBlank()) {
+            childrenByParent.getOrPut(parentId) { mutableListOf() }.add(id)
+          }
+          val node = JSONObject()
+          node.put("id", id)
+          node.put("type", fields[1]?.toString() ?: "")
+          node.put("name", fields[2]?.toString() ?: "")
+          fields[3]?.let { node.put("description", it.toString()) }
+          putCustomParams(node, fields[4]?.toString())
+          // FC_CHANGE_STATE carries only a `targetState: {uuid, entityClass}` reference; the real
+          // state name/description live on the referenced WorkflowState entity. Resolve them so the
+          // graph's "Aktuelle Eigenschaften" shows the actual target state instead of the raw node.
+          if (node.getString("type") == "FC_CHANGE_STATE") resolveTargetState(em, node)
+          nodesById[id] = node
+        }
+        for ((parentId, childIds) in childrenByParent) {
+          val parent = nodesById[parentId] ?: continue
+          val arr = JSONArray()
+          for (cid in childIds) {
+            nodesById[cid]?.let { arr.add(it) }
+          }
+          parent.put("children", arr)
+        }
+
+        val list = JSONArray()
+        for (row in taskRows) {
+          // jpqlRows returns each row as an `Array<*>` (TASK_JPQL projects concrete columns).
+          if (row.size < 7) continue
+          val t = JSONObject()
+          val taskName = row[1]?.toString() ?: ""
+          val taskDescription = row[2]?.toString() ?: ""
+          t.put("name", taskName)
+          t.put("description", taskDescription)
+          val trigger = JSONObject()
+          val triggerType = row[3]?.toString() ?: ""
+          trigger.put("type", triggerType)
+          putCustomParams(trigger, row[5]?.toString())
+          // Make the trigger node self-describing in the graph: surface the trigger's submit-button
+          // name as its `name` ("Name des Absendeknopfs"), the trigger's own name, or the step's
+          // name, and carry the step's description so the label builder can show both. The raw
+          // customParameters body is still kept for the change diff.
+          trigger.put(
+              "name",
+              submitButtonNameOf(row[5]?.toString())
+                  ?: (row[4]?.toString()?.takeIf { it.isNotBlank() } ?: taskName))
+          if (taskDescription.isNotBlank()) trigger.put("description", taskDescription)
+          t.put("trigger", trigger)
+          val rootNodeId = row[6]?.toString()
+          if (!rootNodeId.isNullOrBlank()) {
+            nodesById[rootNodeId]?.let { t.put("rootNode", it) }
+          }
+          list.add(t)
+        }
+        JSON.toJSONString(list)
+      } finally {
+        runCatching { entityContext.javaClass.getMethod("close").invoke(entityContext) }
+      }
+    } catch (x: Exception) {
+      logger.warn(
+          "[MirrorFormAccess] workflowStructureJson failed for {}: {}",
+          workflowVersionId,
+          x.message)
+      null
+    }
+  }
+
+  private const val TASK_JPQL =
+      "SELECT t.id, t.name, t.description, t.trigger.type, t.trigger.name, t.trigger.customParameters, " +
+          "t.rootNode.id FROM de.xima.fc.entities.WorkflowTask t JOIN t.process wp " +
+          "JOIN wp.version wv WHERE wv.id = ?1"
+
+  private const val NODE_JPQL =
+      "SELECT n FROM de.xima.fc.entities.WorkflowNode n JOIN n.task wta JOIN wta.process wp " +
+          "JOIN wp.version wv WHERE wv.id = ?1 ORDER BY n.id"
+
+  /**
+   * JPQL that resolves a `WorkflowState` by its UUID (FC_CHANGE_STATE stores its target as a UUID
+   * reference).
+   */
+  // The WorkflowState UUID is NOT a persistent JPQL property (neither `s.uuid` nor `s.uuidObject`
+  // resolves) — it is only exposed through the Java getUUIDObject() method. So we load ALL states
+  // (no WHERE clause, to avoid property resolution) and filter the entities in Kotlin by comparing
+  // getUUIDObject() to the target uuid. This mirrors AIWorkflowAssistant.resolveStateUuid.
+  private const val ALL_STATES_JPQL = "SELECT s FROM de.xima.fc.entities.WorkflowState s"
+
+  /** Runs a positional-parameter JPQL query inside the open [em] and returns the raw rows. */
+  private fun jpqlRows(em: Any, idParam: Long, jpql: String): List<Array<*>> {
+    return try {
+      val query =
+          em.javaClass.getMethod("createQuery", String::class.java).invoke(em, jpql)
+              ?: return emptyList()
+      val setter =
+          query.javaClass.methods.firstOrNull {
+            it.name == "setParameter" &&
+                it.parameterCount == 2 &&
+                (it.parameterTypes[0] == Integer.TYPE ||
+                    it.parameterTypes[0] == Integer::class.java)
+          }
+              ?: query.javaClass.methods.firstOrNull {
+                it.name == "setParameter" && it.parameterCount == 2
+              }
+              ?: return emptyList()
+      setter.invoke(query, 1, idParam)
+      @Suppress("UNCHECKED_CAST")
+      (query.javaClass.getMethod("getResultList").invoke(query) as? List<*>)?.mapNotNull {
+        (it as? Array<*>) ?: arrayOf(it)
+      } ?: emptyList()
+    } catch (x: Exception) {
+      logger.warn("[MirrorFormAccess] jpqlRows failed ({}): {}", jpql, x.message)
+      emptyList()
+    }
+  }
+
+  /**
+   * Resolves the six node fields used by [workflowStructureJson] from a whole `WorkflowNode`
+   * entity. The persisted `n.type` column is a generic discriminator ("NODE"/"NODES"); the semantic
+   * type (FC_EMAIL, SEQUENCE, …) is exposed through the entity class's `getType()` — the same
+   * "IWorkflowNodeTypeProviding" method `WorkflowMirrorAccess.sourceLane()` reflects for the mirror
+   * feature. Reflection keeps this read-only path independent of the concrete FORMCYCLE subclasses.
+   */
+  private fun nodeReflect(node: Any): Array<Any?>? {
+    return try {
+      val cls = node.javaClass
+      val id = runCatching { cls.getMethod("getId").invoke(node) }.getOrNull()
+      val type = runCatching { cls.getMethod("getType").invoke(node) }.getOrNull()
+      val name = runCatching { cls.getMethod("getName").invoke(node) }.getOrNull()
+      val description = runCatching { cls.getMethod("getDescription").invoke(node) }.getOrNull()
+      val custom = runCatching { cls.getMethod("getCustomParameters").invoke(node) }.getOrNull()
+      val parentId =
+          runCatching { cls.getMethod("getParent").invoke(node) }
+              .getOrNull()
+              ?.let { parent ->
+                runCatching { parent.javaClass.getMethod("getId").invoke(parent) }.getOrNull()
+              }
+      arrayOf(id, type, name, description, custom, parentId)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun putCustomParams(target: JSONObject, custom: String?) {
+    if (custom.isNullOrBlank()) return
+    try {
+      val parsed = JSON.parse(custom)
+      target.put("customParameters", parsed ?: custom)
+    } catch (_: Exception) {
+      // Unknown key: the graph label extractor reads string keys, so fall back to the raw body.
+      target.put("customParameters", custom)
+    }
+  }
+
+  /**
+   * Resolves an FC_CHANGE_STATE node's `targetState` UUID reference to its `WorkflowState` entity
+   * and surfaces the referenced state's name/description on the node JSON. An FC_CHANGE_STATE node
+   * itself has no meaningful `name`/`description` — the designer configures those on the target
+   * state — so without this the graph's "Aktuelle Eigenschaften" fell back to the generic "Change
+   * form state" label and never showed the state description. Reflection keeps this read-only path
+   * decoupled from the concrete FORMCYCLE entity API (mirrors [nodeReflect]).
+   */
+  private fun resolveTargetState(em: Any?, node: JSONObject) {
+    if (em == null) return
+    val custom = node.getJSONObject("customParameters") ?: return
+    val target = custom.getJSONObject("targetState") ?: return
+    val uuidRaw = target.getString("uuid")?.takeIf { it.isNotBlank() } ?: return
+    val uuid = runCatching { UUID.fromString(uuidRaw) }.getOrNull() ?: return
+    logger.debug("[MirrorFormAccess] resolveTargetState entering for uuid {}", uuid)
+    try {
+      val query =
+          em.javaClass.getMethod("createQuery", String::class.java).invoke(em, ALL_STATES_JPQL)
+              ?: return
+      val rows = query.javaClass.getMethod("getResultList").invoke(query) as? List<*> ?: return
+      // Filter the loaded entities in Kotlin: the UUID is only reachable through the Java
+      // getUUIDObject() method (no persistent JPQL property), so compare that value to the target.
+      val getUuidObject = rows.filterNotNull().firstOrNull()?.javaClass?.getMethod("getUUIDObject")
+      if (getUuidObject == null) {
+        logger.warn(
+            "[MirrorFormAccess] resolveTargetState no getUUIDObject on {} for uuid {}",
+            rows.filterNotNull().firstOrNull()?.javaClass?.name ?: "?",
+            uuid)
+        return
+      }
+      logger.debug(
+          "[MirrorFormAccess] resolveTargetState loaded {} states for uuid {}", rows.size, uuid)
+      val state =
+          rows.filterNotNull().firstOrNull { s -> (getUuidObject.invoke(s)) == uuid }
+              ?: run {
+                logger.warn(
+                    "[MirrorFormAccess] resolveTargetState no WorkflowState matches uuid {}", uuid)
+                return
+              }
+      val cls = state.javaClass
+      val name = runCatching { cls.getMethod("getName").invoke(state) as? String }.getOrNull()
+      val description =
+          runCatching { cls.getMethod("getDescription").invoke(state) as? String }.getOrNull()
+      logger.debug(
+          "[MirrorFormAccess] resolveTargetState state {} name='{}' desc='{}'",
+          cls.name,
+          name,
+          description)
+      // Override the node's own (generic) label with the actual target workflow state so the
+      // graph's "Aktuelle Eigenschaften" shows the real target state instead of the raw node:
+      // the FC_CHANGE_STATE node normally carries a non-blank default name ("Change form state"),
+      // so we must replace it, not just fill it when blank.
+      if (!name.isNullOrBlank()) {
+        node.put("name", name)
+      }
+      if (!description.isNullOrBlank()) {
+        node.put("description", description)
+      }
+    } catch (x: Exception) {
+      val cause = x.cause
+      logger.warn(
+          "[MirrorFormAccess] resolveTargetState failed for {} ({}): {} cause={}",
+          uuid,
+          x.javaClass.name,
+          x.message,
+          cause?.javaClass?.name ?: "none")
+      logger.warn("[MirrorFormAccess] resolveTargetState stack trace", x)
+    }
+  }
+
+  /**
+   * Extracts the submit-button name from a trigger's `customParameters` ("Name des Absendeknopfs").
+   * FORMCYCLE's `FcFormSubmitButtonProps` schema stores it as a single `buttonName` string
+   * (`{"buttonName":"<name>"}`); for a blank/absent value the button is never explicitly named, so
+   * `null` is returned and the caller falls back to another label source.
+   */
+  private fun submitButtonNameOf(custom: String?): String? {
+    if (custom.isNullOrBlank()) return null
+    return try {
+      val parsed = JSON.parse(custom)
+      (parsed as? JSONObject)?.getString("buttonName")?.trim()?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+      null
+    }
+  }
 
   /**
    * Loads one entity by id and maps it to [T] **inside the open entity context**.

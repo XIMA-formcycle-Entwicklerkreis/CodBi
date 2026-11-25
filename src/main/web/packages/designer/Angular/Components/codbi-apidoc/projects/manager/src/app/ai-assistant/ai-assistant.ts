@@ -692,6 +692,12 @@ interface HistoryNodeCreated {
   author?: string | null;
 }
 
+/** A serialised property snapshot of a node at one backup (`props` = attribute → value map). */
+interface HistoryNodePropSnapshot {
+  at?: string | null;
+  props?: Record<string, unknown>;
+}
+
 /** One node of the form/workflow structure diagram. */
 interface HistoryDiagramNode {
   depth?: number;
@@ -710,6 +716,10 @@ interface HistoryDiagramNode {
   created?: HistoryNodeCreated | null;
   /** True for a REMOVED element, rendered as a faded ghost node. */
   removed?: boolean;
+  /** Serialised property snapshots per backup, used for the "properties at selected time" table. */
+  props?: HistoryNodePropSnapshot[];
+  /** Current (latest-state) properties of the node, shown as "Aktuelle Eigenschaften". */
+  currentProps?: Record<string, unknown>;
 }
 
 /** A parent→child edge of the workflow node tree, referenced by the nodes' `uuid`s. */
@@ -734,9 +744,14 @@ interface HistoryDiagramBox {
   changedDescendants: number[];
 }
 
-/** One SVG path of a laid-out diagram. */
+/** One SVG path of a laid-out diagram. `from`/`to` are the source/target node indices (when the
+ *  layout has connectivity info) and are used to colour the arrows of the selected path. */
 interface HistoryDiagramLink {
   d: string;
+  /** Node index of the arrow source (workflow flow graphs only). */
+  from?: number;
+  /** Node index of the arrow target (workflow flow graphs only). */
+  to?: number;
 }
 
 /** A laid-out diagram ready for the SVG template. */
@@ -1163,6 +1178,42 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.startSpeechWhenReady();
   };
 
+  /**
+   * "Form History" / "Workflow History" config-panel buttons: fetch the deterministic history report
+   * from the backend (`X-Action: HistoryReport`, no AI) and open the MAXIMIZED graph. The two
+   * buttons both dispatch `codbi:history:open`; `event.detail.kind` selects which side we render —
+   * `"form"` shows the structure diagram, `"workflow"` the workflow graph.
+   */
+  private readonly historyOpenHandler = (event: Event): void => {
+    const kind =
+      (event as CustomEvent<{ kind?: "form" | "workflow" }>).detail?.kind === "workflow" ? "workflow" : "form";
+    const formKey = getCurrentFormKey();
+    // `limit=20` (the builder's cap) so EVERY stored save backup / version is included — the
+    // "complete changes stored" view. `scope` merely pre-selects the graph side on the report.
+    getJQuery().ajax({
+      url: `${this.baseUrl}plugin?name=CodBi_AICodBiAssistant`,
+      type: "POST",
+      headers: { "X-Action": "HistoryReport" },
+      data: {
+        scope: kind,
+        limit: "20",
+        ...(formKey ? { formKey } : {}),
+      },
+      dataType: "json",
+      success: (response: unknown) => {
+        const r = response as Record<string, unknown> | null;
+        if (!r || typeof r !== "object" || "error" in r) {
+          console.warn("[CodBi][history] HistoryReport failed", r);
+          return;
+        }
+        this.openHistoryGraph(r as unknown as HistoryReport, kind);
+      },
+      error: (xhr: unknown, status: string, err: string) => {
+        console.warn("[CodBi][history] HistoryReport request failed", { status, err });
+      },
+    });
+  };
+
   /** Persists the chat conversation and the dialogs' maximized state on ANY page unload, so they
    *  survive a reload that is not routed through the explicit persistPendingChat() calls in the
    *  reload paths (e.g. Formcycle's own publish-reload). Without this, maximizing the dialog and
@@ -1269,6 +1320,10 @@ export class AiAssistant implements OnInit, OnDestroy {
   /** Whether the maximized graph popup is open, and the report it shows. */
   historyGraphVisible = false;
   historyGraphData: HistoryReport | null = null;
+  /** Which graph kind the popup shall show. Both kinds are laid out next to each other in the chat
+   *  card, but expanding one opens a popup with ONLY that graph (the one whose expand button was
+   *  clicked), not a duplicate of both. */
+  historyGraphKind: "form" | "workflow" | null = null;
   /** Our OWN maximize state — PrimeNG's maximizable depends on an animation lifecycle that does not
    *  run in this embedded context (its `container` stays undefined), so we size the dialog directly. */
   historyGraphMaximized = false;
@@ -1276,6 +1331,17 @@ export class AiAssistant implements OnInit, OnDestroy {
    *  entry means "show everything" (the default, newest state). Setting a cutoff re-filters each
    *  node box so only changes whose `at`/`created.at` fall on or before the cutoff stay marked. */
   private readonly historyTimeSlice = new Map<string, string | null>();
+
+  /** Manual pan offset (px) the user dragged the details popup to, so it can be moved within the
+   *  graph. Cleared whenever a (different) node is opened or the popup is closed. */
+  private historyDetailPan = { x: 0, y: 0 };
+  /** Whether the details popup is currently being dragged by its header. */
+  historyDetailDragging = false;
+  /** Pointer + pan coordinates captured when the popup drag started. */
+  private historyDetailDragStart: { px: number; py: number; x: number; y: number } | null = null;
+  /** Whether the "Aktuelle Eigenschaften" block inside the details popup is collapsed. Starts
+   *  folded so the popup stays compact; toggled by clicking the block header. */
+  historyPropsCollapsed = true;
 
   /** Dialog size for the current maximize state (CSS transition animates the change). */
   get historyGraphDialogStyle(): Record<string, string> {
@@ -2004,12 +2070,16 @@ export class AiAssistant implements OnInit, OnDestroy {
     void this.ensureElementsLoaded();
     document.addEventListener("codbi:ai-assistant:open", this.openHandler);
     document.addEventListener("codbi:ai-assistant:speech", this.speechHandler);
+    // "Form History" / "Workflow History" config-panel buttons (CodbiSwitchEditor.ts).
+    document.addEventListener("codbi:history:open", this.historyOpenHandler);
     // DIAGNOSTIC: log every physical click on the graph's maximize button in the CAPTURE phase, so
     // a click that is swallowed before reaching Angular's handler is still visible in the console.
     document.addEventListener("click", this.historyGraphClickProbe, true);
     // Bubble-phase twin: if the capture log appears but this one does not, an ancestor called
     // stopPropagation() and the Angular (click) handler never ran.
     document.addEventListener("click", this.historyGraphClickBubbleProbe);
+    // Close the details popup when the user clicks outside it (see historyDetailOutsideHandler).
+    document.addEventListener("mousedown", this.historyDetailOutsideHandler);
     // DIAGNOSTIC build marker: confirms the deployed cb-manager.js actually contains the probes.
     console.info("[CodBi][history-graph] DIAG diagnostics active — build 2026-11-22T15:12Z");
     // ESC closes the assistant dialog / chat popup (see escapeHandler for the full behaviour).
@@ -2095,8 +2165,10 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.closeHistoryGraph();
     document.removeEventListener("codbi:ai-assistant:open", this.openHandler);
     document.removeEventListener("codbi:ai-assistant:speech", this.speechHandler);
+    document.removeEventListener("codbi:history:open", this.historyOpenHandler);
     document.removeEventListener("click", this.historyGraphClickProbe, true);
     document.removeEventListener("click", this.historyGraphClickBubbleProbe);
+    document.removeEventListener("mousedown", this.historyDetailOutsideHandler);
     document.removeEventListener("keydown", this.escapeHandler);
     document.removeEventListener("keydown", this.localElementFindKeyHandler);
     window.removeEventListener("beforeunload", this.beforeUnloadHandler);
@@ -5273,10 +5345,13 @@ export class AiAssistant implements OnInit, OnDestroy {
         topoOrder.push(i);
       }
     });
-    // A stable vertical slot = order of first appearance in the topological walk.
+    // Keep the layer (left/right column) assignment from the topological walk, but give every node
+    // a stable vertical slot that mirrors the original workflow order: the first node in the workflow
+    // is drawn at the top, the next below it, and so on. This matches the sorting the user sees in the
+    // workflow designer, regardless of DFS visit order.
     const slot = new Array<number>(nodes.length).fill(0);
-    topoOrder.forEach((i, s) => {
-      slot[i] = s;
+    nodes.forEach((_, i) => {
+      slot[i] = i;
     });
 
     const boxes: HistoryDiagramBox[] = nodes.map((n, i) => ({
@@ -5302,7 +5377,7 @@ export class AiAssistant implements OnInit, OnDestroy {
           const x2 = boxes[child].x;
           const y2 = boxes[child].y;
           const midX = (x1 + x2) / 2;
-          links.push({ d: `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}` });
+          links.push({ d: `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`, from: i, to: child });
         });
       });
     } else {
@@ -5310,7 +5385,7 @@ export class AiAssistant implements OnInit, OnDestroy {
       links = nodes.slice(1).map((_, i) => {
         const y1 = boxes[i].y + boxH / 2;
         const y2 = boxes[i + 1].y - boxH / 2;
-        return { d: `M ${startX + boxW / 2} ${y1} V ${y2}` };
+        return { d: `M ${startX + boxW / 2} ${y1} V ${y2}`, from: i, to: i + 1 };
       });
     }
 
@@ -5349,9 +5424,37 @@ export class AiAssistant implements OnInit, OnDestroy {
     return this.fitLabel(text, avail);
   }
 
-  /** The horizontal size of a diagram box, matching the layout width used for the given kind. */
+  /**
+   * The horizontal size of a diagram box, matching the layout width used for the given kind.
+   */
   historyBoxWidth(kind: string): number {
     return kind === "workflow" ? 200 : this.historyDiagramBoxWidth;
+  }
+
+  /**
+   * Tooltip for a diagram box. When its label had to be truncated to fit the box (i.e. it ends with an
+   * ellipsis), the FULL label is returned so hovering the node reveals the whole text. Otherwise the
+   * tip falls back to the existing future-node hint (or an empty string for a plain node).
+   */
+  historyNodeTooltip(scope: string, kind: string, box: HistoryDiagramBox): string {
+    const shown = this.historyBoxText(kind, box);
+    const full = box.label ?? "";
+    // fitLabel only ever appends "…" when the text did not fit, so its presence means truncation.
+    if (full && shown.endsWith("…") && shown !== full) return full;
+    return this.historyFutureNode(scope, kind, box)
+      ? "Element existiert in diesem Stand noch nicht (wird in einem späteren Stand erzeugt)"
+      : "";
+  }
+
+  /** Closes the open change-details popup (used when the user clicks anywhere outside of it). */
+  closeHistoryDetail(): void {
+    if (!this.expandedHistoryNode) return;
+    this.expandedHistoryNode = null;
+    this.historyDetailPan = { x: 0, y: 0 };
+    this.historyDetailDragging = false;
+    this.historyDetailDragStart = null;
+    this.historyPropsCollapsed = true;
+    this.cdr.markForCheck();
   }
 
   /** Truncates a label with an ellipsis so it fits `avail` px in the 11px box font. */
@@ -5524,6 +5627,109 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.cdr.markForCheck();
   }
 
+  /** Vertical position (0..100 %) of the draggable round thumb on the time-slice rail. */
+  historySliceThumbTop(scope: string, kind: string, history: HistoryReport | null | undefined): number {
+    const active = this.historyCutoff(scope, kind);
+    if (active) {
+      const match = this.historySliceStops(history, kind).find((s) => s.at === active);
+      if (match) return match.top;
+    }
+    const stops = this.historySliceStops(history, kind);
+    if (stops.length === 0) return 0;
+    // No slice selected: park the thumb on the newest state at the bottom.
+    return stops[stops.length - 1].top;
+  }
+
+  /** Whether a drag on the time-slice rail is currently in progress. */
+  private timesliceDragging = false;
+
+  /** Starts dragging the round thumb along the vertical rail. */
+  onTimesliceThumbDown(
+    event: PointerEvent,
+    scope: string,
+    kind: string,
+    history: HistoryReport | null | undefined,
+  ): void {
+    event.preventDefault();
+    this.timesliceDragging = true;
+    this.expandedHistoryNode = null;
+    (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
+    this.onTimesliceThumbMove(event, scope, kind, history);
+  }
+
+  /** While dragging, maps the pointer Y to the nearest slice and selects it (scrolls the timeline). */
+  onTimesliceThumbMove(
+    event: PointerEvent,
+    scope: string,
+    kind: string,
+    history: HistoryReport | null | undefined,
+  ): void {
+    if (!this.timesliceDragging) return;
+    const host = (event.currentTarget as HTMLElement | null)?.closest?.(".cb-ai-history-timeslice");
+    if (!host) return;
+    const rect = host.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const stops = this.historySliceStops(history, kind);
+    if (stops.length === 0) return;
+    let pct = ((event.clientY - rect.top) / rect.height) * 100;
+    pct = Math.max(0, Math.min(100, pct));
+    // Snap to the nearest stop so dragging always lands on an actual saved state.
+    let nearest = stops[0];
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const s of stops) {
+      const dist = Math.abs(s.top - pct);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = s;
+      }
+    }
+    this.historyTimeSlice.set(`${scope}:${kind}`, nearest.at);
+    this.expandedHistoryNode = null;
+    this.cdr.markForCheck();
+  }
+
+  /** Ends the thumb drag. */
+  onTimesliceThumbUp(event?: PointerEvent): void {
+    if (event?.currentTarget) {
+      try {
+        (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+    }
+    this.timesliceDragging = false;
+  }
+
+  /** Count of the currently active stop index in the time-slice list, or the newest state if none
+   *  is selected. Used by the wheel handler to step through saved states. */
+  private historyActiveStopIndex(scope: string, kind: string, history: HistoryReport | null | undefined): number {
+    const stops = this.historySliceStops(history, kind);
+    if (stops.length === 0) return -1;
+    const active = this.historyCutoff(scope, kind);
+    if (active) {
+      const idx = stops.findIndex((s) => s.at === active);
+      if (idx >= 0) return idx;
+    }
+    return stops.length - 1; // no selection → newest state at the bottom
+  }
+
+  /** Moves the time-slice thumb with the mouse wheel (step through the saved states). Flying over
+   *  the rail or the thumb and scrolling walks the timeline one state per wheel step — like a zoom
+   *  into an earlier (negative delta) or later (positive delta) saved state. */
+  onTimesliceWheel(event: WheelEvent, scope: string, kind: string, history: HistoryReport | null | undefined): void {
+    event.preventDefault();
+    const stops = this.historySliceStops(history, kind);
+    if (stops.length === 0) return;
+    const current = this.historyActiveStopIndex(scope, kind, history);
+    if (current < 0) return;
+    const direction = event.deltaY > 0 ? 1 : -1;
+    const next = Math.max(0, Math.min(stops.length - 1, current + direction));
+    if (next === current) return;
+    this.historyTimeSlice.set(`${scope}:${kind}`, stops[next].at);
+    this.expandedHistoryNode = null;
+    this.cdr.markForCheck();
+  }
+
   /** The events of a node box, filtered by the active time-slice cutoff. */
   historyVisibleEvents(scope: string, kind: string, box: HistoryDiagramBox): HistoryNodeEvent[] {
     const cutoff = this.historyCutoff(scope, kind);
@@ -5585,14 +5791,28 @@ export class AiAssistant implements OnInit, OnDestroy {
     return [this.historyEventActionLabel(last.action), last.snapshot, last.author].filter((v) => !!v).join(" · ");
   }
 
-  /** Unique SVG marker id per rendered diagram instance (chat vs popup, form vs workflow). */
-  historyArrowId(scope: string, kind: string): string {
-    return `cb-ai-arrow-${scope}-${kind}`;
+  /** Name of the user that made the most recent visible change on a node (or ""). */
+  historyVisibleAuthor(scope: string, kind: string, box: HistoryDiagramBox): string {
+    const events = this.historyVisibleEvents(scope, kind, box);
+    const last = events[events.length - 1];
+    return (last && last.author) || "";
   }
 
-  /** `url(#…)` reference to that marker. */
-  historyArrowUrl(scope: string, kind: string): string {
-    return `url(#${this.historyArrowId(scope, kind)})`;
+  /** Approximate pixel width of the author badge pill for a given name. */
+  historyAuthorBadgeWidth(name: string): number {
+    const n = (name || "").length;
+    return n === 0 ? 0 : Math.max(30, n * 6 + 16);
+  }
+
+  /** Unique SVG marker id per rendered diagram instance (chat vs popup, form vs workflow). Pass
+   *  `active` to address the darkorange variant used for the currently selected path. */
+  historyArrowId(scope: string, kind: string, active = false): string {
+    return `${`cb-ai-arrow-${scope}-${kind}`}${active ? "-active" : ""}`;
+  }
+
+  /** `url(#…)` reference to that marker. Pass `active` for the darkorange selected-path variant. */
+  historyArrowUrl(scope: string, kind: string, active = false): string {
+    return `url(#${this.historyArrowId(scope, kind, active)})`;
   }
 
   /** DOM id of a graph cell (used by the badge "scroll to the changed element" action). */
@@ -5600,13 +5820,148 @@ export class AiAssistant implements OnInit, OnDestroy {
     return `cb-hist-${scope}-${kind}-${box.index}`;
   }
 
-  /** Opens/closes the change details of one element (the element acts like a switch). */
-  toggleHistoryNode(key: string): void {
+  /** Opens/closes the change details of one element (the element acts like a switch). The event is
+   *  stopped so the click does not bubble to the graph background (which closes the popup). */
+  toggleHistoryNode(key: string, event?: Event): void {
+    event?.stopPropagation();
+    // Opening a node starts the popup from its auto-computed position next to the box.
+    this.historyDetailPan = { x: 0, y: 0 };
+    this.historyDetailDragging = false;
+    this.historyDetailDragStart = null;
     this.expandedHistoryNode = this.expandedHistoryNode === key ? null : key;
+    // Always start a freshly opened popup with the properties block folded.
+    this.historyPropsCollapsed = true;
+    this.cdr.markForCheck();
+  }
+
+  /** Expands/collapses the "Aktuelle Eigenschaften" block inside the open details popup. */
+  toggleHistoryProps(): void {
+    this.historyPropsCollapsed = !this.historyPropsCollapsed;
+    this.cdr.markForCheck();
   }
 
   isHistoryNodeExpanded(key: string): boolean {
     return this.expandedHistoryNode === key;
+  }
+
+  /** Whether a box represents an HTML-Abschlusseite / ending-page node (FC_SHOW_TEMPLATE). Painted as
+   *  a darkorange node with white text so the consumer-facing end pages stand out. */
+  historyIsEndPage(box: HistoryDiagramBox): boolean {
+    const type = (box.node.type ?? "").trim();
+    const label = ((box.node.label ?? "") + " " + (box.node.name ?? "")).toLowerCase();
+    return (
+      /show.?template/i.test(type) ||
+      /html/i.test(type) ||
+      /abschluss/i.test(type.concat(" ", label)) ||
+      /ending.?page|endpage|endseite|end page/i.test(label)
+    );
+  }
+
+  /** Whether a box represents a trigger-button node (the SEQUENCE root that opens a workflow path,
+   *  named after its "Absenden" submit button). Painted as a blue node with white text. */
+  historyIsTrigger(box: HistoryDiagramBox): boolean {
+    const type = (box.node.type ?? "").trim();
+    return /SEQUENCE/i.test(type);
+  }
+
+  /** Whether a box represents a state-change node (FC_CHANGE_STATE). Painted as a green node with
+   *  white text so "Set status to …" steps stand out from ordinary action nodes. */
+  historyIsChangeState(box: HistoryDiagramBox): boolean {
+    const type = (box.node.type ?? "").trim();
+    return /CHANGE.?STATE/i.test(type);
+  }
+
+  /** Rows (attribute → value) of a node's CURRENT properties. Every node carries its latest-state
+   *  properties (`currentProps`) so the "Aktuelle Eigenschaften" area is visible on all of them. When
+   *  the live `currentProps` is sparse (e.g. a structural/workflow node whose parameters are only
+   *  present in the snapshots), the node's attached per-backup property snapshots (`props`) and its
+   *  change-event fields are merged in as well, so every real property still shows — mirroring the
+   *  form tree, which lists every element property. */
+  historyNodePropertiesAt(scope: string, kind: string, box: HistoryDiagramBox): Array<{ key: string; value: string }> {
+    const current = (box.node?.currentProps ?? {}) as Record<string, unknown>;
+    const rows: Array<{ key: string; value: string }> = [];
+    const add = (key: string, value: unknown): void => {
+      if (value === undefined || value === null || String(value) === "") return;
+      if (!rows.some((r) => r.key === key)) rows.push({ key, value: String(value) });
+    };
+    // Primary source: the node's CURRENT (latest-state) properties.
+    Object.keys(current).forEach((k) => add(k, current[k]));
+    // Supplement: serialised property snapshots attached per backup, so nodes whose live
+    // custom-parameter extraction came up sparse still show their real parameters.
+    const snapshots = (box.node?.props ?? []) as HistoryNodePropSnapshot[];
+    const snapshotProps = snapshots[snapshots.length - 1]?.props;
+    if (snapshotProps && typeof snapshotProps === "object") {
+      Object.entries(snapshotProps).forEach(([k, v]) => add(k, v));
+    }
+    // Supplement: attribute values reconstructed from the change events.
+    this.historyNodePropertiesFromEvents(scope, kind, box).forEach((r) => add(r.key, r.value));
+    // Always surface at least the node's identity fields, so structural containers that carry no
+    // custom parameters still show a non-empty "Aktuelle Eigenschaften" area.
+    if (!current["Name"]) add("Name", box.node?.name ?? box.node?.label ?? box.label);
+    if (!current["Type"]) add("Type", box.node?.type ?? box.node?.kind);
+    return rows;
+  }
+
+  /** Reconstructs a best-effort property table from the node's visible change events: for every
+   *  attribute ever changed it shows the value it had at the selected time (the most recent visible
+   *  `to`), which lets the form tree (no serialised snapshots) still show a properties table. */
+  private historyNodePropertiesFromEvents(
+    scope: string,
+    kind: string,
+    box: HistoryDiagramBox,
+  ): Array<{ key: string; value: string }> {
+    const byAttr = new Map<string, string>();
+    this.historyVisibleEvents(scope, kind, box).forEach((e) => {
+      (e.fields ?? []).forEach((f) => {
+        const attr = f.attr;
+        if (!attr) return;
+        const to = f.toDisplay ?? f.to;
+        if (to != null && to !== "") byAttr.set(attr, String(to));
+      });
+    });
+    return [...byAttr.entries()].map(([key, value]) => ({ key, value }));
+  }
+
+  /** Indices of all nodes on the straight path that contains the selected (expanded) box: its root
+   *  ancestor, itself and every descendant. Used to colour the arrows of that path darkorange. */
+  private historySelectedPathNodeIndexes(graph: HistoryDiagramLayout): Set<number> {
+    const out = new Set<number>();
+    if (!this.expandedHistoryNode || graph.boxes.length === 0) return out;
+    const sel = graph.boxes.findIndex((b) => b.key === this.expandedHistoryNode);
+    if (sel < 0) return out;
+
+    // Walk the ancestor chain (root → selected) using the parent back-reference on each node.
+    let cur: number | null | undefined = sel;
+    while (cur != null && !out.has(cur)) {
+      out.add(cur);
+      cur = graph.boxes[cur]?.node?.parent ?? null;
+    }
+    // Walk every descendant of the selected node via the flow links (selected → leaves).
+    let grow = true;
+    while (grow) {
+      grow = false;
+      for (const link of graph.links) {
+        if (link.from == null || link.to == null) continue;
+        if (out.has(link.from) && !out.has(link.to)) {
+          out.add(link.to);
+          grow = true;
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Whether an edge arrow belongs to the path of the currently selected node (and thus should be
+   *  coloured darkorange). Only meaningful for the workflow flow graph. */
+  historySelectedPathLink(
+    kind: string,
+    graph: HistoryDiagramLayout | null | undefined,
+    link: HistoryDiagramLink,
+  ): boolean {
+    if (kind !== "workflow" || !graph || link.from == null || link.to == null) return false;
+    if (!this.expandedHistoryNode) return false;
+    const onPath = this.historySelectedPathNodeIndexes(graph);
+    return onPath.has(link.from) && onPath.has(link.to);
   }
 
   /** Descendant boxes that carry change events (a parent's badge list). */
@@ -5623,6 +5978,10 @@ export class AiAssistant implements OnInit, OnDestroy {
   focusHistoryNode(event: Event, scope: string, kind: string, target: HistoryDiagramBox): void {
     event.stopPropagation();
     this.expandedHistoryNode = target.key;
+    this.historyDetailPan = { x: 0, y: 0 };
+    this.historyDetailDragging = false;
+    this.historyDetailDragStart = null;
+    this.historyPropsCollapsed = true;
     this.cdr.markForCheck();
     setTimeout(() => {
       const el = document.getElementById(this.historyNodeDomId(scope, kind, target));
@@ -5664,11 +6023,40 @@ export class AiAssistant implements OnInit, OnDestroy {
     });
   };
 
-  /** Opens the maximized graph popup. */
-  openHistoryGraph(history: HistoryReport): void {
+  /**
+   * Closes the details popup when the user clicks (mousedown) anywhere OUTSIDE it. The previous
+   * approach — closing on the `<svg (click)>` — failed because the details popup can overflow the svg
+   * bounds (it is a `<foreignObject>` whose content is not clipped), so a click on the part of the
+   * overlay that sticks out of the svg never bubbles through the svg element. A document-level
+   * `mousedown` listener (capture-free) instead inspects the actual click target: if it is neither
+   * inside the detail overlay div nor inside a graph node `<g>` (and not a descendant badge/button
+   * inside the overlay), the popup is closed. Using `mousedown` (not `click`) makes it feel immediate
+   * and still lets a drag gesture on the popup's drag handle work (pointer-driven drag handles its
+   * own events).
+   */
+  private readonly historyDetailOutsideHandler = (event: MouseEvent): void => {
+    if (!this.expandedHistoryNode) return;
+    const target = event.target as Element | null;
+    if (!target || typeof target.closest !== "function") return;
+    // A click inside the popup itself or on a graph node box keeps the popup open.
+    if (
+      target.closest(".cb-ai-history-detail-overlay") ||
+      target.closest(".cb-ai-history-node") ||
+      target.closest(".cb-ai-history-timeslice") ||
+      target.closest(".cb-ai-history-subbadge")
+    ) {
+      return;
+    }
+    this.closeHistoryDetail();
+  };
+
+  /** Opens the maximized graph popup for the given kind (the graph whose expand button was clicked). */
+  openHistoryGraph(history: HistoryReport, kind: "form" | "workflow"): void {
     const seq = ++this.historyGraphDebugSeq;
     this.historyGraphMaximized = false;
+    this.historyGraphKind = kind;
     console.info(`[CodBi][history-graph] #${seq} DIAG maximize handler reached`, {
+      kind,
       historyPresent: !!history,
       diagramNodes: history?.diagram?.nodes?.length ?? 0,
       workflowNodes: history?.workflow?.diagram?.nodes?.length ?? 0,
@@ -5768,30 +6156,79 @@ export class AiAssistant implements OnInit, OnDestroy {
     }, 0);
   }
 
-  /** Width of the floating detail card, in graph coordinates. */
-  readonly historyDetailWidth = 340;
+  /** Width of the floating detail card, in graph coordinates. Wide enough that the long property
+   *  values ("Aktuelle Eigenschaften") do not wrap to only a few characters per line. */
+  readonly historyDetailWidth = 470;
 
-  /** Horizontal position of a detail card: right of the box when it fits, else left of it. */
+  /** Horizontal position of a detail card: right of the box when it fits, else left of it. The
+   *  user's manual drag offset (`historyDetailPan`) is added so the popup can be moved within the
+   *  graph. */
   historyDetailX(graph: HistoryDiagramLayout, box: HistoryDiagramBox): number {
     const right = box.x + this.historyDiagramBoxWidth + 8;
-    if (right + this.historyDetailWidth <= graph.width) return right;
-    return Math.max(8, box.x - this.historyDetailWidth - 8);
+    const base =
+      right + this.historyDetailWidth <= graph.width ? right : Math.max(8, box.x - this.historyDetailWidth - 8);
+    return Math.max(0, Math.min(graph.width - this.historyDetailWidth, base + this.historyDetailPan.x));
   }
 
-  /** Vertical position of a detail card: below the box when it fits, else above it. */
-  historyDetailY(graph: HistoryDiagramLayout, box: HistoryDiagramBox): number {
-    const height = this.historyDetailHeight(box);
+  /** Vertical position of a detail card: below the box when it fits, else above it. The user's
+   *  manual drag offset (`historyDetailPan`) is added so the popup can be moved within the graph. */
+  historyDetailY(scope: string, kind: string, graph: HistoryDiagramLayout, box: HistoryDiagramBox): number {
+    const height = this.historyDetailHeight(scope, kind, box);
     const below = box.y + this.historyDiagramBoxHeight / 2 + 6;
-    if (below + height <= graph.height) return below;
-    const above = box.y - this.historyDiagramBoxHeight / 2 - 6 - height;
-    return Math.max(4, above);
+    const base =
+      below + height <= graph.height ? below : Math.max(4, box.y - this.historyDiagramBoxHeight / 2 - 6 - height);
+    return Math.max(0, Math.min(Math.max(0, graph.height - height), base + this.historyDetailPan.y));
   }
 
   /** Height of a detail card (grows with the number of events / changed descendants, capped). */
-  historyDetailHeight(box: HistoryDiagramBox): number {
+  historyDetailHeight(scope: string, kind: string, box: HistoryDiagramBox): number {
     const events = box.events.length;
     const descendants = box.changedDescendants.length;
-    return Math.min(440, Math.max(150, 96 + events * 74 + descendants * 34));
+    // Every node now also lists its CURRENT properties ("Aktuelle Eigenschaften"), so the popup must
+    // grow with that table too — otherwise content is cut off. The row count mirrors the merged rows
+    // rendered by historyNodePropertiesAt (currentProps + snapshot + event-derived properties). When
+    // the block is collapsed (default) only its header contributes, so the popup stays compact.
+    const propsRows = this.historyPropsCollapsed ? 0 : this.historyNodePropertiesAt(scope, kind, box).length;
+    return Math.min(520, Math.max(150, 96 + events * 74 + descendants * 34 + Math.max(0, propsRows - 1) * 22));
+  }
+
+  /** Starts dragging the details popup by its header. Pointer capture keeps the move events flowing
+   *  even when the pointer leaves the popup, and left-click only so text selection inside the popup
+   *  is not blocked. */
+  onHistoryDetailPanStart(event: PointerEvent): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    this.historyDetailDragging = true;
+    this.historyDetailDragStart = {
+      px: event.clientX,
+      py: event.clientY,
+      x: this.historyDetailPan.x,
+      y: this.historyDetailPan.y,
+    };
+    (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
+  }
+
+  /** While dragging the popup header, translates the pointer delta into a new pan offset. */
+  onHistoryDetailPanMove(event: PointerEvent): void {
+    if (!this.historyDetailDragging || !this.historyDetailDragStart) return;
+    this.historyDetailPan = {
+      x: this.historyDetailDragStart.x + (event.clientX - this.historyDetailDragStart.px),
+      y: this.historyDetailDragStart.y + (event.clientY - this.historyDetailDragStart.py),
+    };
+    this.cdr.markForCheck();
+  }
+
+  /** Ends the popup drag. */
+  onHistoryDetailPanEnd(event?: PointerEvent): void {
+    if (event?.currentTarget) {
+      try {
+        (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+    }
+    this.historyDetailDragging = false;
+    this.historyDetailDragStart = null;
   }
 
   /** DIAGNOSTIC: dumps the popup/mask/chat stacking so a hidden or covered popup is visible. */
@@ -8312,6 +8749,11 @@ export class AiAssistant implements OnInit, OnDestroy {
           } catch {
             // A blocked event is harmless — the element is committed either way.
           }
+          // The change log keeps a SESSION cache of the entries it loaded; a commit adds a
+          // `codbi-local-element` entry, so that cache must be dropped — otherwise reopening the
+          // panel in this page session keeps showing the log WITHOUT the new commit (reported as
+          // "there is no entry for that process in the change log").
+          AiAssistantLog.invalidateCache();
           // … and then RELOAD the designer: a changed functionality / EP / standard configuration
           // defines JavaScript that the RUNNING document has already imported and registered, and the
           // plugin data (`CodbiPluginData.det*`) was read once at boot. Neither can be swapped in

@@ -245,7 +245,15 @@ internal object LocalElementStore {
       for ((name, value) in section.entrySet()) {
         if (out.size >= limit) return out
         val entry = value.takeIf { it.isJsonObject }?.asJsonObject ?: continue
-        out.add("- " + name + " (" + kind.draftValue + "): " + summaryLine(entry))
+        val summary = summaryLine(entry)
+        // An entry without ANY human description can never be recognised "by its PURPOSE" — the
+        // only thing the target round could match is its bare NAME, which is exactly how the
+        // leftover entry `html` (no description, no code) hijacked the request "… die innerHTML des
+        // getaggten Elements …". Noise entries are therefore kept out of the catalogue; they stay
+        // selectable by their EXACT name (`existingNames`/`targetNameOf`) and by a change request
+        // that names them.
+        if (summary.isBlank()) continue
+        out.add("- " + name + " (" + kind.draftValue + "): " + summary)
       }
     }
     return out
@@ -958,12 +966,17 @@ internal object LocalElementDrafts {
       }
       val existingKind = existingNames[name.lowercase()]
       if (existingKind != null && !allowOverwrite) {
-        problems.add(
-            "A local $existingKind named '$name' already exists — confirm the overwrite to replace it.")
-      }
-      if (existingKind != null && existingKind != kind && !allowOverwrite) {
-        problems.add(
-            "'$name' is already defined as a ${existingKind.draftValue}, not as a ${kind.draftValue}.")
+        if (existingKind != kind) {
+          // A name can never be reused ACROSS kinds, so "confirm the overwrite" — the message the
+          // drafting pass used to get — was an instruction it could not follow: the model repeated
+          // it to the user as "this name is already taken", whatever name was answered. The only
+          // actionable instruction is to pick a DIFFERENT name.
+          problems.add(
+              "The Name '$name' is already taken by a local ${existingKind.draftValue} — choose a DIFFERENT dotted name for this ${kind.draftValue}.")
+        } else {
+          problems.add(
+              "A local $existingKind named '$name' already exists — confirm the overwrite to replace it.")
+        }
       }
     }
 
@@ -1968,6 +1981,81 @@ internal object LocalElementDrafts {
               "writing a new implementation, and keep the parameter names the definition already " +
               "declares (the forms already using it pass them).\n")
     }
+  }
+
+  /**
+   * Whether [name] is **named in** [text] — as a whole token sequence, never as a substring of a
+   * longer word.
+   *
+   * Reported live: the request *"erstelle eine lokale funktionalität die die innerHTML des
+   * getaggten elements in der console ausgibt"* contains the substring `html`, which the former
+   * `plainPrompt.contains(name)` scan matched against an existing local functionality named `html`.
+   * The run then became a CHANGE request for that unrelated element ("changing 'html'
+   * (functionality)"), the drafting pass was told to reuse its name, and every technical name the
+   * user answered afterwards came back as "already exists".
+   *
+   * Two rules therefore apply:
+   * - the match must start and end on a NON-alphanumeric boundary (`innerHTML` never matches
+   *   `html`, `Konsole.Log2` never matches `Konsole.Log`), and
+   * - only MULTI-SEGMENT ids are looked up literally. A single generic segment (`html`, `console`,
+   *   `log`) is far too ambiguous for a scan of the request's words: such an element is selected
+   *   ONLY by an exact answer or by the explicit `existing` parameter (see [targetNameOf]).
+   *
+   * The comparison is case-insensitive and tolerates the spellings humans use for a dotted id
+   * (`mein.rechner`, `mein rechner`, `mein_rechner`, `mein-rechner`).
+   */
+  fun requestNamesElement(text: String?, name: String?): Boolean {
+    val key = name?.trim()?.lowercase().orEmpty()
+    val source = text?.lowercase().orEmpty()
+    if (key.isEmpty() || source.isEmpty()) return false
+    // A single generic segment is never recognised by scanning the request's words.
+    if (!key.contains('.')) return false
+    // The name is searched in the raw text AND in its normalised form (dots/underscores/dashes/
+    // whitespace collapsed to one space), so any spelling a human uses for the id is found.
+    val haystack = source + "\n" + source.replace(Regex("[\\s._\\-]+"), " ")
+    val variants =
+        listOf(key, key.replace('.', ' '), key.replace('_', ' '), key.replace('-', ' '))
+            .filter { it.isNotBlank() }
+            .distinct()
+    return variants.any { variant ->
+      Regex("(?<![a-z0-9])" + Regex.escape(variant) + "(?![a-z0-9])").containsMatchIn(haystack)
+    }
+  }
+
+  /**
+   * Whether the name the user ANSWERED proves the request defines a **NEW** element, so a
+   * semantically guessed [targetName] must be ignored.
+   *
+   * The target round maps a request onto an EXISTING element by MEANING, which is right for a
+   * change request ("die Rechner-Funktionalität soll …") — but it also mapped a CREATION request
+   * onto the element an earlier run had created from the same words (reported: *"erstelle eine
+   * lokale funktionalität die die innerHTML des getaggten elements in der console ausgibt"* → *"the
+   * model chose the element 'jim.stim'"*). The drafting pass was then told *"THIS IS A CHANGE
+   * REQUEST — answer with the SAME Name"*, asked the user for a name, and every answered name
+   * looked "already taken".
+   *
+   * The decisive fact is the user's own ANSWER to the server's name question: a name the
+   * installation does NOT have can only be a NEW definition. Reading it is not an interpretation of
+   * the user's wording — it is the answer to a question WE asked.
+   *
+   * @param targetName The element the target round / the literal lookup picked (may be `null`).
+   * @param answeredName The trimmed answer to the name question (may be `null`).
+   * @param existingNames The names the installation already has (lowercased keys).
+   */
+  fun answeredNameDefinesNewElement(
+      targetName: String?,
+      answeredName: String?,
+      existingNames: Collection<String>
+  ): Boolean {
+    val target = targetName?.trim().orEmpty()
+    val answer = answeredName?.trim().orEmpty()
+    if (target.isEmpty() || answer.isEmpty()) return false
+    // The answer IS the picked element → a genuine change/update of it.
+    if (answer.equals(target, ignoreCase = true)) return false
+    // The answer names another EXISTING element → still an existing target, leave the decision to
+    // the model/validation instead of forcing a new element.
+    if (existingNames.any { it.equals(answer, ignoreCase = true) }) return false
+    return true
   }
 
   /**

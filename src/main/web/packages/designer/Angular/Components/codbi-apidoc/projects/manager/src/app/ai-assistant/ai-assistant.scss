@@ -2639,22 +2639,70 @@ cb-ai-assistant {
     padding-top: 0.4rem;
 }
 
-/* Flex row that places the scrollable diagram next to the vertical time-slice slider. */
+/* Flex row that places the scrollable diagram next to the vertical time-slice slider.
+   `position: relative` anchors the absolute watermark so it stays centered over the graph's
+   visible viewport instead of scrolling with the (tall) diagram content. */
 .cb-ai-history-graph-main {
+    position: relative;
     display: flex;
     align-items: stretch;
     gap: 0.5rem;
     min-width: 0;
+    margin-bottom: 1em;
+}
+
+/* Centered CodBi watermark logo in the background of every history graph. It sits behind the graph
+   scroll content, is low-opacity and ignores pointer input so it never blocks scrolling/clicking. */
+.cb-ai-history-watermark {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 0;
+    overflow: hidden;
+
+    img {
+        max-width: 46%;
+        max-height: 46%;
+        width: auto;
+        height: auto;
+        object-fit: contain;
+        opacity: 0.06;
+        filter: saturate(0);
+        user-select: none;
+    }
 }
 
 .cb-ai-history-graph-scroll {
+    position: relative;
+    z-index: 1;
     overflow: auto;
     max-height: 26em;
-    padding: 0.25rem;
+    padding: 0.35rem;
     border-radius: 8px;
     background: #f8fafc;
     flex: 1 1 auto;
     min-width: 0;
+    /* Darkorange scrollbar (transparent track) — matches the change-log / chat-bubble listing. */
+    scrollbar-color: #ff9f40 transparent;
+    scrollbar-width: thin;
+
+    &::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+    }
+    &::-webkit-scrollbar-track {
+        background: transparent;
+    }
+    &::-webkit-scrollbar-thumb {
+        background: #ff9f40;
+        border-radius: 9999px;
+    }
+    &::-webkit-scrollbar-thumb:hover {
+        background: #ffb266;
+    }
 }
 
 .cb-ai-history-svg {
@@ -2676,10 +2724,26 @@ cb-ai-assistant {
     stroke-width: 1.5;
 }
 
+/* The arrows of the path containing the currently selected node are drawn darkorange. */
+.cb-ai-history-link--onpath {
+    stroke: darkorange;
+    stroke-width: 2;
+}
+
 .cb-ai-history-box {
     fill: #ffffff;
     stroke: #94a3b8;
     stroke-width: 1;
+    /* Smooth the 0.25 s visual state changes when the time-slice moves: a node flipping to
+       removed (dashed ghost + line-through), future (faded), changed (amber ring) or back again
+       animates instead of snapping. */
+    transition:
+        fill 0.25s ease,
+        stroke 0.25s ease,
+        stroke-width 0.25s ease,
+        stroke-dasharray 0.25s ease,
+        stroke-dashoffset 0.25s ease,
+        opacity 0.25s ease;
 }
 
 .cb-ai-history-node:hover .cb-ai-history-box {
@@ -2690,6 +2754,13 @@ cb-ai-assistant {
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 11px;
     fill: #1f2937;
+    transition: fill 0.25s ease, opacity 0.25s ease;
+    /* Soft text-shadow makes the label readable on every node background (white boxes, but also the
+       coloured trigger/end-page/change-state boxes and the dashed removed/future ghosts). The detail
+       popup is a separate HTML overlay and does NOT inherit this SVG text shadow. */
+    text-shadow:
+        0 1px 1px rgba(15, 23, 42, 0.35),
+        0 0 2px rgba(255, 255, 255, 0.6);
 }
 
 .cb-ai-history-graph-head {
@@ -2774,12 +2845,67 @@ cb-ai-assistant {
     opacity: 0.85;
 }
 
+/* HTML-Abschlusseite / ending-page nodes (FC_SHOW_TEMPLATE): darkorange background + white text so
+   the terminal pages the consumer sees stand out from the ordinary action nodes. */
+.cb-ai-history-node--endpage .cb-ai-history-box {
+    fill: darkorange;
+    stroke: #b35c00;
+}
+
+.cb-ai-history-node--endpage .cb-ai-history-box-text {
+    fill: #ffffff;
+    font-weight: 600;
+}
+
+/* Trigger-button nodes (the SEQUENCE root that opens every workflow path, named after its submit
+   button): blue background + white foreground so the "Absenden"-style entry buttons stand out. */
+.cb-ai-history-node--trigger .cb-ai-history-box {
+    fill: #2563eb;
+    stroke: #1d4ed8;
+}
+
+.cb-ai-history-node--trigger .cb-ai-history-box-text {
+    fill: #ffffff;
+    font-weight: 600;
+}
+
+/* State-change nodes (FC_CHANGE_STATE): green background + white text so the "Set status to …"
+   steps stand out as the workflow's state transitions. Mirrors the trigger/end-page styling. */
+.cb-ai-history-node--change-state .cb-ai-history-box {
+    fill: #16a34a;
+    stroke: #15803d;
+}
+
+/* Fade the details popup in over 0.25 s when it opens. It is mounted/unmounted with the expanded
+   node, so a CSS animation on mount gives the popup its subtle appearance. */
+@keyframes cb-ai-history-detail-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.cb-ai-history-detail-overlay {
+    animation: cb-ai-history-detail-in 0.25s ease;
+}
+
+.cb-ai-history-node--change-state .cb-ai-history-box-text {
+    fill: #ffffff;
+    font-weight: 600;
+}
+
 .cb-ai-history-dot {
     fill: #d97706;
 }
 
 /* Vertical time-slice slider: one stop per saved state, oldest on top. Clicking a stop re-filters
-   the diagram so only changes up to that point stay marked as changed/added. */
+   the diagram so only changes up to that point stay marked as changed/added. The vertical padding
+   keeps the first and last stops a comfortable distance from the panel edges so the outermost labels
+   (especially the newest state at the bottom) are never clipped. */
 .cb-ai-history-timeslice {
     position: relative;
     flex: 0 0 150px;
@@ -2787,6 +2913,9 @@ cb-ai-assistant {
     margin-right: 0.25rem;
     cursor: pointer;
     touch-action: none;
+    padding-top: 0.8rem;
+    padding-bottom: 1.2rem;
+    box-sizing: border-box;
 }
 
 .cb-ai-history-timeslice-rail {
@@ -2831,6 +2960,46 @@ cb-ai-assistant {
     border-color: #2563eb;
 }
 
+/* Draggable round thumb on the rail. It snaps to the nearest saved state as you drag and mirrors the
+   currently selected time-slice, so it doubles as a scroll handle for the whole timeline. The stop's
+   `top%` pins the TOP edge of both the stop and the thumb to the same line. The peg is a 12px circle
+   centred in its (12px-tall, label nowrap) flex row, so the PEG CENTER sits 6px below that top line,
+   while the thumb's center (via translateY −50%) sits exactly on it. Adding +6px to the vertical
+   translate moves the thumb center down onto the peg center, aligning it vertically. */
+.cb-ai-history-timeslice-thumb {
+    position: absolute;
+    left: 6px; /* horizontal centre of the 12px peg (first flex item of each stop at left 0) */
+    top: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: darkorange;
+    border: 2px solid #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.4);
+    cursor: grab;
+    touch-action: none;
+    transform: translate(-50%, calc(-50% + 6px));
+    transition: background-color 0.12s ease, box-shadow 0.12s ease;
+    z-index: 2;
+
+    &:hover,
+    &:active {
+        background-color: #ff9f40;
+        box-shadow: 0 3px 10px rgba(255, 140, 0, 0.55);
+        cursor: grabbing;
+    }
+}
+
+.cb-ai-history-timeslice-thumb-inner {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ffffff;
+}
+
 /* Short horizontal connector "pointing" at the stop position on the rail. */
 .cb-ai-history-slice-line {
     flex: 0 0 auto;
@@ -2873,6 +3042,24 @@ cb-ai-assistant {
     font-weight: 700;
     fill: #ffffff;
     text-anchor: middle;
+    text-shadow: 0 1px 1px rgba(15, 23, 42, 0.45);
+}
+
+/* Author pill in the top-right corner of a node that was changed within the active time-slice.
+   Shows the name of the user that made the most recent visible change. */
+.cb-ai-history-author rect {
+    fill: darkorange;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.cb-ai-history-author-text {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 10px;
+    font-weight: 600;
+    fill: #ffffff;
+    text-anchor: middle;
+    dominant-baseline: middle;
+    text-shadow: 0 1px 1px rgba(15, 23, 42, 0.45);
 }
 
 /* Inline "switch" panel of one element: who changed which attribute when. Rendered inside an SVG
@@ -2890,12 +3077,124 @@ cb-ai-assistant {
     flex-direction: column;
     gap: 0.3rem;
     padding: 0.5rem 0.6rem;
-    border: 1px solid #cbd5e1;
+    border: 1px solid darkorange;
     border-radius: 8px;
     background: #ffffff;
     box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
     font-size: 0.75rem;
     color: #1f2937;
+    /* CodBi theme scrollbar: darkorange thumb on a soft orange-flecked track. */
+    scrollbar-width: thin;
+    scrollbar-color: darkorange #ffe8c9;
+    &::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+    }
+    &::-webkit-scrollbar-track {
+        background: #ffe8c9;
+        border-radius: 8px;
+    }
+    &::-webkit-scrollbar-thumb {
+        background: darkorange;
+        border-radius: 8px;
+        border: 2px solid #ffe8c9;
+    }
+    &::-webkit-scrollbar-thumb:hover {
+        background: #ff7a00;
+    }
+}
+
+.cb-ai-history-props {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.35rem 0.4rem;
+    border: 1px solid #e2e8f0;
+    border-left: 3px solid darkorange;
+    border-radius: 6px;
+    background: #fffaf3;
+}
+
+.cb-ai-history-props-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    /* The header is now a toggle button for the foldable properties list. */
+    width: 100%;
+    padding: 0.1rem 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cb-ai-history-props-head:hover .cb-ai-history-props-title {
+    color: #b45309;
+}
+
+.cb-ai-history-props-toggle {
+    position: relative;
+    width: 0.6rem;
+    height: 0.6rem;
+    flex: 0 0 auto;
+    border-right: 2px solid #94a3b8;
+    border-bottom: 2px solid #94a3b8;
+    transform: rotate(45deg);
+    transform-origin: center;
+    transition: transform 0.15s ease;
+    margin-top: -0.15rem;
+}
+
+.cb-ai-history-props-head--open .cb-ai-history-props-toggle {
+    transform: rotate(-135deg);
+}
+
+.cb-ai-history-props-title {
+    font-weight: 600;
+    color: #1f2937;
+    font-size: 0.72rem;
+}
+
+.cb-ai-history-props-at {
+    font-size: 0.65rem;
+    color: #64748b;
+}
+
+.cb-ai-history-props-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.68rem;
+}
+
+.cb-ai-history-props-table td {
+    padding: 0.15rem 0.3rem;
+    border-bottom: 1px solid #f1f5f9;
+    vertical-align: top;
+}
+
+.cb-ai-history-props-table tr:last-child td {
+    border-bottom: none;
+}
+
+.cb-ai-history-props-key {
+    /* Keep the attribute column slim so the value column (which holds long parameter text) gets the
+       majority of the enlarged detail card and wraps into few, readable lines. */
+    width: 30%;
+    min-width: 6.5rem;
+    font-weight: 600;
+    color: #475569;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cb-ai-history-props-val {
+    color: #1f2937;
+    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 
 .cb-ai-history-detail-head {
@@ -2903,6 +3202,12 @@ cb-ai-assistant {
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    cursor: grab;
+    user-select: none;
+}
+
+.cb-ai-history-detail-head--dragging {
+    cursor: grabbing;
 }
 
 .cb-ai-history-detail-close {
@@ -3091,6 +3396,9 @@ cb-ai-assistant {
         top 0.22s cubic-bezier(0.2, 0, 0, 1),
         left 0.22s cubic-bezier(0.2, 0, 0, 1),
         transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+    /* CodBi theme accent for the maximized graph popup. */
+    border: 1px solid darkorange;
+    box-shadow: 0 24px 60px rgba(255, 140, 0, 0.28);
 }
 
 .cb-ai-history-mask {

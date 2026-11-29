@@ -297,6 +297,17 @@ internal object FormRenderCallback : IFormRenderPluginCallback {
   ) {
     // Insert the main CSS and JavaScript for the code library
     renderProcessor.insertFormResourcePluginStyle("codbi-style", "codbi.css")
+    // When the form's "disable loader" CodBi panel switch is ON, emit an inline script that tells
+    // the
+    // frontend runtime to skip the loading animation for ALL CodBi elements of this form. This
+    // overrides the plugin-level `disableLoader`, but is itself overridden by a per-element
+    // `data-cb-LOADER="none"`. The script runs before `checkAttributes()` executes on page load.
+    if (properties.disableLoader) {
+      renderProcessor.insertInlineScript(
+          "codbi-disable-form-loader",
+          "window.codbiSettings = window.codbiSettings || {};" +
+              " window.codbiSettings.disableFormLoader = true;")
+    }
     renderProcessor.insertFormResourcePluginScript(
         "codbi-script", "codbi.js", isModule = false, prepend = true)
     // region Inject used functionalities

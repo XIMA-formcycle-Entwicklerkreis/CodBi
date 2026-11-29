@@ -1196,12 +1196,165 @@ object MirrorFormAccess {
       out[sourceName] = copyName
       if (copyId.isNotEmpty()) out[sourceId] = copyId
     }
+    // -----------------------------------------------------------------------------------------
+    // 2nd pass — the Mirror WIDGET configuration itself.
+    //
+    // The pass above can only map what the designer MATERIALIZED as child items. A reflecting form
+    // that was never opened in the designer holds no such copies at all, while its published form
+    // still submits the mirrored values under `<widgetName>_<sourceName>` (the live render of
+    // `XMirror` prefixes the subtree in the MODEL — see [namespaceElementNames]). The widget is
+    // therefore the authoritative source for the RUNTIME names, and it is also what covers an
+    // element that is itself mirrored in the source form (a CHAIN of mirrors): its runtime name
+    // there is already namespaced (`mir1_field`), and this widget's prefix is simply put in front
+    // of
+    // it again — exactly what the live render does (`mir2_mir1_field`).
+    //
+    // Only names INSIDE the mirrored element's subtree (the element itself included) are mapped, so
+    // a placeholder that refers to a field of the REFLECTING form is never touched.
+    // -----------------------------------------------------------------------------------------
+    val sourceFormName =
+        runCatching { resolveForm(userContext, sourceFormKey, null)?.name }.getOrNull()
+    var widgetMappings = 0
+    forEachItemProperties(targetJson) { props ->
+      val storedForm = props.getString(Constants.MIRROR_PROPERTY_FORM)?.trim().orEmpty()
+      if (!mirrorsForm(storedForm, sourceFormKey, sourceFormName)) return@forEachItemProperties
+      val elementRef = props.getString(Constants.MIRROR_PROPERTY_ELEMENT)?.trim().orEmpty()
+      val elementKey =
+          props.getString(Constants.MIRROR_PROPERTY_ELEMENT_KEY)?.trim()?.takeIf { it.isNotEmpty() }
+      if (elementRef.isEmpty() && elementKey == null) return@forEachItemProperties
+      // The RUNTIME prefix comes from the widget's NAME, falling back to its element id — exactly
+      // like `XMirror.mirrorNamePrefix` does when rendering.
+      val widgetName =
+          props.getString("name")?.trim().orEmpty().ifBlank {
+            props.getString("id")?.trim().orEmpty()
+          }
+      if (widgetName.isEmpty()) return@forEachItemProperties
+      val mirroredRoot =
+          resolveElementRef(sourceJson, elementRef, elementKey) ?: return@forEachItemProperties
+      val prefix = "${widgetName}_"
+      for (sourceName in
+          runtimeElementNames(userContext, sourceFormKey, sourceJson, mirroredRoot)) {
+        // Overwrites the copy-based entry: the widget config is what the RUNTIME actually uses, so
+        // a renamed Mirror widget re-points the reflected paths at the new namespace.
+        out[sourceName] = prefix + sourceName
+        widgetMappings++
+      }
+    }
     logger.debug(
-        "[MirrorFormAccess] element reference map '{}' -> '{}': {} entr(ies) {}",
+        "[MirrorFormAccess] element reference map '{}' -> '{}': {} entr(ies) ({} from the Mirror " +
+            "widget config) {}",
         sourceFormKey,
         targetFormKey,
         out.size,
+        widgetMappings,
         out.entries.joinToString(", ") { "${it.key}=${it.value}" })
+    return out
+  }
+
+  /**
+   * Whether a Mirror widget's persisted `form` reference names [sourceFormKey].
+   *
+   * The designer stores the form KEY, but older copies (and forms mirrored from a foreign project)
+   * may hold the form TITLE, so the normalized title is accepted as well.
+   */
+  private fun mirrorsForm(
+      storedForm: String,
+      sourceFormKey: String,
+      sourceFormName: String?
+  ): Boolean {
+    if (storedForm.isEmpty()) return false
+    if (storedForm == sourceFormKey) return true
+    return sourceFormName != null &&
+        normalizeFormName(storedForm) == normalizeFormName(sourceFormName)
+  }
+
+  /** How many nested Mirror levels are followed when resolving RUNTIME element names. */
+  private const val MAX_MIRROR_CHAIN_DEPTH = 3
+
+  /** Widget class name of the CodBi Mirror (an unconfigured one still is one). */
+  private const val MIRROR_WIDGET_CLASS_NAME = "XMirror"
+
+  /**
+   * Every element NAME that [formKey] really SUBMITS at runtime, optionally restricted to the
+   * subtree of [rootRef] (the element itself included).
+   *
+   * A form's own items submit their `properties.name`. In addition, every Mirror widget renders its
+   * source element subtree LIVE and prefixes those names with `<widgetName>_`
+   * ([namespaceElementNames], called from `XMirror.renderItem`) — so the name a workflow
+   * placeholder has to use is the NAMESPACED one, even when the reflecting form was never opened in
+   * the designer and therefore holds no persisted copies.
+   *
+   * Nested Mirrors (a mirrored container that itself contains a Mirror) are followed up to
+   * [MAX_MIRROR_CHAIN_DEPTH] levels, and a (form, element) pair already expanded on the current
+   * path is not expanded again — the [visited] guard also breaks A -> B -> A cycles between two
+   * forms that mirror each other.
+   *
+   * @param json an already parsed form JSON of [formKey] (avoids a second read) — `null` loads it.
+   * @param rootRef element id/name to restrict the walk to; `null` walks the whole form.
+   * @return the runtime names in document order (empty when the form cannot be read).
+   */
+  fun runtimeElementNames(
+      userContext: Any?,
+      formKey: String?,
+      json: JSONObject? = null,
+      rootRef: String? = null,
+      depth: Int = MAX_MIRROR_CHAIN_DEPTH,
+      visited: MutableSet<String> = HashSet(),
+  ): Set<String> {
+    val formJson = json ?: loadFormJson(userContext, formKey) ?: return emptySet()
+    if (!visited.add("${formKey ?: ""}#${rootRef ?: ""}")) return emptySet()
+    val index = childrenIndex(formJson)
+    val roots: List<JSONObject> =
+        if (rootRef == null) {
+          formJson.getJSONArray("items")?.let { items ->
+            (0 until items.size).mapNotNull { items.getJSONObject(it) }
+          } ?: emptyList()
+        } else {
+          itemJsonByRef(formJson, rootRef)?.let { listOf(it) } ?: emptyList()
+        }
+    val out = LinkedHashSet<String>()
+    val seen = HashSet<String>()
+    val queue = ArrayDeque<JSONObject>()
+    roots.forEach { queue.add(it) }
+    while (queue.isNotEmpty()) {
+      val item = queue.removeFirst()
+      val props = item.getJSONObject("properties") ?: continue
+      val id = props.getString("id").orEmpty()
+      val name = props.getString("name").orEmpty()
+      val ref = id.ifBlank { name }
+      if (ref.isEmpty() || !seen.add(ref)) continue
+      val nestedForm = props.getString(Constants.MIRROR_PROPERTY_FORM)?.trim().orEmpty()
+      val nestedElement = props.getString(Constants.MIRROR_PROPERTY_ELEMENT)?.trim().orEmpty()
+      val nestedElementKey =
+          props.getString(Constants.MIRROR_PROPERTY_ELEMENT_KEY)?.trim()?.takeIf { it.isNotEmpty() }
+      val isMirrorWidget =
+          nestedForm.isNotEmpty() ||
+              nestedElement.isNotEmpty() ||
+              nestedElementKey != null ||
+              item.getString("className").orEmpty().trim() == MIRROR_WIDGET_CLASS_NAME
+      if (isMirrorWidget) {
+        // A Mirror widget submits no value of its own — it contributes its source subtree under
+        // `<widgetName>_` (what the live render does). The read is best-effort: an unresolvable
+        // nested form must not break the whole mapping.
+        if (depth > 0 && name.isNotEmpty() && nestedForm.isNotEmpty()) {
+          val nestedJson = runCatching { loadFormJson(userContext, nestedForm) }.getOrNull()
+          val nestedRoot =
+              nestedJson?.let { resolveElementRef(it, nestedElement, nestedElementKey) }
+          if (nestedJson != null && nestedRoot != null) {
+            for (nested in
+                runtimeElementNames(
+                    userContext, nestedForm, nestedJson, nestedRoot, depth - 1, visited)) {
+              out.add("${name}_$nested")
+            }
+          }
+        }
+      } else if (name.isNotEmpty()) {
+        out.add(name)
+      }
+      // Its materialized copies (if any) are ordinary items and carry their namespaced names, so
+      // they are walked like every other child.
+      for (child in childrenOf(index, props)) queue.add(child)
+    }
     return out
   }
 

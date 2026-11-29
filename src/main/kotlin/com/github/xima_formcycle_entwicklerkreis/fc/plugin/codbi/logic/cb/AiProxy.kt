@@ -167,9 +167,13 @@ class AiProxy : AI() {
         ?.takeIf { it in 1..20 }
         ?.let { BraveSearch.maxResults = it }
     // Mail Bridge (enabled by default unless explicitly disabled)
-    configData.properties.getProperty("AI_Mail_Enabled")?.trim()?.lowercase()?.let { value ->
-      MailBridge.enabled = value in listOf("true", "1", "yes")
-    }
+    val aiMailEnabled = configData.properties.getProperty("AI_Mail_Enabled")?.trim()?.lowercase()
+    // default-ENABLED: when the property is absent or empty, keep the mail bridge ENABLED;
+    // it is disabled ONLY when the property is explicitly set to a false-y value.
+    MailBridge.enabled =
+        !(aiMailEnabled != null &&
+            aiMailEnabled.isNotEmpty() &&
+            aiMailEnabled !in listOf("true", "1", "yes"))
     configData.properties
         .getProperty("AI_Mail_AllowedRecipients")
         ?.trim()

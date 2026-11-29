@@ -19,6 +19,7 @@ import { Textarea } from "primeng/textarea";
 import { Callbacks, getJQuery, instance as getDesignerInstance } from "@de-xima/fc-form-designer";
 import { getCurrentFormKey } from "./form-key";
 import { AiAssistantLog } from "../ai-assistant-log/ai-assistant-log";
+import { EditorModule, TINYMCE_SCRIPT_SRC } from "@tinymce/tinymce-angular";
 // pdf.js is loaded lazily by loadPdfJs() (on-demand script tag for the UMD pdf.min.js copy) so the
 // heavy pdf.js code is NOT part of the initial cb-manager.js bundle — the assistant dialog then
 // appears immediately on ALT+A.
@@ -38,6 +39,17 @@ import { markdownToHtml } from "./markdown";
 import Chart from "chart.js/auto";
 import type { ChartConfiguration } from "chart.js";
 // #endregion Imports
+
+// #region Matomo dashboard in-flight request handle
+/**
+ * Minimal structural type for an in-flight jQuery ajax handle returned by `getJQuery().ajax(...)`.
+ * Only the `abort()` capability is needed by the dashboard's Abort button; the concrete jQuery
+ * type is intentionally not referenced so no global `JQuery` namespace declaration is required.
+ */
+interface CobMatomoInflight {
+  abort(reasonText?: string): void;
+}
+// #endregion Matomo dashboard in-flight request handle
 
 // #region Workflow-refresh network tracking
 /**
@@ -843,6 +855,22 @@ interface ChatMessage {
   history?: HistoryReport | null;
   /** Canvas id of the "changes per version" timeline chart (present when history is attached). */
   historyChartId?: string;
+  /** Composed external-recipient e-mail draft {to, subject, body} attached to this answer — when
+   *  present the bubble renders a "Send" button that forwards it to the backend SEND-MAIL action. */
+  mailDraft?: ChatMailDraft | null;
+  /** True while the backend is sending this bubble's mail draft (transient, not persisted). */
+  mailSending?: boolean;
+  /** True after this bubble's mail draft was sent successfully (transient, not persisted). */
+  mailSent?: boolean;
+  /** Error message when the send attempt failed (transient, not persisted). */
+  mailError?: string;
+}
+
+/** A composed e-mail draft the user can review and send from the chat bubble. */
+interface ChatMailDraft {
+  to: string;
+  subject: string;
+  body: string;
 }
 
 /** Chart.js types offered by the statistics-card toolbar. */
@@ -862,7 +890,25 @@ type StatsChartType = "bar" | "line" | "doughnut";
 @Component({
   selector: "cb-ai-assistant",
   standalone: true,
-  imports: [FormsModule, NgTemplateOutlet, Dialog, Select, Textarea, Button, ProgressSpinner, AiAssistantLog],
+  imports: [
+    FormsModule,
+    NgTemplateOutlet,
+    Dialog,
+    Select,
+    Textarea,
+    Button,
+    ProgressSpinner,
+    AiAssistantLog,
+    EditorModule,
+  ],
+  providers: [
+    {
+      // Point the TinyMCE Angular wrapper at the bundled tinymce build shipped by the plugin, exactly
+      // like the Manager dialog does, so the mail-draft editor in chat bubbles can load TinyMCE.
+      provide: TINYMCE_SCRIPT_SRC,
+      useValue: `${window.location.href.split("/").slice(0, 4).join("/")}/plugin?name=Resource&Path=/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/tinymce/tinymce.min.js`,
+    },
+  ],
   templateUrl: "./ai-assistant.html",
   styleUrl: "./ai-assistant.scss",
   encapsulation: ViewEncapsulation.None,
@@ -1103,6 +1149,16 @@ export class AiAssistant implements OnInit, OnDestroy {
       this.closeAttachmentPreview();
       return;
     }
+    // The Matomo dashboard is a modal surface, and a maximized single chart sits on top of it: ESC
+    // closes the popup first, then the dashboard, before anything in the assistant dialog.
+    if (this.dashboardGraphVisible) {
+      this.closeDashboardGraph();
+      return;
+    }
+    if (this.dashboardVisible) {
+      this.closeMatomoDashboard();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     // While the find bar of the local-element code panel is open, ESC closes that bar first
     // (instead of the dialog) — the focus leaves the input, so this early branch catches it.
@@ -1188,6 +1244,22 @@ export class AiAssistant implements OnInit, OnDestroy {
     const kind =
       (event as CustomEvent<{ kind?: "form" | "workflow" }>).detail?.kind === "workflow" ? "workflow" : "form";
     const formKey = getCurrentFormKey();
+    // Building the history graph report is slow, so reuse the page-reload banner as a transient
+    // "please wait" indicator while the AJAX round-trip is in flight (hidden again in the callbacks).
+    const lang = (document.documentElement.lang || navigator.language || "de").toLowerCase();
+    const loadingText =
+      kind === "workflow"
+        ? lang.startsWith("en")
+          ? "Loading the workflow graph…"
+          : lang.startsWith("it")
+            ? "Caricamento del grafico del flusso di lavoro…"
+            : "Der Workflow-Graph wird geladen…"
+        : lang.startsWith("en")
+          ? "Loading the form history graph…"
+          : lang.startsWith("it")
+            ? "Caricamento del grafico della cronologia del modulo…"
+            : "Der Formular-Verlaufsgraph wird geladen…";
+    AiAssistant.showReloadOverlay(loadingText);
     // `limit=20` (the builder's cap) so EVERY stored save backup / version is included — the
     // "complete changes stored" view. `scope` merely pre-selects the graph side on the report.
     getJQuery().ajax({
@@ -1201,6 +1273,7 @@ export class AiAssistant implements OnInit, OnDestroy {
       },
       dataType: "json",
       success: (response: unknown) => {
+        AiAssistant.hideReloadOverlay();
         const r = response as Record<string, unknown> | null;
         if (!r || typeof r !== "object" || "error" in r) {
           console.warn("[CodBi][history] HistoryReport failed", r);
@@ -1209,10 +1282,960 @@ export class AiAssistant implements OnInit, OnDestroy {
         this.openHistoryGraph(r as unknown as HistoryReport, kind);
       },
       error: (xhr: unknown, status: string, err: string) => {
+        AiAssistant.hideReloadOverlay();
         console.warn("[CodBi][history] HistoryReport request failed", { status, err });
       },
     });
   };
+
+  /**
+   * "Matomo statistics" config-panel button: fetch the per-form Matomo dashboard data from the
+   * backend (`X-Action: MatomoDashboard`, no AI) and open the chat popup with the Chart.js charts
+   * for the CURRENTLY edited form. The button dispatches `codbi:matomo:open` (CodbiSwitchEditor.ts);
+   * the backend scopes the query strictly to the current form via its title.
+   */
+  /**
+   * "Matomo statistics" config-panel button: fetch the per-form Matomo dashboard data from the
+   * backend (`X-Action: MatomoDashboard`, no AI) and open the DEDICATED dashboard dialog (NOT the
+   * form-assistant chat) for the CURRENTLY edited form. The button dispatches `codbi:matomo:open`
+   * (CodbiSwitchEditor.ts); the backend scopes the query strictly to the current form via its title
+   * and never exposes other forms' data. The dashboard defaults to the current month and lets the
+   * user pick other periods / a custom date range.
+   */
+  private readonly matomoOpenHandler = (): void => {
+    console.info("[CodBi][matomo] DIAG open handler fired", {
+      dashboardVisible: this.dashboardVisible,
+      dashboardClosing: this.dashboardClosing,
+    });
+    // DIAG-FIX: if dashboardVisible lingered true but the dialog was already unmounted from the DOM
+    // (e.g. a close committed via the mask/ESC path without the 250 ms timer resetting the flag), a
+    // re-click would silently no-op ("Matomo-Statistik works only once"). Reset the stale flag and
+    // reopen on the next CD tick so PrimeNG sees a true false→true transition and re-fires onShow.
+    if (this.dashboardVisible && !document.querySelector(".cb-matomo-dialog")) {
+      console.info("[CodBi][matomo] DIAG stale visible flag, resetting + reopen next tick");
+      this.dashboardVisible = false;
+      this.dashboardClosing = false;
+      this.cdr.markForCheck();
+      window.setTimeout(() => this.matomoOpenHandler(), 0);
+      return;
+    }
+    if (this.dashboardVisible) {
+      // Already open — do not reset the period or throw away the cached parts, just resume the
+      // still-missing data (e.g. after an abort) if any.
+      this.dashboardAborted = false;
+      this.fetchDashboardData();
+      return;
+    }
+    // Each open starts with the current month, matching the reference dashboard's default view.
+    this.dashboardPeriod = "month";
+    this.dashboardDate = `${this.currentMonthStartIso()}`;
+    this.dashboardDateTo = `${this.todayIso()}`;
+    this.dashboardAborted = false;
+    this.fetchDashboardData();
+  };
+
+  // #region Matomo per-field stats badges (designer overlay bridge)
+  /** Badge severity thresholds for the per-field Matomo badges (fetched once via X-Action: Status). */
+  private matomoFieldThresholds: { usage: number[]; dwell: number[]; corrections: number[] } | null = null;
+  /** Whether [matomoFieldThresholds] was already fetched. */
+  private matomoFieldThresholdsFetched = false;
+
+  /** Config-panel "show Matomo field stats" switch (CodbiSwitchEditor.ts) was flipped. */
+  private readonly matomoFieldStatsToggleHandler = (event: Event): void => {
+    const enabled = (event as CustomEvent<{ enabled?: boolean }>).detail?.enabled;
+    if (enabled === false) {
+      // Clear the overlay immediately when the switch is turned off.
+      this.publishMatomoFieldStats(null);
+      return;
+    }
+    void this.loadMatomoFieldStats();
+  };
+
+  /** The designer overlay asks for the field stats on load (switch persisted ON). */
+  private readonly matomoFieldStatsRequestHandler = (): void => {
+    void this.loadMatomoFieldStats();
+  };
+
+  /**
+   * Loads (or REUSES) the current form's Matomo field analytics for the current month and pushes it —
+   * together with the severity thresholds — to the designer overlay so it can paint the per-element
+   * badges. When the dashboard dialog already fetched the "fields" part for the current month frame,
+   * that data is reused instead of querying Matomo again.
+   */
+  private async loadMatomoFieldStats(): Promise<void> {
+    if (!this.matomoFieldThresholdsFetched) {
+      await this.fetchMatomoFieldThresholds();
+    }
+    const existing = this.dashboardData?.["fieldAnalytics"] as Record<string, unknown> | undefined;
+    if (existing && this.dashboardQueried) {
+      this.publishMatomoFieldStats(existing);
+      return;
+    }
+    const formKey = getCurrentFormKey();
+    if (!formKey) {
+      this.publishMatomoFieldStats(null);
+      return;
+    }
+    getJQuery().ajax({
+      url: `${this.baseUrl}plugin?name=CodBi_AICodBiAssistant`,
+      type: "POST",
+      headers: { "X-Action": "MatomoDashboard" },
+      data: { formKey, period: "month", part: "fields" },
+      dataType: "json",
+      success: (response: unknown) => {
+        const r = response as Record<string, unknown> | null;
+        const stats = (r?.["matomoStats"] as Record<string, unknown> | null | undefined) ?? null;
+        const fieldAnalytics = (stats?.["fieldAnalytics"] as Record<string, unknown> | undefined) ?? null;
+        if (fieldAnalytics && this.dashboardData) {
+          this.dashboardData["fieldAnalytics"] = fieldAnalytics;
+        }
+        this.publishMatomoFieldStats(fieldAnalytics);
+      },
+      error: () => this.publishMatomoFieldStats(null),
+    });
+  }
+
+  /** Fetches the badge severity thresholds once (X-Action: Status). Best effort. */
+  private fetchMatomoFieldThresholds(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      if (this.matomoFieldThresholdsFetched) {
+        resolve();
+        return;
+      }
+      getJQuery().ajax({
+        url: `${this.baseUrl}plugin?name=CodBi_AICodBiAssistant`,
+        type: "GET",
+        headers: { "X-Action": "Status" },
+        dataType: "json",
+        success: (response: unknown) => {
+          const t = (response as Record<string, unknown> | null)?.["matomoFieldThresholds"] as
+            | Record<string, unknown>
+            | undefined;
+          const arr = (v: unknown, d: number[]): number[] => {
+            const a = Array.isArray(v) ? v.map((x) => Number(x)).filter((x) => Number.isFinite(x)) : [];
+            return a.length >= 2 ? a : d;
+          };
+          this.matomoFieldThresholds = {
+            usage: arr(t?.["usage"], [5, 15, 30]),
+            dwell: arr(t?.["dwell"], [10, 20, 30]),
+            corrections: arr(t?.["corrections"], [1, 3, 10]),
+          };
+          this.matomoFieldThresholdsFetched = true;
+          resolve();
+        },
+        error: () => resolve(),
+      });
+    });
+  }
+
+  /** Pushes the field analytics (or `null` to clear) plus thresholds to the designer overlay. */
+  private publishMatomoFieldStats(fieldAnalytics: Record<string, unknown> | null): void {
+    try {
+      document.dispatchEvent(
+        new CustomEvent("codbi:matomo:fieldstats:update", {
+          detail: { fieldAnalytics, thresholds: this.matomoFieldThresholds },
+        }),
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+  // #endregion Matomo per-field stats badges
+
+  /** Resolves to today's ISO date (`YYYY-MM-DD`). */
+  private todayIso(): string {
+    const d = new Date();
+    const mm = `${d.getMonth() + 1}`.padStart(2, "0");
+    const dd = `${d.getDate()}`.padStart(2, "0");
+    return `${d.getFullYear()}-${mm}-${dd}`;
+  }
+
+  /** Resolves to the first day of the current month as an ISO date. */
+  private currentMonthStartIso(): string {
+    const d = new Date();
+    const mm = `${d.getMonth() + 1}`.padStart(2, "0");
+    return `${d.getFullYear()}-${mm}-01`;
+  }
+
+  /**
+   * Fetches the per-form Matomo dashboard data for the currently selected period/date frame and
+   * opens (or refreshes) the dashboard dialog. Period defaults to "month" (current month).
+   *
+   * The dashboard loads its three sections (trend / kpis / fields) as independent, in-parallel
+   * requests (backend `part` param). Only the sections that are NOT yet cached for this
+   * period/date frame are requested, so after the user aborts a slow load the already-received
+   * parts are kept and the next open fetches just the still-missing parts.
+   */
+  private fetchDashboardData(): void {
+    const formKey = getCurrentFormKey();
+    const period = this.dashboardPeriod;
+    const date = this.dashboardDate || "";
+    const dateTo = this.dashboardDateTo || "";
+    const cacheKey = `${formKey ?? ""}|${period}|${date}|${dateTo}`;
+    this.dashboardVisible = true;
+    this.cdr.markForCheck();
+    console.info("[CodBi][matomo] DIAG fetchDashboardData (dashboardVisible=true)", {
+      cacheKey,
+      hadData: this.dashboardData !== null,
+    });
+
+    const cached = this.dashboardPartsCache.get(cacheKey) ?? new Set<string>();
+    const base: Record<string, unknown> = {
+      formKey: formKey ?? "",
+      period,
+      ...(date ? { date } : {}),
+      ...(dateTo ? { dateTo } : {}),
+    };
+    const requested: string[] = [];
+    const request = (part: "trend" | "kpis" | "fields"): void => {
+      if (cached.has(part)) return;
+      requested.push(part);
+      // Guard against a re-open/double-click while this same part is still in flight: abort the
+      // stale request so we never stack duplicate identical queries.
+      const previous = this.dashboardInflight.get(part);
+      if (previous) {
+        try {
+          previous.abort("abort");
+        } catch {
+          /* already settled */
+        }
+        this.dashboardInflight.delete(part);
+      }
+      const req = getJQuery().ajax({
+        url: `${this.baseUrl}plugin?name=CodBi_AICodBiAssistant`,
+        type: "POST",
+        headers: { "X-Action": "MatomoDashboard" },
+        data: { ...base, part },
+        dataType: "json",
+        context: { part },
+        success: (response: unknown) => {
+          this.dashboardInflight.delete(part);
+          if (this.dashboardAborted) {
+            // The user pressed Abort while this request was still in flight: the request already
+            // arrived, so we still keep its data — but the UI has already returned to a partially
+            // rendered dashboard and we must not flip it back to loading / trigger another render.
+            this.recordDashboardPart(part, response, cacheKey, cached, period, date, dateTo, true);
+            return;
+          }
+          this.recordDashboardPart(part, response, cacheKey, cached, period, date, dateTo, false);
+        },
+        error: (_xhr: unknown, status: string, err: string) => {
+          this.dashboardInflight.delete(part);
+          if (status === "abort") {
+            // Aborted by the user: keep whatever parts already arrived, do NOT flag a failure.
+            return;
+          }
+          console.warn("[CodBi][matomo] MatomoDashboard part failed", part, { status, err });
+          // A failed part must stay missing so the next open re-tries it — it is intentionally NOT
+          // added to [cached], so a later open resumes it automatically.
+        },
+      });
+      this.dashboardInflight.set(part, req);
+    };
+
+    ["trend", "kpis", "fields"].forEach((p) => request(p as "trend" | "kpis" | "fields"));
+
+    if (requested.length === 0) {
+      // Everything already cached for this frame — just render from the retained data.
+      this.dashboardLoading = false;
+      this.dashboardAborted = false;
+      this.cdr.markForCheck();
+      requestAnimationFrame(() => this.renderDashboardCharts());
+      return;
+    }
+
+    this.dashboardLoading = true;
+    this.cdr.markForCheck();
+  }
+
+  /** Merges a successfully returned dashboard part into [dashboardData] and renders the charts. */
+  private recordDashboardPart(
+    part: "trend" | "kpis" | "fields",
+    response: unknown,
+    cacheKey: string,
+    cached: Set<string>,
+    period: string,
+    date: string,
+    dateTo: string,
+    aborted: boolean,
+  ): void {
+    const r = response as Record<string, unknown> | null;
+    if (r && typeof r === "object" && !("error" in r)) {
+      const stats = (r["matomoStats"] as Record<string, unknown> | null | undefined) ?? null;
+      if (stats) {
+        if (this.dashboardData === null) this.dashboardData = {};
+        // Merge only this part's keys so earlier parts are preserved.
+        if (part === "trend") {
+          this.dashboardData["dailyTrend"] = stats["dailyTrend"];
+          this.dashboardData["totals"] = stats["totals"];
+          this.dashboardData["thisFormFound"] = stats["thisFormFound"];
+        } else if (part === "kpis") {
+          this.dashboardData["kpis"] = stats["kpis"];
+        } else if (part === "fields") {
+          this.dashboardData["fieldAnalytics"] = stats["fieldAnalytics"];
+        }
+        // The first part to arrive also carries the form title / period label.
+        if (this.dashboardFormTitle === "" || this.dashboardData["periodLabel"] === undefined) {
+          this.dashboardFormTitle = (r["formTitle"] as string) || this.dashboardFormTitle;
+          this.dashboardData["periodLabel"] = (stats["periodLabel"] as string) || this.dashboardData["periodLabel"];
+        }
+        cached.add(part);
+        this.dashboardPartsCache.set(cacheKey, cached);
+      }
+    }
+
+    const anyStillInflight = this.dashboardInflight.size > 0;
+    this.dashboardLoading = anyStillInflight;
+    if (this.dashboardData !== null) {
+      this.dashboardTrendChartId = `cb-matomo-trend-${Date.now()}-${++this.dashboardChartSeq}`;
+      this.dashboardFieldsChartId = `cb-matomo-fields-${Date.now()}-${++this.dashboardChartSeq}`;
+      this.dashboardTimingsChartId = `cb-matomo-timings-${Date.now()}-${++this.dashboardChartSeq}`;
+    }
+    this.dashboardQueried = `${period}|${date}|${dateTo}`;
+    // The per-field analytics just arrived: push them to the designer overlay so the "show Matomo
+    // field stats" badges can reuse this data without querying Matomo again.
+    if (part === "fields" && this.dashboardData) {
+      this.publishMatomoFieldStats(
+        (this.dashboardData["fieldAnalytics"] as Record<string, unknown> | undefined) ?? null,
+      );
+    }
+    this.cdr.markForCheck();
+    // Re-render whatever exists (charts for the parts that already arrived). When [aborted] the
+    // user already sees a partial dashboard — rendering again is harmless and keeps it consistent.
+    requestAnimationFrame(() => this.renderDashboardCharts());
+    if (aborted) this.dashboardLoading = false;
+  }
+
+  /**
+   * Aborts all in-flight dashboard part requests. Already-received parts are kept (not thrown
+   * away) and are NOT re-fetched on the next open; only the still-missing parts are requested then.
+   */
+  abortDashboardLoad(): void {
+    this.dashboardAborted = true;
+    this.dashboardLoading = false;
+    for (const req of this.dashboardInflight.values()) {
+      try {
+        req.abort("abort");
+      } catch {
+        /* already settled */
+      }
+    }
+    this.dashboardInflight.clear();
+    this.cdr.markForCheck();
+    if (this.dashboardData !== null) {
+      requestAnimationFrame(() => this.renderDashboardCharts());
+    }
+  }
+
+  /** Resumes a previously aborted dashboard load — requests only the still-missing parts. */
+  resumeDashboardLoad(): void {
+    this.dashboardAborted = false;
+    this.fetchDashboardData();
+  }
+
+  /**
+   * True for ~0.25s while the dashboard dialog plays its shrink/fade-out animation before the
+   * PrimeNG mask + dialog are unmounted, so the designer becomes usable again immediately.
+   * (Non-private because the template reads it for the `--closing` CSS classes.)
+   */
+  dashboardClosing = false;
+
+  /** Closes the dashboard dialog and destroys its charts. The dialog is now MOUNTED/UNMOUNTED via
+   *  `@if (dashboardVisible)` with a fixed PrimeNG `[visible]="true"`, so closing is instant — there
+   *  is no PrimeNG [visible]-close animation to wait for, and the @if removal tears the mask down
+   *  with the dialog. Any residual PrimeNG masks are swept so the next "Matomo-Statistiken" open
+   *  reliably recreates the dialog (fixing "opens only once"). */
+  closeMatomoDashboard(): void {
+    if (!this.dashboardVisible) return;
+    console.info("[CodBi][matomo] DIAG closeMatomoDashboard", {
+      wasVisible: this.dashboardVisible,
+    });
+    this.dashboardVisible = false;
+    this.closeDashboardGraph();
+    this.destroyDashboardCharts();
+    // Remove any residual PrimeNG mask / graph mask so nothing intercepts pointer events in the
+    // designer afterwards and the next open can mount the dialog afresh.
+    this.sweepDashboardMasks();
+    this.cdr.markForCheck();
+  }
+
+  /** Removes any residual PrimeNG mask elements so the designer is fully usable after a close. */
+  private sweepDashboardMasks(): void {
+    document
+      .querySelectorAll<HTMLElement>(
+        ".cb-matomo-mask, .cb-matomo-graph-mask, body > .p-dialog-mask, body > .p-dialog-mask-scrollblocker",
+      )
+      .forEach((el) => {
+        try {
+          el.remove();
+        } catch {
+          /* ignore */
+        }
+      });
+  }
+
+  /** Keeps [visible] in sync when the dialog mask is clicked / ESC pressed. */
+  onDashboardVisibleChange(visible: boolean): void {
+    console.info("[CodBi][matomo] DIAG dashboard visibleChange", { visible });
+    if (!visible) this.closeMatomoDashboard();
+  }
+
+  /** Re-fetches the dashboard data ("Aktualisieren"). Drops the cached part set for the CURRENT
+   *  frame (and any in-flight requests) so the data is actually queried again — otherwise the button
+   *  appeared to do nothing, because all parts were already cached and `fetchDashboardData` merely
+   *  re-rendered the retained data. */
+  reloadDashboard(): void {
+    this.dashboardAborted = false;
+    const formKey = getCurrentFormKey();
+    const cacheKey = `${formKey ?? ""}|${this.dashboardPeriod}|${this.dashboardDate || ""}|${this.dashboardDateTo || ""}`;
+    this.dashboardPartsCache.delete(cacheKey);
+    for (const req of this.dashboardInflight.values()) {
+      try {
+        req.abort("abort");
+      } catch {
+        /* already settled */
+      }
+    }
+    this.dashboardInflight.clear();
+    this.dashboardQueried = null;
+    this.fetchDashboardData();
+  }
+
+  /**
+   * Called when the period preset or the custom range changes. The period frame changed, so the
+   * previously cached parts no longer apply and must be re-requested.
+   */
+  onDashboardPeriodChange(): void {
+    this.dashboardAborted = false;
+    this.dashboardData = null;
+    this.dashboardQueried = null;
+    // The period frame changed: abort any still-in-flight requests (they belong to the previous
+    // frame) so their late callbacks cannot overlay the new frame's data or part-cache.
+    for (const req of this.dashboardInflight.values()) {
+      try {
+        req.abort("abort");
+      } catch {
+        /* already settled */
+      }
+    }
+    this.dashboardInflight.clear();
+    this.fetchDashboardData();
+  }
+
+  /** Opens the "Feld-Analyse" perspective — simply scrolls to the field-analysis section. */
+  focusDashboardFields(): void {
+    const id = "cb-matomo-field-analysis";
+    requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  /** Human-readable label for the currently selected period (used in the header/summary). */
+  get dashboardPeriodLabel(): string {
+    const lang = (document.documentElement.lang || navigator.language || "de").toLowerCase();
+    const de = lang !== "en" && lang !== "it" && lang !== "nl";
+    const rel = AiAssistant.describeRelativePeriod(this.dashboardPeriod, de);
+    if (rel) return rel;
+    switch (this.dashboardPeriod) {
+      case "day":
+        return de ? "Heute" : "Today";
+      case "yesterday":
+        return de ? "Gestern" : "Yesterday";
+      case "week":
+        return de ? "Letzte 7 Tage" : "Last 7 days";
+      case "last_week":
+        return de ? "Vorherige Woche" : "Previous week";
+      case "month":
+        return de ? "Aktueller Monat" : "Current month";
+      case "last_month":
+        return de ? "Letzter Monat" : "Previous month";
+      case "year":
+        return de ? "Dieses Jahr" : "This year";
+      case "range":
+        return de ? "Benutzerdefinierter Zeitraum" : "Custom date range";
+      default:
+        return de ? "Aktueller Monat" : "Current month";
+    }
+  }
+
+  /** Localizes a relative "last_days:14" style period into a human string ("Letzte 14 Tage"). */
+  private static describeRelativePeriod(period: string, de: boolean): string | null {
+    const idx = period.indexOf(":");
+    if (idx <= 0) return null;
+    const kind = period.substring(0, idx);
+    const n = Number(period.substring(idx + 1));
+    if (!Number.isFinite(n) || n < 1) return null;
+    if (de) {
+      switch (kind) {
+        case "last_days":
+          return `Letzte ${n} Tage`;
+        case "last_weeks":
+          return `Letzte ${n} Wochen`;
+        case "last_months":
+          return `Letzte ${n} Monate`;
+        case "last_years":
+          return n === 1 ? "Letztes Jahr" : `Letzte ${n} Jahre`;
+      }
+    } else {
+      switch (kind) {
+        case "last_days":
+          return `Last ${n} days`;
+        case "last_weeks":
+          return n === 1 ? "Last week" : `Last ${n} weeks`;
+        case "last_months":
+          return n === 1 ? "Last month" : `Last ${n} months`;
+        case "last_years":
+          return n === 1 ? "Last year" : `Last ${n} years`;
+      }
+    }
+    return null;
+  }
+
+  // ---- KPIs -----------------------------------------------------------------------------------
+
+  /** The dashboard KPIs from the backend response (or a fallback derived from totals). */
+  private dashboardKpis(): Record<string, unknown> {
+    const kpis = this.dashboardData?.["kpis"] as Record<string, unknown> | null | undefined;
+    if (kpis && typeof kpis === "object") return kpis;
+    return {};
+  }
+
+  /** Total page views (hits) of the current form in the selected period. */
+  get dashboardTotalHits(): number {
+    const k = this.dashboardKpis();
+    const v = this.num(k["nb_hits"]);
+    if (v > 0) return v;
+    // Fallback: sum the daily trend when the KPI row is absent.
+    const trend = this.dashboardData?.["dailyTrend"] as Array<Record<string, unknown>> | null | undefined;
+    if (Array.isArray(trend)) {
+      return trend.reduce((sum, d) => sum + this.num(d["nb_hits"]), 0);
+    }
+    return 0;
+  }
+
+  /** Unique visits of the current form in the selected period. */
+  get dashboardTotalVisits(): number {
+    const k = this.dashboardKpis();
+    const v = this.num(k["nb_visits"]);
+    if (v > 0) return v;
+    const trend = this.dashboardData?.["dailyTrend"] as Array<Record<string, unknown>> | null | undefined;
+    if (Array.isArray(trend)) {
+      return trend.reduce((sum, d) => sum + this.num(d["nb_visits"]), 0);
+    }
+    return 0;
+  }
+
+  /** Average success (conversion) rate in percent (best-effort). */
+  get dashboardSuccessRate(): number {
+    const k = this.dashboardKpis();
+    const v = this.num(k["success_rate"]);
+    return v > 0 ? v : 0;
+  }
+
+  /** Average page load time in seconds (best-effort). */
+  get dashboardAvgLoadSeconds(): number {
+    const k = this.dashboardKpis();
+    const v = this.num(k["avg_page_load_time_seconds"]);
+    return v;
+  }
+
+  /** Average time on page in seconds (best-effort). */
+  get dashboardAvgTimeOnPageSeconds(): number {
+    const k = this.dashboardKpis();
+    const v = this.num(k["avg_time_on_page_seconds"]);
+    return v;
+  }
+
+  /** Bounce rate in percent (best-effort). */
+  get dashboardBounceRate(): number {
+    const k = this.dashboardKpis();
+    return this.num(k["bounce_rate"]);
+  }
+
+  /** Formats a number with a thousands separator and a fixed number of decimals. */
+  fmtNumber(value: number, decimals = 0): string {
+    if (!Number.isFinite(value)) return "0";
+    return value.toLocaleString(undefined, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+  }
+
+  // ---- Charts ---------------------------------------------------------------------------------
+
+  /** Destroys every cached dashboard chart (including the separate full-screen popup chart, so a
+   *  refresh while the popup is open can never leave a stale instance behind). */
+  private destroyDashboardCharts(): void {
+    for (const chart of this.dashboardCharts.values()) chart.destroy();
+    this.dashboardCharts.clear();
+    this.destroyDashboardGraphChart();
+  }
+
+  /** Renders (or re-renders) the dashboard charts from the current data. Guards against canvases
+   *  not yet in the DOM by retrying briefly after the dialog's open animation. */
+  private renderDashboardCharts(attempt = 0): void {
+    this.destroyDashboardCharts();
+    const trend = (this.dashboardData?.["dailyTrend"] as Array<Record<string, unknown>> | null | undefined) ?? [];
+    const fieldAnalytics = this.dashboardData?.["fieldAnalytics"] as Record<string, unknown> | null | undefined;
+    const mostUsed = Array.isArray(fieldAnalytics?.["mostUsedFields"])
+      ? (fieldAnalytics!["mostUsedFields"] as Array<Record<string, unknown>>)
+      : [];
+    const timings = Array.isArray(fieldAnalytics?.["fieldTimings"])
+      ? (fieldAnalytics!["fieldTimings"] as Array<Record<string, unknown>>)
+      : [];
+
+    let pending = 0;
+    if (this.dashboardTrendChartId) {
+      const canvas = document.getElementById(this.dashboardTrendChartId) as HTMLCanvasElement | null;
+      const chart = canvas ? this.buildDashboardTrendChart(canvas, trend) : null;
+      if (chart) this.dashboardCharts.set(this.dashboardTrendChartId, chart);
+      else pending++;
+    }
+    if (this.dashboardFieldsChartId) {
+      const canvas = document.getElementById(this.dashboardFieldsChartId) as HTMLCanvasElement | null;
+      const chart = canvas ? this.buildDashboardFieldsChart(canvas, mostUsed) : null;
+      if (chart) this.dashboardCharts.set(this.dashboardFieldsChartId, chart);
+      else pending++;
+    }
+    if (this.dashboardTimingsChartId) {
+      const canvas = document.getElementById(this.dashboardTimingsChartId) as HTMLCanvasElement | null;
+      const chart = canvas ? this.buildDashboardTimingsChart(canvas, timings) : null;
+      if (chart) this.dashboardCharts.set(this.dashboardTimingsChartId, chart);
+      else pending++;
+    }
+    if (pending > 0 && attempt < 15) setTimeout(() => this.renderDashboardCharts(attempt + 1), 100);
+  }
+
+  /** Line chart of the current form's daily page views (animated on load). */
+  private buildDashboardTrendChart(canvas: HTMLCanvasElement, trend: Array<Record<string, unknown>>): Chart | null {
+    if (!trend || trend.length === 0) return null;
+    const labels = trend.map((t) => {
+      const iso = String(t["date"] ?? "");
+      const parts = iso.split("-");
+      return parts.length === 3 ? `${parts[2]}.${parts[1]}.` : iso;
+    });
+    const hits = trend.map((t) => this.num(t["nb_hits"]));
+    const visits = trend.map((t) => this.num(t["nb_visits"]));
+    const config = {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: this.mt("Aufrufe", "Views", "Visualizzazioni", "Weergaven"),
+            data: hits,
+            borderColor: "#39D088",
+            backgroundColor: "rgba(57, 208, 136, 0.15)",
+            tension: 0.3,
+            fill: true,
+            pointRadius: 3,
+          },
+          {
+            label: this.mt("Besucher", "Visitors", "Visitatori", "Bezoekers"),
+            data: visits,
+            borderColor: "#17BAFF",
+            backgroundColor: "rgba(23, 186, 255, 0.1)",
+            tension: 0.3,
+            fill: true,
+            pointRadius: 3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 800, easing: "easeOutQuart" },
+        plugins: { legend: { position: "bottom", labels: { color: "#e2e8f0" } } },
+        scales: {
+          x: { ticks: { color: "#f1f5f9" } },
+          y: { beginAtZero: true, ticks: { color: "#f1f5f9", precision: 0 } },
+        },
+      },
+    } as unknown as ChartConfiguration;
+    return new Chart(canvas, config);
+  }
+
+  /** Doughnut chart of the most used fields of the current form. */
+  private buildDashboardFieldsChart(canvas: HTMLCanvasElement, rows: Array<Record<string, unknown>>): Chart | null {
+    if (!rows || rows.length === 0) return null;
+    const palette = ["#39D088", "#17BAFF", "#FFBB38", "#FF6B6B", "#BA84FF", "#49D1E3", "#FC5100"];
+    const labels = rows.map((r) => String(r["label"] ?? r["name"] ?? "?"));
+    // Use an EXPLICIT usage metric column instead of "first numeric" (which could pick a timing or
+    // id column and produce nonsensical segment sizes).
+    const values = rows.map((r) => this.matomoMetric(r, AiAssistant.USAGE_METRIC_KEYS));
+    const config = {
+      type: "doughnut",
+      data: {
+        labels,
+        datasets: [
+          {
+            data: values,
+            // Each segment keeps its own distinct base colour (taken from the palette) so the
+            // parts remain distinguishable, while the fill still fades from a lighter tint towards
+            // the base colour via a radial gradient from the ring's inner to outer edge.
+            backgroundColor: (context: never): unknown => {
+              const crt = (context as { chart: Chart }).chart;
+              const dataIndex = (context as { dataIndex?: number }).dataIndex ?? 0;
+              const base = palette[dataIndex % palette.length] ?? palette[0];
+              const area = crt.chartArea;
+              if (!area || !crt.ctx) return base;
+              const cx = (area.left + area.right) / 2;
+              const cy = (area.top + area.bottom) / 2;
+              const outerR = Math.min(area.right - area.left, area.bottom - area.top) / 2;
+              const innerR = outerR * 0.38; // cutout "62%" leaves the ring's inner radius at 38%
+              if (!(outerR > 0) || !(innerR >= 0)) return base;
+              const g = crt.ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+              g.addColorStop(0, AiAssistant.lighten(base, 0.7));
+              g.addColorStop(1, base);
+              return g;
+            },
+            borderWidth: 1,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: "62%",
+        animation: { animateRotate: true, duration: 900, easing: "easeOutQuart" },
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 12, color: "#e2e8f0" } } },
+      },
+    } as unknown as ChartConfiguration;
+    return new Chart(canvas, config);
+  }
+
+  /** Horizontal bar chart of the average time users spend per field (hesitation). */
+  private buildDashboardTimingsChart(canvas: HTMLCanvasElement, rows: Array<Record<string, unknown>>): Chart | null {
+    if (!rows || rows.length === 0) return null;
+    const labels = rows.map((r) => String(r["label"] ?? r["name"] ?? "?"));
+    // Use the explicit `time` column (NOT "first numeric", which could pick `nb_visits`/an id) and
+    // normalise a millisecond dataset to seconds so the bars show sane "Verweildauer" values.
+    const scale = this.matomoDwellScale(rows);
+    const values = rows.map((r) => this.matomoDwellRaw(r) * scale);
+    const config = {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [
+          {
+            label: this.mt("Zeit (s)", "Time (s)", "Tempo (s)", "Tijd (s)"),
+            data: values,
+            // Left-to-right gradient per bar, matching `.cb-matomo-list-bar-fill` on the
+            // (horizontal) "Verweildauer" bars. Falls back to a plain orange fill while Chart.js
+            // has not yet laid the bar out (no element geometry / no drawing context), so the bars
+            // are never left empty.
+            backgroundColor: (context: never): unknown => {
+              const chart = (context as { chart: Chart }).chart;
+              const el = (context as { element?: { x?: number; width?: number } }).element;
+              if (!chart.ctx || !el || typeof el.x !== "number" || typeof el.width !== "number" || !(el.width > 0)) {
+                return "#ffbb38";
+              }
+              const g = chart.ctx.createLinearGradient(el.x, 0, el.x + el.width, 0);
+              g.addColorStop(0, "#ffbb38");
+              g.addColorStop(1, "#ff8a3d");
+              return g;
+            },
+            borderRadius: 4,
+            borderSkipped: false,
+            maxBarThickness: 22,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: "y",
+        animation: { duration: 800, easing: "easeOutQuart" },
+        plugins: {
+          legend: { display: false },
+          // Tooltips show the same seconds/minutes formatting as the value axis.
+          tooltip: {
+            callbacks: {
+              label: (ctx: { raw?: unknown }) => this.matomoDwellLabel(this.num(ctx?.raw)),
+            },
+          },
+        },
+        scales: {
+          // White ticks so the field labels (left of the bars) and the value axis are readable
+          // on the dark dialog surface. The value axis (seconds) is relabelled to minutes once a
+          // value reaches 60 s, matching the badges.
+          x: {
+            beginAtZero: true,
+            ticks: {
+              color: "#f1f5f9",
+              callback: (value: string | number) => this.matomoDwellLabel(this.num(value)),
+            },
+          },
+          y: { ticks: { color: "#f1f5f9" } },
+        },
+      },
+    } as unknown as ChartConfiguration;
+    return new Chart(canvas, config);
+  }
+
+  /** Known column keys that carry the actual correction count of a field row. The first present key
+   *  wins; Matomo's `FormAnalytics.getFieldCorrections` may expose the count under any of these. */
+  private static readonly CORRECTION_METRIC_KEYS = [
+    "nb_corrections",
+    "corrections",
+    "nb_edits",
+    "edits",
+    "nb_changes",
+    "count",
+    "total",
+    "nb_hits",
+    "hits",
+  ];
+
+  /** Non-metric keys that are never treated as a correction count when scanning a row. */
+  private static readonly CORRECTION_SKIP_KEYS = new Set(["label", "name", "rank", "idsiteform", "siteId", "title"]);
+
+  /** Preferred metric columns for the "most used fields" (usage) statistic, most specific first. */
+  private static readonly USAGE_METRIC_KEYS = [
+    "nb_visits",
+    "nb_hits",
+    "hits",
+    "nb_actions",
+    "nb_interactions",
+    "interactions",
+    "nb_form_starters",
+    "count",
+    "value",
+  ];
+
+  /** Preferred metric columns for the field "dwell time" statistic. Matomo returns the average time
+   *  under `time`; the other names cover API/plugin variants. */
+  private static readonly TIMING_METRIC_KEYS = [
+    "time",
+    "avg_time",
+    "average_time",
+    "time_avg",
+    "avgtime",
+    "duration",
+    "time_spent",
+    "timespent",
+    "avg",
+    "value",
+  ];
+
+  /** Reads the first present preferred metric column from [keys], else the largest remaining numeric
+   *  value (ignoring the meta columns). This keeps a timing/id/count column from masquerading as a
+   *  different statistic. */
+  private matomoMetric(row: Record<string, unknown>, keys: readonly string[]): number {
+    for (const key of keys) {
+      if (key in row) {
+        const n = this.num(row[key]);
+        if (n > 0) return n;
+      }
+    }
+    let max = 0;
+    for (const [key, value] of Object.entries(row)) {
+      if (AiAssistant.CORRECTION_SKIP_KEYS.has(key)) continue;
+      const n = this.num(value);
+      if (n > max) max = n;
+    }
+    return max;
+  }
+
+  /** Raw dwell-time metric of one field-timings row. */
+  private matomoDwellRaw(row: Record<string, unknown>): number {
+    return this.matomoMetric(row, AiAssistant.TIMING_METRIC_KEYS);
+  }
+
+  /**
+   * Unit factor for a field-timings dataset. Matomo's FormAnalytics returns field time in
+   * MILLISECONDS in some versions (the `time` column). An average dwell of many minutes per field is
+   * implausible, so when the MEDIAN raw value is large the whole dataset is treated as milliseconds
+   * (÷1000); a dataset already in seconds (median small) is left as-is. Computed once per dataset so
+   * every bar scales consistently.
+   */
+  private matomoDwellScale(rows: Array<Record<string, unknown>>): number {
+    const values = rows
+      .map((r) => this.matomoDwellRaw(r))
+      .filter((v) => v > 0)
+      .sort((a, b) => a - b);
+    if (values.length === 0) return 1;
+    const median = values[Math.floor(values.length / 2)];
+    return median > 300 ? 1 / 1000 : 1;
+  }
+
+  /** Formats a dwell value for display: seconds below 60 s, minutes (one decimal, no trailing `.0`)
+   *  at/above 60 s (e.g. `45s`, `1min`, `1.5min`). Matches the badge formatting. */
+  private matomoDwellLabel(seconds: number): string {
+    if (!Number.isFinite(seconds)) {
+      return "0s";
+    }
+    if (seconds >= 60) {
+      const minutes = Math.round((seconds / 60) * 10) / 10;
+      return `${minutes}min`;
+    }
+    return `${Math.round(seconds)}s`;
+  }
+
+  /** Lightens a `#rrggbb` colour by mixing it with white by the given factor (`0..1`). Returns the
+   *  original colour unchanged if it cannot be parsed. */
+  private static lighten(hex: string, factor: number): string {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    const r = (n >> 16) & 0xff;
+    const g = (n >> 8) & 0xff;
+    const b = n & 0xff;
+    const mix = (c: number): number => Math.round(c + (255 - c) * Math.max(0, Math.min(1, factor)));
+    const to2 = (c: number): string => c.toString(16).padStart(2, "0");
+    return `#${to2(mix(r))}${to2(mix(g))}${to2(mix(b))}`;
+  }
+
+  /** The most-corrected fields list rows for the field-analysis section. */
+  dashboardCorrectionsRows(): Array<Record<string, unknown>> {
+    const fa = this.dashboardData?.["fieldAnalytics"] as Record<string, unknown> | null | undefined;
+    if (!fa || !Array.isArray(fa["fieldCorrections"])) return [];
+    return fa["fieldCorrections"] as Array<Record<string, unknown>>;
+  }
+
+  /** The numeric correction count of a single field row (best-effort regardless of the JSON column
+   *  name). Prefers an explicit correction/count metric; otherwise falls back to the largest
+   *  remaining numeric value. Returns 0 when no usable metric is present. */
+  dashboardCorrectionCount(row: Record<string, unknown> | undefined): number {
+    if (!row) return 0;
+    for (const key of AiAssistant.CORRECTION_METRIC_KEYS) {
+      if (key in row) {
+        const n = this.num(row[key]);
+        if (n > 0) return n;
+      }
+    }
+    let max = 0;
+    for (const [key, value] of Object.entries(row)) {
+      if (AiAssistant.CORRECTION_SKIP_KEYS.has(key)) continue;
+      const n = this.num(value);
+      if (n > max) max = n;
+    }
+    return max;
+  }
+
+  /** Relative bar width (0-100%) of a corrected-fields row, relative to the max correction count. */
+  correctionWidth(index: number): number {
+    const rows = this.dashboardCorrectionsRows();
+    const row = rows[index];
+    if (!row) return 0;
+    let max = 1;
+    for (const r of rows) {
+      const n = this.dashboardCorrectionCount(r);
+      if (n > max) max = n;
+    }
+    const val = this.dashboardCorrectionCount(row);
+    return max > 0 ? Math.round((val / max) * 100) : 0;
+  }
+
+  /** Numeric extraction shared by the dashboard helpers (handles strings / missing values). */
+  private num(value: unknown): number {
+    if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+    if (typeof value === "string") {
+      const n = parseFloat(String(value).replace("%", "").replace(",", "."));
+      return Number.isFinite(n) ? n : 0;
+    }
+    return 0;
+  }
 
   /** Persists the chat conversation and the dialogs' maximized state on ANY page unload, so they
    *  survive a reload that is not routed through the explicit persistPendingChat() calls in the
@@ -1342,6 +2365,549 @@ export class AiAssistant implements OnInit, OnDestroy {
   /** Whether the "Aktuelle Eigenschaften" block inside the details popup is collapsed. Starts
    *  folded so the popup stays compact; toggled by clicking the block header. */
   historyPropsCollapsed = true;
+
+  // #region Matomo dashboard dialog
+  /** Whether the Matomo statistics dashboard dialog is open. */
+  dashboardVisible = false;
+  /** True while the dashboard data is being fetched from the backend (spinner overlay in dialog). */
+  dashboardLoading = false;
+  /** The raw `matomoStats` JSON returned by the `X-Action: MatomoDashboard` endpoint. */
+  dashboardData: Record<string, unknown> | null = null;
+  /** Title of the currently edited form (shown in the dashboard header). */
+  dashboardFormTitle = "";
+  /** The Matomo period preset currently selected ("month" is the default = current month). */
+  dashboardPeriod: string = "month";
+  /** Custom range start (ISO `YYYY-MM-DD`), used when [dashboardPeriod] is "range". */
+  dashboardDate = "";
+  /** Custom range end (ISO `YYYY-MM-DD`), used when [dashboardPeriod] is "range". */
+  dashboardDateTo = "";
+  /** Cached localized period options, keyed by language so the getter returns a stable array
+   *  reference (avoids re-rendering the p-select on every change-detection cycle). */
+  private dashboardPeriodOptionsCache: {
+    lang: string;
+    options: Array<{ label: string; value: string }>;
+  } | null = null;
+
+  /** Options for the period selector (a PrimeNG p-select to reliably unfold above the modal). */
+  get dashboardPeriodOptions(): Array<{ label: string; value: string }> {
+    const lang = this.uiLang;
+    if (this.dashboardPeriodOptionsCache?.lang === lang) {
+      return this.dashboardPeriodOptionsCache.options;
+    }
+    const options: Array<{ label: string; value: string }> = [
+      { label: this.mt("Heute", "Today", "Oggi", "Vandaag"), value: "day" },
+      { label: this.mt("Gestern", "Yesterday", "Ieri", "Gisteren"), value: "yesterday" },
+      { label: this.mt("Letzte 7 Tage", "Last 7 days", "Ultimi 7 giorni", "Afgelopen 7 dagen"), value: "week" },
+      {
+        label: this.mt("Letzte 14 Tage", "Last 14 days", "Ultimi 14 giorni", "Afgelopen 14 dagen"),
+        value: "last_days:14",
+      },
+      {
+        label: this.mt("Letzte 30 Tage", "Last 30 days", "Ultimi 30 giorni", "Afgelopen 30 dagen"),
+        value: "last_days:30",
+      },
+      {
+        label: this.mt("Letzte 90 Tage", "Last 90 days", "Ultimi 90 giorni", "Afgelopen 90 dagen"),
+        value: "last_days:90",
+      },
+      {
+        label: this.mt("Letzte 2 Wochen", "Last 2 weeks", "Ultime 2 settimane", "Afgelopen 2 weken"),
+        value: "last_weeks:2",
+      },
+      {
+        label: this.mt("Letzte 4 Wochen", "Last 4 weeks", "Ultime 4 settimane", "Afgelopen 4 weken"),
+        value: "last_weeks:4",
+      },
+      { label: this.mt("Vorherige Woche", "Previous week", "Settimana precedente", "Vorige week"), value: "last_week" },
+      { label: this.mt("Aktueller Monat", "Current month", "Mese corrente", "Huidige maand"), value: "month" },
+      { label: this.mt("Letzter Monat", "Previous month", "Mese precedente", "Vorige maand"), value: "last_month" },
+      {
+        label: this.mt("Letzte 3 Monate", "Last 3 months", "Ultimi 3 mesi", "Afgelopen 3 maanden"),
+        value: "last_months:3",
+      },
+      {
+        label: this.mt("Letzte 6 Monate", "Last 6 months", "Ultimi 6 mesi", "Afgelopen 6 maanden"),
+        value: "last_months:6",
+      },
+      {
+        label: this.mt("Letzte 12 Monate", "Last 12 months", "Ultimi 12 mesi", "Afgelopen 12 maanden"),
+        value: "last_months:12",
+      },
+      { label: this.mt("Dieses Jahr", "This year", "Quest'anno", "Dit jaar"), value: "year" },
+      { label: this.mt("Letztes Jahr", "Last year", "Anno scorso", "Vorig jaar"), value: "last_years:1" },
+      { label: this.mt("Letzte 2 Jahre", "Last 2 years", "Ultimi 2 anni", "Afgelopen 2 jaar"), value: "last_years:2" },
+      {
+        label: this.mt(
+          "Benutzerdefinierter Zeitraum",
+          "Custom date range",
+          "Intervallo personalizzato",
+          "Aangepast bereik",
+        ),
+        value: "range",
+      },
+    ];
+    this.dashboardPeriodOptionsCache = { lang, options };
+    return options;
+  }
+
+  /** Returns the German [de] string for the current UI language (or the [it]/[nl] variant when
+   *  supplied), falling back to English for languages without a dedicated translation. Used by the
+   *  Matomo dialog so every visible label follows the Formcycle UI language. */
+  mt(de: string, en: string, it?: string, nl?: string): string {
+    switch (this.uiLang) {
+      case "de":
+        return de;
+      case "it":
+        return it ?? en;
+      case "nl":
+        return nl ?? en;
+      default:
+        return en;
+    }
+  }
+  /** Canvas id of the daily trend chart (line). */
+  dashboardTrendChartId = "";
+  /** Canvas id of the field-usage chart (doughnut). */
+  dashboardFieldsChartId = "";
+  /** Canvas id of the field-timings chart (bar). */
+  dashboardTimingsChartId = "";
+  /** Cache of the rendered dashboard charts so they can be re-rendered/destroyed on refresh. */
+  private readonly dashboardCharts = new Map<string, Chart>();
+  /** Monotonic counter for generating unique dashboard chart canvas ids. */
+  private dashboardChartSeq = 0;
+  /** The last selected [dashboardPeriod]/[dashboardDate]/[dashboardDateTo] actually queried, so a
+   *  refresh only re-fetches when one of them changed (and period "range" got a valid range). */
+  private dashboardQueried: string | null = null;
+  /** Cache of already-retrieved dashboard parts per queried frame, so that on reopen or after an
+   *  abort we only fetch the still-missing parts (trend / kpis / fields). Key: the same
+   *  `formKey|period|date|dateTo` key that [dashboardQueried] maps to. */
+  private readonly dashboardPartsCache = new Map<string, Set<string>>();
+  /** The currently in-flight (possibly abortable) dashboard part requests. Keyed by part name so
+   *  already-answered parts can be spliced out and aborted requests can be completed immediately. */
+  private readonly dashboardInflight = new Map<string, CobMatomoInflight>();
+  /** True when the dashboard load was aborted by the user, so follow-up opens only request the
+   *  still-missing parts (the freshly received ones are kept and NOT re-fetched). */
+  dashboardAborted = false;
+  /** Whether the dashboard dialog is shown full-screen (takes the whole designer window). */
+  dashboardMaximized = false;
+  /** Persisted collapse state of each dashboard panel ("kpis" / "charts" / "fields"). The browser
+   *  remembers it across forms (localStorage), so the dialog reopens in its last state. */
+  dashboardPanels: Record<string, boolean> = this.restoreDashboardPanels();
+  /** Which panel the current maximize is for: "trend" | "fields" | "timings" | null. */
+  dashboardGraphMaximized: "trend" | "fields" | "timings" | null = null;
+  // #endregion Matomo dashboard dialog
+
+  /** Restores the persisted per-panel collapsed flags from localStorage (shared across forms). */
+  private restoreDashboardPanels(): Record<string, boolean> {
+    try {
+      const raw = window.localStorage.getItem("cb.matomo.panels");
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as Record<string, boolean>;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** Persists the per-panel collapsed flags to localStorage (shared across forms). */
+  private saveDashboardPanels(): void {
+    try {
+      window.localStorage.setItem("cb.matomo.panels", JSON.stringify(this.dashboardPanels));
+    } catch {
+      /* storage unavailable — collapse state simply is not persisted */
+    }
+  }
+
+  /** Whether a dashboard panel (kpis/charts/fields) is currently collapsed. */
+  dashboardPanelCollapsed(kind: string): boolean {
+    return this.dashboardPanels[kind] === true;
+  }
+
+  /** Toggles a dashboard panel and persists the new state to localStorage. */
+  toggleDashboardPanel(kind: string): void {
+    const wasCollapsed = this.dashboardPanels[kind] === true;
+    this.dashboardPanels[kind] = !wasCollapsed;
+    this.saveDashboardPanels();
+    // Collapsing a panel removes its <canvas> from the DOM; expanding recreates an EMPTY canvas, but
+    // the retained Chart.js instance was bound to the old (removed) canvas, so the chart stayed blank
+    // ("content disappears after fold/unfold"). Once the fresh canvases are in the DOM, rebuild ONLY
+    // the charts of the re-opened panel (a full renderDashboardCharts() would retry for canvases of
+    // still-collapsed panels and restart every animation).
+    if (wasCollapsed && (kind === "charts" || kind === "fields")) {
+      this.cdr.markForCheck();
+      window.setTimeout(() => this.rerenderChartsForPanels(kind), 0);
+    }
+  }
+
+  /** Rebuilds the charts of a just-expanded panel against its freshly mounted canvases. */
+  private rerenderChartsForPanels(kind: string): void {
+    const ids =
+      kind === "charts"
+        ? [this.dashboardTrendChartId, this.dashboardFieldsChartId]
+        : kind === "fields"
+          ? [this.dashboardTimingsChartId]
+          : [];
+    const fieldAnalytics = this.dashboardData?.["fieldAnalytics"] as Record<string, unknown> | undefined;
+    for (const id of ids) {
+      if (!id) {
+        continue;
+      }
+      // The old instance was bound to the canvas that the @if removed; drop it.
+      const old = this.dashboardCharts.get(id);
+      old?.destroy();
+      this.dashboardCharts.delete(id);
+      const canvas = document.getElementById(id) as HTMLCanvasElement | null;
+      if (!canvas) {
+        continue;
+      }
+      let chart: Chart | null = null;
+      try {
+        if (id === this.dashboardTrendChartId) {
+          const trend = (this.dashboardData?.["dailyTrend"] as Array<Record<string, unknown>> | undefined) ?? [];
+          chart = this.buildDashboardTrendChart(canvas, trend);
+        } else if (id === this.dashboardFieldsChartId) {
+          const mostUsed = Array.isArray(fieldAnalytics?.["mostUsedFields"])
+            ? (fieldAnalytics!["mostUsedFields"] as Array<Record<string, unknown>>)
+            : [];
+          chart = this.buildDashboardFieldsChart(canvas, mostUsed);
+        } else if (id === this.dashboardTimingsChartId) {
+          const timings = Array.isArray(fieldAnalytics?.["fieldTimings"])
+            ? (fieldAnalytics!["fieldTimings"] as Array<Record<string, unknown>>)
+            : [];
+          chart = this.buildDashboardTimingsChart(canvas, timings);
+        }
+      } catch (x) {
+        console.warn("[CodBi][matomo] panel re-render failed", { id, err: x });
+      }
+      if (chart) {
+        this.dashboardCharts.set(id, chart);
+      }
+    }
+  }
+
+  /** Toggles the dashboard dialog between its normal size and full screen. */
+  toggleDashboardMaximized(): void {
+    this.dashboardMaximized = !this.dashboardMaximized;
+    this.cdr.markForCheck();
+    // The dialog's box changes (full-screen 100vw vs. the 1100px panel), so the chart panels get
+    // wider/narrower. Chart.js' own ResizeObserver does not reliably fire inside this embedded
+    // custom-element host, which left the canvas at its old pixel size (the panel widened but the
+    // graph did not). Re-fit every dashboard chart once the new layout has settled, twice: once on
+    // the next animation frame and once shortly after (the dialog size transition/reflow may still
+    // be running on the first frame).
+    requestAnimationFrame(() => {
+      this.resizeDashboardCharts();
+      window.setTimeout(() => this.resizeDashboardCharts(), 90);
+    });
+  }
+
+  /** Re-fits every rendered dashboard chart to its (possibly resized) container. Safe to call
+   *  repeatedly; destroyed charts are skipped. Used after the dialog is maximized/restored. */
+  private resizeDashboardCharts(): void {
+    for (const chart of this.dashboardCharts.values()) {
+      try {
+        chart.resize();
+        chart.render();
+      } catch {
+        /* the chart may already have been destroyed by a concurrent re-render */
+      }
+    }
+  }
+
+  /** Max-size style for the dashboard dialog, depending on its maximize state. */
+  get dashboardDialogStyle(): Record<string, string> {
+    return this.dashboardMaximized
+      ? { width: "100vw", height: "100vh", maxWidth: "100vw", borderRadius: "0" }
+      : { width: "1100px", maxWidth: "96vw", height: "86vh" };
+  }
+
+  /** The full-screen single-chart popup renders its OWN Chart.js instance into a freshly created
+   *  canvas, so the Angular-owned in-dialog canvas is never moved or reparented. Moving that canvas
+   *  out of its `@if` template slot with raw DOM calls corrupted Angular's view reconciliation,
+   *  which silently dropped the <canvas> and made every panel unstretchable on the next open. */
+  private dashboardGraphChart: Chart | null = null;
+
+  /** Whether the full-screen single-chart popup is visible (boolean mirror of the superset
+   *  [dashboardGraphMaximized], because PrimeNG's visible binding wants a real boolean). */
+  dashboardGraphVisible = false;
+
+  /** Opens a single dashboard chart full-screen (trend / fields / timings) on top of everything,
+   *  including the Matomo dialog. Creates a dedicated, detached Chart.js instance on a fresh canvas
+   *  in the popup so the original in-dialog chart (and its Angular template slot) is left untouched. */
+  openDashboardGraph(kind: "trend" | "fields" | "timings"): void {
+    const id = this.chartIdFor(kind);
+    // The maximized chart is now a plain @if overlay (no PrimeNG p-dialog), so there is no (onShow)
+    // event and no [visible]-lifecycle race. We set the state, let the @if render #cb-matomo-graph-body
+    // into the DOM, then create the chart. createDashboardGraphChart retries (up to 25×60 ms) until the
+    // body and the source chart are connected, so this is deterministic and re-usable on every click —
+    // fixing both "maximize works only once" and "maximized chart shows nothing".
+    this.dashboardGraphChartId = id;
+    this.dashboardGraphMaximized = kind;
+    this.dashboardGraphVisible = true;
+    this.cdr.markForCheck();
+    console.info("[CodBi][matomo-graph] DIAG openDashboardGraph", {
+      kind,
+      id,
+      idEmpty: id === "",
+      sourceRegistered: id ? this.dashboardCharts.has(id) : false,
+    });
+    // Wait one tick for the @if overlay (and thus #cb-matomo-graph-body) to be in the DOM, then start
+    // (re)creating the popup chart. Safe to call repeatedly; createDashboardGraphChart replaces the old.
+    window.setTimeout(() => this.onDashboardGraphShow(), 0);
+  }
+
+  /** Creates the detached Chart.js instance for the full-screen overlay popup. Called one tick after
+   *  openDashboardGraph sets dashboardGraphVisible=true, once the @if overlay has mounted
+   *  #cb-matomo-graph-body into the DOM. This deterministic call (instead of a PrimeNG (onShow)
+   *  event, which never fired and made the maximize button work only once / show nothing) + the
+   *  retry inside createDashboardGraphChart makes the popup reliable on every open. */
+  onDashboardGraphShow(): void {
+    const id = this.dashboardGraphChartId;
+    if (this.dashboardGraphMaximized === null || !id) return;
+    console.info("[CodBi][matomo-graph] DIAG onShow firing", {
+      id,
+      maximized: this.dashboardGraphMaximized,
+      sourceRegistered: this.dashboardCharts.has(id),
+      bodyPresent: document.getElementById("cb-matomo-graph-body") !== null,
+    });
+    this.createDashboardGraphChart(id, 0);
+    // The popup is laid out by the time onShow fires, but re-sizing once more shortly after gives
+    // Chart.js the final container size so the maximized diagram is never clipped at the bottom.
+    window.setTimeout(() => this.resizeDashboardGraphCanvas(), 120);
+  }
+
+  /** Creates the dedicated (detached) Chart.js instance inside the full-screen popup. Because the
+   *  dialog body and the in-dialog source chart are mounted asynchronously, this retries a limited
+   *  number of times instead of silently no-op'ing like the old early-return did. */
+  private createDashboardGraphChart(id: string, attempt: number): void {
+    // Bail out if the popup was closed while waiting for the dialog to mount.
+    if (this.dashboardGraphMaximized === null || !this.dashboardGraphVisible) {
+      console.info("[CodBi][matomo-graph] DIAG create aborted (closed while waiting)", { attempt });
+      return;
+    }
+    const body = document.getElementById("cb-matomo-graph-body");
+    const sourceChart = id ? (this.dashboardCharts.get(id) ?? null) : null;
+    const ready = body !== null && body.isConnected && sourceChart !== null;
+    if (!ready) {
+      // The dialog/lifecycle is still coming up — retry shortly instead of giving up.
+      if (attempt < 25) {
+        window.setTimeout(() => this.createDashboardGraphChart(id, attempt + 1), 60);
+      } else {
+        console.info("[CodBi][matomo-graph] DIAG create gave up after retries", {
+          attempt,
+          bodyPresent: body !== null && body.isConnected,
+          sourcePresent: sourceChart !== null,
+        });
+      }
+      return;
+    }
+    // Tear down a previous popup chart first so a rapid maximize→restore→maximize leaves one canvas.
+    this.destroyDashboardGraphChart();
+    const liveBody = document.getElementById("cb-matomo-graph-body");
+    if (!liveBody || this.dashboardGraphMaximized === null || !this.dashboardGraphVisible) return;
+    const canvas = document.createElement("canvas");
+    canvas.className = "cb-matomo-graph-canvas";
+    liveBody.innerHTML = "";
+    liveBody.appendChild(canvas);
+    const config = sourceChart.config as ChartConfiguration;
+    // DIAG-FIX: do NOT JSON-deep-clone the source data here. The "Meistgenutzte Felder" doughnut's
+    // dataset uses a *scriptable* `backgroundColor` (a radial-gradient function, see
+    // buildDashboardFieldsChart). JSON.stringify drops functions, so the maximized doughnut lost its
+    // gradient and rendered as an invisible dark ring ("shows nothing when maximized"). Chart.js
+    // destroy() (in destroyDashboardGraphChart) resets each dataset's `_meta`, so sharing the same
+    // config across sequential (never concurrent) instances is safe.
+    const data = config.data;
+    const options = {
+      ...(config.options ?? {}),
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+    } as Record<string, unknown>;
+    // The "Meistgenutzte Felder" doughnut is best read with the diagram on the left and its
+    // legend on the right, matching the layout the user asked for when the panel is maximized.
+    const legend = (options["plugins"] as Record<string, unknown> | undefined)?.["legend"] as
+      | Record<string, unknown>
+      | undefined;
+    (options["plugins"] as Record<string, unknown>) = {
+      ...(options["plugins"] as Record<string, unknown> | undefined),
+      legend: {
+        ...(legend ?? {}),
+        position: id === this.dashboardFieldsChartId ? ("right" as const) : (legend?.["position"] ?? "bottom"),
+      },
+    };
+    const bg = (
+      data as {
+        datasets?: Array<{ backgroundColor?: unknown }>;
+      }
+    ).datasets?.[0]?.backgroundColor;
+    this.dashboardGraphChart = new Chart(canvas, {
+      type: config.type,
+      data: data as never,
+      options,
+    } as unknown as ChartConfiguration);
+    // Sync the backing store to the physical pixels (display size × devicePixelRatio) so the
+    // maximized chart — Verweildauer included — is never blurry ("verpixelt").
+    this.resizeDashboardGraphCanvas();
+    console.info("[CodBi][matomo-graph] DIAG popup chart created", {
+      kind: this.dashboardGraphMaximized,
+      id,
+      type: config.type,
+      datasetCount: (data as { datasets?: unknown[] }).datasets?.length ?? 0,
+      bgType: typeof bg, // should be "function" for the fields doughnut after the fix
+    });
+  }
+
+  /** Destroys the chart rendered inside the full-screen popup (and empties its container). */
+  private destroyDashboardGraphChart(): void {
+    this.dashboardGraphChart?.destroy();
+    this.dashboardGraphChart = null;
+    const body = document.getElementById("cb-matomo-graph-body");
+    if (body) body.innerHTML = "";
+  }
+
+  /** Re-sizes the popup's Chart.js instance for its container. Chart.js semantics: resize(width,
+   *  height) takes the *CSS-pixel* display size and scales the canvas backing store by
+   *  devicePixelRatio itself. Passing px × devicePixelRatio here inflated the canvas several-fold,
+   *  which clipped the maximized chart (e.g. "Meistgenutzte Felder") at the bottom and pushed whole
+   *  rows of the "Verweildauer" chart out of the popup's overflow:hidden content edge. */
+  private resizeDashboardGraphCanvas(): void {
+    const chart = this.dashboardGraphChart;
+    const body = document.getElementById("cb-matomo-graph-body");
+    const canvas = body ? (body.querySelector<HTMLCanvasElement>(".cb-matomo-graph-canvas") ?? null) : null;
+    if (!chart || !canvas) {
+      console.info("[CodBi][matomo-graph] DIAG resize skipped", { chart: !!chart, canvas: !!canvas });
+      return;
+    }
+    // Size the canvas to the container's *content* box (excluding padding) so the chart keeps an even
+    // margin to every border of its container. Using clientWidth/clientHeight (which include padding)
+    // made the canvas taller/wider than the available content area, clipping the bottom of the fields
+    // chart against the popup's overflow:hidden content edge.
+    const style = body ? window.getComputedStyle(body) : null;
+    const padLeft = style ? parseFloat(style.paddingLeft) || 0 : 0;
+    const padRight = style ? parseFloat(style.paddingRight) || 0 : 0;
+    const padTop = style ? parseFloat(style.paddingTop) || 0 : 0;
+    const padBottom = style ? parseFloat(style.paddingBottom) || 0 : 0;
+    const w = body ? body.clientWidth - padLeft - padRight : canvas.clientWidth;
+    const h = body ? body.clientHeight - padTop - padBottom : canvas.clientHeight;
+    console.info("[CodBi][matomo-graph] DIAG resize", {
+      clientW: body?.clientWidth,
+      clientH: body?.clientHeight,
+      pad: { padLeft, padRight, padTop, padBottom },
+      targetW: w,
+      targetH: h,
+    });
+    if (w > 0 && h > 0) {
+      // CSS-pixel display size; Chart.js scales the backing store to the physical pixels itself.
+      chart.resize(Math.round(w), Math.round(h));
+    } else {
+      chart.resize();
+    }
+    chart.render();
+  }
+
+  /** Closes the full-screen dashboard chart popup. Only the graph popup is closed — the Matomo
+   *  dialog itself stays open. The in-dialog canvas is never touched. PrimeNG's [(visible)]
+   *  binding unmounts the dialog + its mask; a *synchronous* cleanup here additionally removes any
+   *  residual graph mask so nothing keeps blurring / intercepting clicks above the Matomo dialog.
+   *  (The old manual removal was async (300 ms timer) and could hit a freshly re-opened mask,
+   *  making the popup appear to "work only once" — a synchronous removal cannot race a later open.) */
+  closeDashboardGraph(): void {
+    this.destroyDashboardGraphChart();
+    this.dashboardGraphMaximized = null;
+    this.dashboardGraphChartId = "";
+    this.dashboardGraphVisible = false;
+    this.removeGraphMasks();
+    this.cdr.markForCheck();
+    console.info("[CodBi][matomo-graph] DIAG closeDashboardGraph called (graph masked removed)");
+  }
+
+  /** Removes any residual full-screen chart/corrections popup mask from the DOM. Called
+   *  synchronously on close (never from a delayed timer) so it cannot remove the mask of a
+   *  freshly re-opened popup, but cleans up a mask PrimeNG may have left in place. */
+  private removeGraphMasks(): void {
+    document.querySelectorAll<HTMLElement>(".cb-matomo-graph-mask").forEach((el) => {
+      try {
+        el.remove();
+      } catch {
+        /* ignore */
+      }
+    });
+  }
+
+  /** Keeps [visible] in sync; closing clears the maximized chart even if no onHide fires. */
+  onDashboardGraphVisibleChange(visible: boolean): void {
+    this.dashboardGraphVisible = visible;
+    console.info("[CodBi][matomo-graph] DIAG visibleChange", { visible, maximized: this.dashboardGraphMaximized });
+    if (!visible) this.closeDashboardGraph();
+  }
+
+  /** The canvas id of the currently maximized dashboard chart (re-)detached into the full-screen. */
+  dashboardGraphChartId = "";
+
+  /** Whether the "Häufig korrigierte Felder" list is shown as its own full-screen popup. */
+  dashboardCorrectionsMaximized = false;
+
+  /** Opens the "Häufig korrigierte Felder" list in its own full-screen popup. */
+  openDashboardCorrections(): void {
+    console.info("[CodBi][corrections] DIAG open", { maximized: this.dashboardCorrectionsMaximized });
+    this.dashboardCorrectionsMaximized = true;
+    this.cdr.markForCheck();
+  }
+
+  /** Closes the full-screen "Häufig korrigierte Felder" popup (keeps the Matomo dialog open).
+   *  The [visible] binding unmounts the dialog + its own mask; a synchronous cleanup also removes
+   *  any residual mask so nothing blurring / intercepting clicks stays above the Matomo dialog.
+   *  (An old async mask-removal timer raced PrimeNG's lifecycle and removed a freshly re-opened
+   *  popup's mask — a synchronous removal cannot race a later open.) */
+  closeDashboardCorrections(): void {
+    console.info("[CodBi][corrections] DIAG close");
+    this.dashboardCorrectionsMaximized = false;
+    this.removeGraphMasks();
+    this.cdr.markForCheck();
+  }
+
+  /** Keeps the corrections popup's [visible] in sync (ESC / backdrop click) and closes it via the
+   *  regular path so its mask is removed too. */
+  onDashboardCorrectionsVisibleChange(visible: boolean): void {
+    console.info("[CodBi][corrections] DIAG visibleChange", { visible });
+    if (!visible) this.closeDashboardCorrections();
+  }
+
+  /** Returns the individual canvas id for each dashboard chart kind. */
+  private chartIdFor(kind: "trend" | "fields" | "timings"): string {
+    switch (kind) {
+      case "trend":
+        return this.dashboardTrendChartId;
+      case "fields":
+        return this.dashboardFieldsChartId;
+      case "timings":
+        return this.dashboardTimingsChartId;
+    }
+  }
+
+  /** Title shown in the header of the full-screen maximized chart. */
+  get dashboardGraphTitle(): string {
+    switch (this.dashboardGraphMaximized) {
+      case "trend":
+        return this.mt(
+          "Seitenaufrufe & Besucher pro Tag",
+          "Page views & visitors per day",
+          "Visualizzazioni e visitatori al giorno",
+          "Paginaweergaven en bezoekers per dag",
+        );
+      case "fields":
+        return this.mt("Meistgenutzte Felder", "Most used fields", "Campi più usati", "Meest gebruikte velden");
+      case "timings":
+        return this.mt(
+          "Verweildauer je Feld (Ø)",
+          "Dwell time per field (avg.)",
+          "Tempo per campo (media)",
+          "Verblijftijd per veld (gem.)",
+        );
+      default:
+        return this.mt("Diagramm", "Chart", "Grafico", "Grafiek");
+    }
+  }
 
   /** Dialog size for the current maximize state (CSS transition animates the change). */
   get historyGraphDialogStyle(): Record<string, string> {
@@ -2072,6 +3638,11 @@ export class AiAssistant implements OnInit, OnDestroy {
     document.addEventListener("codbi:ai-assistant:speech", this.speechHandler);
     // "Form History" / "Workflow History" config-panel buttons (CodbiSwitchEditor.ts).
     document.addEventListener("codbi:history:open", this.historyOpenHandler);
+    // "Matomo statistics" config-panel button (CodbiSwitchEditor.ts).
+    document.addEventListener("codbi:matomo:open", this.matomoOpenHandler);
+    // "Show Matomo field stats" switch + the designer overlay's data request.
+    document.addEventListener("codbi:matomo:fieldstats:toggle", this.matomoFieldStatsToggleHandler);
+    document.addEventListener("codbi:matomo:fieldstats:request", this.matomoFieldStatsRequestHandler);
     // DIAGNOSTIC: log every physical click on the graph's maximize button in the CAPTURE phase, so
     // a click that is swallowed before reaching Angular's handler is still visible in the console.
     document.addEventListener("click", this.historyGraphClickProbe, true);
@@ -2166,6 +3737,9 @@ export class AiAssistant implements OnInit, OnDestroy {
     document.removeEventListener("codbi:ai-assistant:open", this.openHandler);
     document.removeEventListener("codbi:ai-assistant:speech", this.speechHandler);
     document.removeEventListener("codbi:history:open", this.historyOpenHandler);
+    document.removeEventListener("codbi:matomo:open", this.matomoOpenHandler);
+    document.removeEventListener("codbi:matomo:fieldstats:toggle", this.matomoFieldStatsToggleHandler);
+    document.removeEventListener("codbi:matomo:fieldstats:request", this.matomoFieldStatsRequestHandler);
     document.removeEventListener("click", this.historyGraphClickProbe, true);
     document.removeEventListener("click", this.historyGraphClickBubbleProbe);
     document.removeEventListener("mousedown", this.historyDetailOutsideHandler);
@@ -4823,10 +6397,97 @@ export class AiAssistant implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * Localized placeholder for the chat input field. Prefers the plugin's own translation bundle
+   * (served through the manager's TranslocoService) and falls back to the UI-language switch.
+   */
+  get chatInputPlaceholder(): string {
+    const key = "codbi.chat.inputPlaceholder";
+    try {
+      const tr = (
+        window as unknown as {
+          CodbiPluginData?: { retrieveManagerTranslatedResource?: (id: string) => string };
+        }
+      )?.CodbiPluginData?.retrieveManagerTranslatedResource;
+      if (tr) {
+        const value = tr(key);
+        if (value && value !== key) return value;
+      }
+    } catch {
+      // ignore lookup errors and fall back to the switch below
+    }
+    switch (this.uiLang) {
+      case "de":
+        return "Nach dem Formular fragen oder eine Anweisung geben…";
+      case "it":
+        return "Chiedi informazioni sul modulo o dai un'istruzione…";
+      case "nl":
+        return "Vraag naar het formulier of geef een instructie…";
+      default:
+        return "Ask about the form or give an instruction…";
+    }
+  }
+
+  /** Localized "thinking…" bubble shown while the assistant is generating a reply. */
+  get thinkingLabel(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Denke…";
+      case "it":
+        return "Pensando…";
+      case "nl":
+        return "Denkt…";
+      default:
+        return "Thinking…";
+    }
+  }
+
+  /** Localized title of the collapsed raw Matomo data block in a statistics answer. */
+  get rawMatomoTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Rohdaten (Matomo)";
+      case "it":
+        return "Dati grezzi Matomo";
+      case "nl":
+        return "Ruwe Matomo-gegevens";
+      default:
+        return "Raw Matomo data";
+    }
+  }
+
+  /** Localized label for the Matomo request(s) block in the raw statistics section. */
+  get matomoRequestsLabel(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Matomo-Anfrage(n)";
+      case "it":
+        return "Richiesta/e Matomo";
+      case "nl":
+        return "Matomo-verzoek(en)";
+      default:
+        return "Matomo request(s)";
+    }
+  }
+
+  /** Localized label for the Matomo response block in the raw statistics section. */
+  get matomoResponseLabel(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Matomo-Antwort";
+      case "it":
+        return "Risposta Matomo";
+      case "nl":
+        return "Matomo-antwoord";
+      default:
+        return "Matomo response";
+    }
+  }
+
   /** Opens the chat popup, optionally appending an assistant answer to the conversation. When the
    *  answer carries structured statistics (e.g. the Matomo summary), chart canvases are attached to
    *  the bubble and rendered once the dialog is visible. */
-  openChat(answer?: string, stats?: unknown | null, history?: unknown | null): void {
+  openChat(answer?: string, stats?: unknown | null, history?: unknown | null, mailDraft?: ChatMailDraft | null): void {
     // Restore the in-session conversation when the component was re-created (e.g. host re-mount),
     // so closing and reopening the chat keeps the bubbles.
     if (this.chatMessages.length === 0) {
@@ -4849,6 +6510,18 @@ export class AiAssistant implements OnInit, OnDestroy {
         if (h) {
           msg.history = h;
           msg.historyChartId = `cb-ai-chart-history-${Date.now()}-${this.chatChartSeq++}`;
+        }
+        // Composed external-recipient e-mail: show a Send button under the answer so the user can
+        // review it and send it via the FORMCYCLE mail server with one click. The AI returns the
+        // conversational answer (chatAnswer) and the mail draft body as two separate fields; the
+        // draft body is plain text while the answer carries the formatted Markdown. Use the SAME
+        // converted HTML for the in-bubble TinyMCE editor as rendered in the bubble (from the
+        // answer), so the editor opens visually identical to the preview and the sent mail keeps
+        // that formatting.
+        const m = mailDraft && typeof mailDraft === "object" ? (mailDraft as ChatMailDraft) : null;
+        if (m && m.to && m.subject && m.body) {
+          m.body = this.markdownHtml(msg.text || m.body);
+          msg.mailDraft = m;
         }
         this.chatMessages.push(msg);
       }
@@ -6770,6 +8443,12 @@ export class AiAssistant implements OnInit, OnDestroy {
                 msg.history = m["history"] as HistoryReport;
                 msg.historyChartId = `cb-ai-chart-history-${Date.now()}-${this.chatChartSeq++}`;
               }
+              // Re-attach a composed external-recipient e-mail draft so its Send button survives a
+              // session restore.
+              if (m["mailDraft"] && typeof m["mailDraft"] === "object") {
+                const d = m["mailDraft"] as ChatMailDraft;
+                if (d && d.to && d.subject && d.body) msg.mailDraft = d;
+              }
               return msg;
             })
         : [];
@@ -6817,6 +8496,12 @@ export class AiAssistant implements OnInit, OnDestroy {
           if (m.history && typeof m.history === "object") {
             msg.history = m.history;
             msg.historyChartId = `cb-ai-chart-history-${Date.now()}-${this.chatChartSeq++}`;
+          }
+          // Re-attach a composed external-recipient e-mail draft so its Send button survives the
+          // workflow reload.
+          if (m.mailDraft && typeof m.mailDraft === "object") {
+            const d = m.mailDraft as ChatMailDraft;
+            if (d && d.to && d.subject && d.body) msg.mailDraft = d;
           }
           return msg;
         });
@@ -7078,6 +8763,79 @@ export class AiAssistant implements OnInit, OnDestroy {
       const el = document.querySelector(".cb-ai-chat-dialog .cb-ai-chat-messages") as HTMLElement | null;
       if (el) el.scrollTop = el.scrollHeight;
     }, 0);
+  }
+
+  /**
+   * TinyMCE `init` shared by every mail-draft editor in the chat bubbles. Bound to the bundled
+   * tinymce build (see TINYMCE_SCRIPT_SRC provider above). The `autosave` and `quickbars` plugins give
+   * a rich but unobtrusive editing surface while typing; `min_height`/`max_height` keep the bubble
+   * compact and always scrollable.
+   */
+  readonly mailEditorInit: Record<string, unknown> = {
+    plugins:
+      "autoresize advlist autolink lists link image table code help wordcount charmap preview " +
+      "searchreplace visualblocks fullscreen insertdatetime media emoticons autosave visualchars",
+    selector: "textarea",
+    onboarding: false,
+    toolbar:
+      "undo redo searchreplace | blocks | bold italic underline forecolor | alignleft aligncenter " +
+      "alignright alignjustify | bullist numlist outdent indent | link | media charmap emoticons image | " +
+      "removeformat | table | code fullscreen preview | help",
+    menubar: false,
+    statusbar: false,
+    branding: false,
+    paste_data_images: false,
+    min_height: 120,
+    max_height: 420,
+    base_url: `${window.location.href.split("/").slice(0, 4).join("/")}/plugin?name=Resource&Path=/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/tinymce`,
+    suffix: ".min",
+  };
+
+  /** Writes a user edit from a bubble's mail-draft TinyMCE editor back into the draft so the Send
+   *  button transmits the reviewed/edited body. Called from `(ngModelChange)` on the <editor>. */
+  onChatMailBodyChange(msg: ChatMessage, value: string): void {
+    const draft = msg.mailDraft;
+    if (!draft) return;
+    draft.body = typeof value === "string" ? value : "";
+    this.cdr.markForCheck();
+  }
+
+  /**
+   * Sends a composed external-recipient e-mail draft via the backend `X-Action: SendMail` action,
+   * which routes it through the FORMCYCLE system mail server (the same one the workflow MAIL node
+   * uses). Only the bubble whose draft was confirmed is affected; the outcome is shown as a small
+   * status line under that bubble.
+   */
+  sendChatMail(msg: ChatMessage): void {
+    const draft = msg.mailDraft;
+    if (!draft || msg.mailSending || msg.mailSent) return;
+    msg.mailSending = true;
+    msg.mailError = undefined;
+    getJQuery().ajax({
+      url: `${this.baseUrl}plugin?name=CodBi_AICodBiAssistant`,
+      type: "POST",
+      headers: { "X-Action": "SendMail" },
+      data: { to: draft.to, subject: draft.subject, body: draft.body },
+      dataType: "json",
+      success: (response: unknown) => {
+        const res = (response as Record<string, unknown> | null) ?? null;
+        const mail = res && typeof res["mail"] === "object" ? (res["mail"] as Record<string, unknown>) : null;
+        msg.mailSending = false;
+        if (mail && mail["success"] === true) {
+          msg.mailSent = true;
+          msg.mailError = undefined;
+        } else {
+          msg.mailError = (mail && typeof mail["error"] === "string" ? mail["error"] : null) ?? "Send failed";
+        }
+        this.persistChatSession();
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        msg.mailSending = false;
+        msg.mailError = "Send failed (network or server error).";
+        this.cdr.markForCheck();
+      },
+    });
   }
 
   // #endregion Form chat popup
@@ -8777,18 +10535,31 @@ export class AiAssistant implements OnInit, OnDestroy {
    * that FADES IN, carrying a big localized loading message. Shown before every assistant-driven
    * designer reload (a generated workflow, or a changed local functionality / EP / standard
    * configuration), so the user knows why the page disappears instead of seeing it blink away.
+   *
+   * The same banner is reused as a transient "please wait" indicator (e.g. while the Form/Workflow
+   * history graph is being fetched), where an explicit `message` overrides the localized reload text
+   * and `hideReloadOverlay()` clears it once the awaited work has finished.
+   *
+   * @param message - Optional custom loading message. When omitted, the localized reload text is used.
    */
-  private static showReloadOverlay(): void {
+  private static showReloadOverlay(message?: string): void {
     try {
       if (document.getElementById("codbi-reload-overlay") !== null) {
+        // Already visible — refresh the message so the second request wins (idempotent callers).
+        if (message) {
+          const existing = document.getElementById("codbi-reload-overlay-label");
+          if (existing) existing.textContent = message;
+        }
         return;
       }
       const lang = (document.documentElement.lang || navigator.language || "de").toLowerCase();
-      const text = lang.startsWith("en")
-        ? "Reloading the designer…"
-        : lang.startsWith("it")
-          ? "Ricaricamento del designer…"
-          : "Der Designer wird neu geladen…";
+      const text =
+        message ??
+        (lang.startsWith("en")
+          ? "Reloading the designer…"
+          : lang.startsWith("it")
+            ? "Ricaricamento del designer…"
+            : "Der Designer wird neu geladen…");
       const base = `${window.location.href.split("/").slice(0, 4).join("/")}/`;
       const overlay = document.createElement("div");
       overlay.id = "codbi-reload-overlay";
@@ -8853,42 +10624,23 @@ export class AiAssistant implements OnInit, OnDestroy {
       }
       const tech = document.createElement("div");
       tech.id = "codbi-reload-tech";
-      // Pure geometry — no text characters: outlined rings, diamonds, rounded "chip" rectangles
-      // and filled dots, each drifting on the float + pulse cycle. An element's fixed orientation
-      // is applied to the INNER shape (`.cb-reload-tech-shape`) so the float keyframes never fight
-      // it, and each shape is sized in px instead of font-size.
-      const shapeCss = (t: "ring" | "diamond" | "chip" | "dot", c: string, s: number, r: number): string => {
-        switch (t) {
-          case "chip":
-            return (
-              `width:${Math.round(s * 1.6)}px;height:${Math.round(s * 1.05)}px;` +
-              `border:2px solid ${c};border-radius:7px;transform:rotate(${r}deg);`
-            );
-          case "diamond":
-            return `width:${s}px;height:${s}px;border:2px solid ${c};border-radius:4px;transform:rotate(${r}deg);`;
-          case "dot":
-            return `width:${s}px;height:${s}px;background:${c};border-radius:50%;`;
-          default:
-            return `width:${s}px;height:${s}px;border:2px solid ${c};border-radius:50%;`;
-        }
-      };
-      // A neon "circuit" palette (cyan → sky → violet → emerald → pink) instead of the former warm
-      // earth tones, so the drifting geometry matches the dark navy/grid band.
-      const forms: Array<{ t: "ring" | "diamond" | "chip" | "dot"; c: string; s: number; r: number }> = [
-        { t: "ring", c: "#22d3ee", s: 22, r: 0 },
-        { t: "diamond", c: "#38bdf8", s: 30, r: 45 },
-        { t: "chip", c: "#a78bfa", s: 26, r: 90 },
-        { t: "ring", c: "#34d399", s: 16, r: 0 },
-        { t: "diamond", c: "#67e8f9", s: 34, r: 45 },
-        { t: "dot", c: "#22d3ee", s: 9, r: 0 },
-        { t: "chip", c: "#818cf8", s: 40, r: 12 },
-        { t: "diamond", c: "#f472b6", s: 18, r: 90 },
-        { t: "ring", c: "#2dd4bf", s: 28, r: 0 },
-        { t: "dot", c: "#a78bfa", s: 12, r: 0 },
-        { t: "chip", c: "#38bdf8", s: 46, r: 30 },
-        { t: "diamond", c: "#67e8f9", s: 14, r: 45 },
+      // Official brand logos (coloured SVGs from Devicon) of the technology systems used across
+      // CodBi. They are served from the plugin resources instead of hand-drawn inline SVG path
+      // data (the former paths rendered as distorted, "PNG converted to SVG" looking glyphs).
+      // Each logo drifts on the same float + pulse cycle as before.
+      const logoMarkers: Array<{ file: string; size: number }> = [
+        { file: "angular.svg", size: 48 },
+        { file: "typescript.svg", size: 44 },
+        { file: "javascript.svg", size: 44 },
+        { file: "html5.svg", size: 46 },
+        { file: "css3.svg", size: 46 },
+        { file: "nodejs.svg", size: 46 },
+        { file: "rxjs.svg", size: 44 },
+        { file: "chartjs.svg", size: 44 },
+        { file: "java.svg", size: 46 },
+        { file: "primeng.svg", size: 44 },
       ];
-      forms.forEach((f, i) => {
+      logoMarkers.forEach((mk, i) => {
         const wrap = document.createElement("span");
         wrap.className = "cb-reload-tech-form";
         wrap.style.left = 3 + ((i * 13) % 90) + "%";
@@ -8900,10 +10652,26 @@ export class AiAssistant implements OnInit, OnDestroy {
           "s ease-in-out infinite, cbReloadPulse " +
           (2.8 + (i % 4)) +
           "s ease-in-out infinite";
-        const shape = document.createElement("span");
-        shape.className = "cb-reload-tech-shape";
-        shape.style.cssText = shapeCss(f.t, f.c, f.s, f.r);
-        wrap.appendChild(shape);
+        const tile = document.createElement("span");
+        tile.className = "cb-reload-tech-shape";
+        // Dark translucent "chip" backing so the coloured brand logos stay readable on the band.
+        tile.style.cssText =
+          `width:${mk.size + 18}px;height:${mk.size + 18}px;display:flex;align-items:center;` +
+          "justify-content:center;box-sizing:border-box;border-radius:10px;" +
+          `background:rgba(10,18,30,.55);border:1px solid rgba(120,170,230,.28);` +
+          `box-shadow:0 4px 14px rgba(0,0,0,.3);`;
+        // The brand logo is an <img> loaded from the plugin's resource endpoint. Using the real
+        // asset (instead of inline path data) is what makes the glyphs crisp at every size.
+        const img = document.createElement("img");
+        img.src =
+          `${base}plugin?name=Resource&Path=/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/techlogos/` +
+          mk.file;
+        img.alt = "";
+        img.decoding = "sync";
+        img.loading = "eager";
+        img.style.cssText = `width:${mk.size}px;height:${mk.size}px;display:block;`;
+        tile.appendChild(img);
+        wrap.appendChild(tile);
         tech.appendChild(wrap);
       });
       const shimmer = document.createElement("div");
@@ -8941,6 +10709,7 @@ export class AiAssistant implements OnInit, OnDestroy {
         ";position:relative;z-index:1;padding:6px;border-radius:10px;" +
         "background:rgba(255,255,255,.06);border:1px solid rgba(148,197,255,.22);";
       const label = document.createElement("div");
+      label.id = "codbi-reload-overlay-label";
       label.textContent = text;
       // Restrained typography: a clean system sans-serif in near-white with light tracking — no glow,
       // no monospace. Reads as a product dialog, not as a terminal.
@@ -8961,6 +10730,31 @@ export class AiAssistant implements OnInit, OnDestroy {
       // The overlay is cosmetic — it must never block the reload.
       console.warn("[CodBi] Could not show the reload overlay", x);
     }
+  }
+
+  /**
+   * Hides and removes the transient loading banner created by {@link showReloadOverlay}.
+   *
+   * Used when the banner is shown as a temporary "please wait" indicator (e.g. while a history graph
+   * is being fetched) instead of right before a page reload. The banner fades out, is removed from the
+   * DOM and swept from the cache; calling it when no banner is visible is a safe no-op.
+   */
+  private static hideReloadOverlay(): void {
+    const overlay = document.getElementById("codbi-reload-overlay");
+    if (!overlay) return;
+    // Fade out first so the removal is animated, then detach once the transition finished.
+    overlay.style.opacity = "0";
+    const card = overlay.firstElementChild as HTMLElement | null;
+    if (card) {
+      card.style.opacity = "0";
+      card.style.transform = "translateY(10px)";
+    }
+    window.setTimeout(() => {
+      // Only remove if it is still the SAME overlay (a re-show during the fade keeps its own).
+      if (document.getElementById("codbi-reload-overlay") === overlay) {
+        overlay.remove();
+      }
+    }, 450);
   }
 
   /**
@@ -9269,6 +11063,10 @@ export class AiAssistant implements OnInit, OnDestroy {
         // backend — attached to the answer bubble so the versions, deltas and diagram are shown.
         const historyReport =
           p2["history"] != null && typeof p2["history"] === "object" ? (p2["history"] as HistoryReport) : null;
+        // Composed external-recipient e-mail draft {to, subject, body} — when present the answer
+        // bubble offers a Send button that sends it via the FORMCYCLE mail server.
+        const chatMailDraft =
+          p2["mailDraft"] != null && typeof p2["mailDraft"] === "object" ? (p2["mailDraft"] as ChatMailDraft) : null;
         const hasChat = chatAnswer !== null && chatAnswer.trim().length > 0;
         if (hasChat) {
           // A question typed into the FORM ASSISTANT prompt (non-chat mode) must appear as a user
@@ -9281,7 +11079,7 @@ export class AiAssistant implements OnInit, OnDestroy {
               this.chatMessages.push({ role: "user", text: currentPrompt });
             }
           }
-          this.openChat(chatAnswer as string, matomoStats, historyReport);
+          this.openChat(chatAnswer as string, matomoStats, historyReport, chatMailDraft);
         } else if (chatOptions?.chatMode) {
           // A pure instruction chat turn gets an acknowledgment bubble so the conversation stays
           // coherent (see chatAckText). This bubble is also persisted across workflow reloads.

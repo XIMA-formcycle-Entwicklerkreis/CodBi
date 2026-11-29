@@ -53,6 +53,14 @@ object MatomoStats {
   fun isConfigured(): Boolean = !AI.matomoUrl.isNullOrBlank() && !AI.matomoApiKey.isNullOrBlank()
 
   /**
+   * The Matomo idSite to query: the configured `AI_FormAssistant_Matomo_SiteID` when set, otherwise
+   * "all" (every site the token can access). A configured site makes the statistics line up with
+   * the dashboard's single-site view ("XIMA Formular-Matomo Tracking" is hard-coded to `idSite=7`).
+   */
+  private fun resolvedSiteId(): String =
+      AI.matomoSiteId?.trim()?.takeIf { it.isNotBlank() } ?: "all"
+
+  /**
    * Queries the Matomo server for the statistics of the form whose title matches [formTitle],
    * restricted to the requested [period] ("day" / "week" / "range" / "month", default "month") and
    * [date]/[dateTo] ("yesterday", "today", ISO dates — for "range", two ISO dates mark start and
@@ -116,12 +124,423 @@ object MatomoStats {
   }
 
   /**
-   * Month statistics (default): ranks ALL tracked forms across every site by their monthly views
-   * (the FormAnalytics plugin is where the actual per-form view counts live —
-   * `Actions.getPageTitles` is often empty for these forms), exposes the top 10, aggregates the
-   * totals (`allFormsTotal`), matches the current form, and — unless [focus] is "all_forms" — adds
-   * the FormAnalytics per-field/site-level data of the current form. This is the "last 30 days" /
-   * "most called forms" view.
+   * Fast, per-form-only statistics for the Matomo dashboard dialog. Unlike [queryFormStats] (which
+   * ranks ALL tracked forms and exposes aggregate/other-form data), this method deliberately
+   * queries ONLY the current form:
+   * - the FormAnalytics `idForm`/`siteId` of the current form is resolved once (lightweight
+   *   lookup),
+   * - a single `Actions.getPageTitles` call (`period=day&date=<from>,<to>`) yields the per-day page
+   *   views of the current form (`dailyTrend`) and their totals,
+   * - one `Actions.getPageTitles` call with the resolved period/date yields the KPI metrics (avg.
+   *   time on page, avg. page load time, bounce/exit rate) of the current form,
+   * - the per-field FormAnalytics of the current form (most used fields, field timings, field
+   *   corrections) are queried for the field-analysis panel.
+   *
+   * Supported [period] values: "day" / "yesterday" / "week" / "last_week" / "month" / "last_month"
+   * / "year" / "range" (with [date]..[dateTo] marking the custom start/end). Returns `null` when
+   * the properties are not configured, the form cannot be identified, or a query fails.
+   */
+  @JvmStatic
+  fun queryFormDashboard(
+      formTitle: String?,
+      period: String? = null,
+      date: String? = null,
+      dateTo: String? = null,
+      siteIdOverride: String? = null,
+      part: String? = null
+  ): String? {
+    val baseUrl = AI.matomoUrl?.trim()?.trimEnd('/')
+    val token = AI.matomoApiKey?.trim()
+    if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return null
+    if (formTitle.isNullOrBlank()) return null
+    return try {
+      activeRequests.set(mutableListOf())
+      val normalizedTitle = normalize(formTitle)
+      // [part] limits the query to a single dashboard section so the frontend can request each part
+      // separately, abort a slow load and later re-fetch ONLY the still-missing parts:
+      //   "trend"  -> daily page-view/visitor trend + totals
+      //   "kpis"   -> the KPI metrics (hits, visits, bounce/exit, avg time/load, success rate)
+      //   "fields" -> per-field FormatAnalytics (most used fields, timings, corrections)
+      //   ""/null/"all" -> all sections (backwards-compatible single-shot behaviour).
+      val requested = part?.trim()?.lowercase()
+      val all = requested.isNullOrBlank() || requested == "all"
+
+      // Effective date range for the selected period (the dashboard defaults to the current month).
+      val now = LocalDate.now()
+      val (from, to) = resolveRange(period, date, dateTo, now)
+
+      val root = JsonObject()
+      root.addProperty("formTitle", formTitle)
+      root.addProperty("period", resolvedPeriodKey(period))
+      root.addProperty("periodLabel", "$from to $to")
+
+      // Only the "fields" section needs the per-form FormAnalytics reference (siteId + idForm). The
+      // "trend" and "kpis" sections run against the configured/effective site directly, so they
+      // stay
+      // fast even when the form reference cannot be resolved. When the whole dashboard (or just the
+      // fields) is requested and the form reference is missing, we bail out early — the form is not
+      // tracked, and nothing should be shown.
+      var ref: Pair<String, String>? = null
+      if (all || requested == "fields") {
+        ref = resolveCurrentFormRef(baseUrl, token, normalizedTitle, siteIdOverride)
+        if (ref == null) {
+          root.addProperty("thisFormFound", false)
+          root.addProperty(
+              "hint",
+              "The current form could not be matched to any tracked form in Matomo (no tracking " +
+                  "data, or the tracked form name differs from the form title).")
+          return gson.toJson(root)
+        }
+      }
+
+      // --- Per-day trend + totals (single day-period call, filtered to the current form) ---
+      if (all || requested == "trend") {
+        if (buildDashboardTrend(root, baseUrl, token, normalizedTitle, from, to)) {
+          root.addProperty("thisFormFound", true)
+        }
+      }
+
+      // --- KPI metrics of the current form (single page-title call for the resolved period) ---
+      if (all || requested == "kpis") {
+        val kpis =
+            buildDashboardKpis(baseUrl, token, normalizedTitle, period, date, dateTo, from, to)
+        if (kpis != null) root.add("kpis", kpis)
+      }
+
+      // --- Per-field analytics of the current form ---
+      if (all || requested == "fields") {
+        val fieldAnalytics =
+            queryCurrentFormFieldAnalytics(baseUrl, token, ref!!, period, date, dateTo, from, to)
+        if (fieldAnalytics != null) root.add("fieldAnalytics", fieldAnalytics)
+      }
+
+      val recorded = activeRequests.get()
+      if (!recorded.isNullOrEmpty()) {
+        root.add("matomoRequests", JsonArray().also { arr -> for (r in recorded) arr.add(r) })
+      }
+      gson.toJson(root)
+    } catch (e: Exception) {
+      logger.warn("[MatomoStats] queryFormDashboard failed: {}", e.message)
+      null
+    } finally {
+      activeRequests.remove()
+    }
+  }
+
+  /**
+   * Resolves the FormAnalytics `siteId` and `idForm` of the current form. When [siteIdOverride] is
+   * given only that site is scanned; otherwise every site the token can access is walked until a
+   * form whose tracked name matches [normalizedTitle] is found. Returns a two-element ref or
+   * `null`.
+   */
+  private fun resolveCurrentFormRef(
+      baseUrl: String,
+      token: String,
+      normalizedTitle: String,
+      siteIdOverride: String?
+  ): Pair<String, String>? {
+    val resolvedSite = siteIdOverride?.trim()?.takeIf { it.isNotBlank() } ?: resolvedSiteId()
+    val siteIds =
+        if (resolvedSite == "all") {
+          (apiCall(baseUrl, token, "SitesManager.getAllSites", null) as? JsonArray)?.mapNotNull {
+              site ->
+            if (!site.isJsonObject) return@mapNotNull null
+            site.asJsonObject.get("idsite")?.takeIf { it.isJsonPrimitive }?.asString
+          } ?: return null
+        } else {
+          listOf(resolvedSite)
+        }
+    for (siteId in siteIds) {
+      val forms =
+          apiCall(baseUrl, token, "FormAnalytics.getForms", siteId) as? JsonArray ?: continue
+      for (f in forms) {
+        if (!f.isJsonObject) continue
+        val name = f.asJsonObject.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+        if (!matches(name, normalizedTitle)) continue
+        val idForm =
+            f.asJsonObject.get("idsiteform")?.takeIf { it.isJsonPrimitive }?.asString
+                ?: f.asJsonObject.get("idform")?.takeIf { it.isJsonPrimitive }?.asString
+                ?: continue
+        return siteId to idForm
+      }
+    }
+    return null
+  }
+
+  /** Maps a dashboard period label to its canonical Matomo/root key ("range" by default). */
+  private fun resolvedPeriodKey(period: String?): String =
+      when (period?.trim()?.lowercase()) {
+        "day" -> "day"
+        "yesterday" -> "yesterday"
+        "week" -> "week"
+        "last_week" -> "week"
+        "month" -> "month"
+        "last_month" -> "month"
+        "year" -> "year"
+        "range" -> "range"
+        // Relative "last N <unit>" ranges are queried as an explicit from..to date range.
+        "last_days",
+        "last_weeks",
+        "last_months",
+        "last_years" -> "range"
+        else -> "range"
+      }
+
+  /**
+   * Parses a relative period like "last_days:14" into (kind, count). The kind is one of
+   * "days"/"weeks"/"months"/"years"; count defaults to 1. Returns null for non-relative periods.
+   */
+  private fun relativePeriod(period: String?): Pair<String, Int>? {
+    val p = period?.trim()?.lowercase() ?: return null
+    val idx = p.indexOf(':')
+    if (idx <= 0) return null
+    val kind =
+        when (p.substring(0, idx)) {
+          "last_days" -> "days"
+          "last_weeks" -> "weeks"
+          "last_months" -> "months"
+          "last_years" -> "years"
+          else -> return null
+        }
+    val count = p.substring(idx + 1).toIntOrNull()?.coerceAtLeast(1) ?: 1
+    return kind to count
+  }
+
+  /** Resolves the effective [from]..[to] ISO date range for the requested [period]. */
+  private fun resolveRange(
+      period: String?,
+      date: String?,
+      dateTo: String?,
+      now: LocalDate
+  ): Pair<LocalDate, LocalDate> {
+    val yyyyMMdd = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+    // Relative "last N days/weeks/months/years" ranges: the last full N units, ending yesterday so
+    // the view answers "last N days" rather than "today plus N-1 previous days".
+    relativePeriod(period)?.let { (kind, count) ->
+      return when (kind) {
+        "days" -> now.minusDays(count.toLong()) to now.minusDays(1)
+        "weeks" -> now.minusWeeks(count.toLong()) to now.minusDays(1)
+        "months" -> now.minusMonths(count.toLong()) to now.minusDays(1)
+        else -> now.minusYears(count.toLong()) to now.minusDays(1)
+      }
+    }
+    when (period?.trim()?.lowercase()) {
+      "day" ->
+          return runCatching { LocalDate.parse(date ?: now.toString()) }.getOrElse { now } to now
+      "yesterday" -> return now.minusDays(1) to now.minusDays(1)
+      "week" -> return now.minusDays(6) to now
+      "last_week" -> return now.minusDays(13) to now.minusDays(7)
+      "month" -> return now.withDayOfMonth(1) to now
+      "last_month" ->
+          return now.minusMonths(1).withDayOfMonth(1) to now.withDayOfMonth(1).minusDays(1)
+      "year" -> return now.withDayOfYear(1) to now
+      "range" -> {
+        val from =
+            date
+                ?.trim()
+                ?.takeIf { yyyyMMdd.matches(it) }
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val to =
+            dateTo
+                ?.trim()
+                ?.takeIf { yyyyMMdd.matches(it) }
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        if (from != null && to != null && !to.isBefore(from)) return from to to
+        return now.minusDays(6) to now
+      }
+      else -> return now.withDayOfMonth(1) to now
+    }
+  }
+
+  /**
+   * Builds the per-day `dailyTrend` of the current form (zero-filled) from a single day-period
+   * `Actions.getPageTitles` call, plus the aggregated `totals` (hits/visits). Returns true when at
+   * least one tracked day was found.
+   */
+  private fun buildDashboardTrend(
+      root: JsonObject,
+      baseUrl: String,
+      token: String,
+      normalizedTitle: String,
+      from: LocalDate,
+      to: LocalDate
+  ): Boolean {
+    val dailyRaw =
+        apiCall(baseUrl, token, "Actions.getPageTitles", resolvedSiteId(), "day", "$from,$to")
+    var anyHit = false
+    if (dailyRaw != null) {
+      val dailyByDate = flattenDaily(dailyRaw)
+      val trend = JsonArray()
+      var date = from
+      var totalHits = 0.0
+      var totalVisits = 0.0
+      while (!date.isAfter(to)) {
+        val iso = date.toString()
+        val row =
+            dailyByDate[iso]?.firstOrNull { obj ->
+              matches(
+                  obj.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: "", normalizedTitle)
+            }
+        val hits = row?.let { pageValue(it, "nb_hits") } ?: 0.0
+        val visits = row?.let { pageValue(it, "nb_visits") } ?: 0.0
+        if (hits > 0) anyHit = true
+        val o = JsonObject()
+        o.addProperty("date", iso)
+        o.addProperty("weekday", date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH))
+        o.addProperty("weekdayDe", date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.GERMAN))
+        o.addProperty("nb_hits", hits)
+        o.addProperty("nb_visits", visits)
+        trend.add(o)
+        totalHits += hits
+        totalVisits += visits
+        date = date.plusDays(1)
+      }
+      root.add("dailyTrend", trend)
+      root.add(
+          "totals",
+          JsonObject().also { t ->
+            t.addProperty("days", trend.size())
+            t.addProperty("nb_hits", totalHits)
+            t.addProperty("nb_visits", totalVisits)
+          })
+    }
+    return anyHit
+  }
+
+  /**
+   * Builds the KPI metrics of the current form (avg. time on page, avg. page load time, bounce/exit
+   * rate) from a single `Actions.getPageTitles` call for the resolved period/date, filtered to the
+   * current form. Returns null when the row cannot be found.
+   */
+  private fun buildDashboardKpis(
+      baseUrl: String,
+      token: String,
+      normalizedTitle: String,
+      period: String?,
+      date: String?,
+      dateTo: String?,
+      from: LocalDate,
+      to: LocalDate
+  ): JsonObject? {
+    val (apiPeriod, apiDate) =
+        when (period?.trim()?.lowercase()) {
+          "day" -> "day" to (date ?: to.toString())
+          "yesterday" -> "day" to to.minusDays(0).toString()
+          "week",
+          "last_week",
+          "month",
+          "last_month",
+          "year",
+          "range" -> "range" to "$from,$to"
+          else -> "range" to "$from,$to"
+        }
+    val rows =
+        flattenEntries(
+            apiCall(baseUrl, token, "Actions.getPageTitles", resolvedSiteId(), apiPeriod, apiDate))
+    val row =
+        rows.firstOrNull { r ->
+          matches(r.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: "", normalizedTitle)
+        } ?: return null
+    val out = JsonObject()
+    out.addProperty("nb_hits", pageValue(row, "nb_hits"))
+    out.addProperty("nb_visits", pageValue(row, "nb_visits"))
+    out.addProperty("bounce_rate", pageValue(row, "bounce_rate"))
+    out.addProperty("exit_rate", pageValue(row, "exit_rate"))
+    out.addProperty("avg_time_on_page_seconds", pageValue(row, "avg_time_on_page"))
+    out.addProperty("avg_page_load_time_seconds", pageValue(row, "avg_page_load_time"))
+    // Success rate: the average of the (site-level) form conversion when available, else the
+    // inverse
+    // of the bounce rate. Best-effort — never allowed to break the dashboard.
+    val formSummary =
+        flattenEntries(
+            apiCall(
+                baseUrl,
+                token,
+                "FormAnalytics.getSummary",
+                resolvedSiteId(),
+                apiPeriod,
+                apiDate,
+                null,
+                mapOf("flat" to "1")))
+    val formRow =
+        formSummary.firstOrNull { f ->
+          matches(f.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: "", normalizedTitle)
+        }
+    if (formRow != null) {
+      val conversions = pageValue(formRow, "nb_form_conversions")
+      val starters = pageValue(formRow, "nb_form_starters")
+      if (starters > 0) out.addProperty("success_rate", (conversions / starters) * 100.0)
+    }
+    if (!out.has("success_rate")) {
+      val bounce = out.get("bounce_rate")?.takeIf { it.isJsonPrimitive }?.asDouble ?: 0.0
+      out.addProperty("success_rate", (100.0 - bounce).coerceAtLeast(0.0))
+    }
+    return out
+  }
+
+  /**
+   * Queries the per-field FormAnalytics of the current form for the field-analysis panel: most used
+   * fields, field timings (average time per field) and field corrections. Returns null when no data
+   * is available.
+   */
+  private fun queryCurrentFormFieldAnalytics(
+      baseUrl: String,
+      token: String,
+      ref: Pair<String, String>,
+      period: String?,
+      date: String?,
+      dateTo: String?,
+      from: LocalDate,
+      to: LocalDate
+  ): JsonObject? {
+    val (siteId, idForm) = ref
+    val (apiPeriod, apiDate) =
+        when (period?.trim()?.lowercase()) {
+          "day" -> "day" to (date ?: to.toString())
+          "yesterday",
+          "week",
+          "last_week",
+          "month",
+          "last_month",
+          "year",
+          "range",
+          null -> "range" to "$from,$to"
+          else -> "range" to "$from,$to"
+        }
+    val out = JsonObject()
+    addCompactReport(
+        out,
+        "mostUsedFields",
+        apiCall(
+            baseUrl, token, "FormAnalytics.getMostUsedFields", siteId, apiPeriod, apiDate, idForm))
+    addCompactReport(
+        out,
+        "fieldTimings",
+        apiCall(
+            baseUrl, token, "FormAnalytics.getFieldTimings", siteId, apiPeriod, apiDate, idForm))
+    addCompactReport(
+        out,
+        "fieldCorrections",
+        apiCall(
+            baseUrl,
+            token,
+            "FormAnalytics.getFieldCorrections",
+            siteId,
+            apiPeriod,
+            apiDate,
+            idForm))
+    return if (out.size() > 0) out else null
+  }
+
+  /**
+   * Month statistics (default): ranks the tracked forms by their monthly page views — the same
+   * `nb_hits` metric that the "XIMA Formular-Matomo Tracking" dashboard shows as "Aufrufe" from
+   * `Actions.getPageTitles` (restricted to the configured `AI_FormAssistant_Matomo_SiteID`, falling
+   * back to "all"). FormAnalytics data is merged into each row (nb_form_starters / nb_form_viewers
+   * etc.) for enrichment. When no standard page titles exist, the FormAnalytics
+   * `getSummary.nb_form_viewers` is used as the ranking fallback. Exposes the top 10, aggregates
+   * the totals (`allFormsTotal`), matches the current form, and — unless [focus] is "all_forms" —
+   * adds the FormAnalytics per-field/site-level data of the current form.
    */
   private fun addMonthStats(
       root: JsonObject,
@@ -131,17 +550,34 @@ object MatomoStats {
       focus: String?
   ) {
     root.addProperty("periodLabel", "last 30 days")
-    // Standard page titles (best effort): their page-level metrics (nb_hits, bounce/exit rate, ...)
-    // are merged into the ranking when the forms are also tracked as standard page views.
+    // Page-title metrics: the dashboard's view counter ("Aufrufe") lives here as nb_hits, so this
+    // is the primary ranking source, enriched with the FormAnalytics data below.
     val pageEntries =
-        flattenEntries(apiCall(baseUrl, token, "Actions.getPageTitles", "all", "month", "today"))
+        flattenEntries(
+            apiCall(baseUrl, token, "Actions.getPageTitles", resolvedSiteId(), "month", "today"))
     val pageByTitle = HashMap<String, JsonObject>()
     for (p in pageEntries) {
       val label = p.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
       pageByTitle[normalize(label)] = p
     }
-    // All tracked forms across every site (FormAnalytics.getSummary) — the authoritative list.
+    // All tracked forms (FormAnalytics.getSummary) — used to enrich the page-title ranking and as
+    // the ranking fallback when no standard page titles are tracked.
     val allForms = collectAllForms(baseUrl, token)
+    val formByTitle = HashMap<String, JsonObject>()
+    for (f in allForms) {
+      val label = f.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+      formByTitle[normalize(label)] = f
+    }
+
+    // Rank by the page-title nb_hits (the dashboard's "Aufrufe"), merging FormAnalytics into each
+    // row; fall back to a FormAnalytics-only ranking when no page titles are tracked.
+    val sources = if (pageEntries.isNotEmpty()) pageEntries else allForms
+    val sortKey: (JsonObject) -> Double =
+        if (pageEntries.isNotEmpty()) {
+          { obj -> pageValue(obj, "nb_hits") }
+        } else {
+          { obj -> pageValue(obj, "nb_form_viewers") }
+        }
 
     val ranked = JsonArray()
     var match: JsonObject? = null
@@ -149,53 +585,50 @@ object MatomoStats {
     var totalStarters = 0.0
     var totalSubmitters = 0.0
 
-    if (allForms.isNotEmpty()) {
-      for ((i, obj) in
-          allForms.sortedByDescending { pageValue(it, "nb_form_viewers") }.withIndex()) {
-        val label = obj.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
-        val keep = JsonObject()
-        keep.addProperty("rank", i + 1)
-        keep.addProperty("title", label)
-        keep.addProperty("siteId", obj.get("siteId")?.takeIf { it.isJsonPrimitive }?.asString)
+    for ((i, obj) in sources.sortedByDescending(sortKey).withIndex()) {
+      val label = obj.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+      val keep = JsonObject()
+      keep.addProperty("rank", i + 1)
+      keep.addProperty("title", label)
+      var views = pageValue(obj, "nb_hits")
+      var starters = 0.0
+      var submitters = 0.0
+      if (pageEntries.isNotEmpty()) {
+        // A page-title row: enrich with the FormAnalytics row of the same form when available.
+        val form = formByTitle[normalize(label)]
+        keep.addProperty("siteId", form?.get("siteId")?.takeIf { it.isJsonPrimitive }?.asString)
         keep.addProperty(
-            "idsiteform", obj.get("idsiteform")?.takeIf { it.isJsonPrimitive }?.asString)
-        keep.addProperty("nb_views", pageValue(obj, "nb_form_viewers"))
-        keep.addProperty("nb_starters", pageValue(obj, "nb_form_starters"))
-        keep.addProperty("nb_submitters", pageValue(obj, "nb_form_submitters"))
-        keep.addProperty("nb_conversions", pageValue(obj, "nb_form_conversions"))
-        // Enrich with standard page metrics when the form is also tracked as a page title.
-        pageByTitle[normalize(label)]?.let { page ->
-          keep.addProperty("nb_hits", pageValue(page, "nb_hits"))
-          keep.addProperty("nb_visits", pageValue(page, "nb_visits"))
-          keep.addProperty("bounce_rate", pageValue(page, "bounce_rate"))
-          keep.addProperty("exit_rate", pageValue(page, "exit_rate"))
-        }
-        ranked.add(keep)
-        totalViews += pageValue(obj, "nb_form_viewers")
-        totalStarters += pageValue(obj, "nb_form_starters")
-        totalSubmitters += pageValue(obj, "nb_form_submitters")
-        if (match == null && matches(label, normalizedTitle)) {
-          keep.addProperty("isCurrentForm", true)
-          match = keep
-        }
-      }
-    } else if (pageEntries.isNotEmpty()) {
-      // Fallback: only standard page titles are available.
-      for ((i, obj) in pageEntries.sortedByDescending { pageValue(it, "nb_hits") }.withIndex()) {
-        val label = obj.get("label")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
-        val keep = JsonObject()
-        keep.addProperty("rank", i + 1)
-        keep.addProperty("title", label)
-        keep.addProperty("nb_hits", pageValue(obj, "nb_hits"))
+            "idsiteform", form?.get("idsiteform")?.takeIf { it.isJsonPrimitive }?.asString)
+        keep.addProperty("nb_views", views)
+        keep.addProperty("nb_starters", form?.let { pageValue(it, "nb_form_starters") } ?: 0.0)
+        keep.addProperty("nb_submitters", form?.let { pageValue(it, "nb_form_submitters") } ?: 0.0)
+        keep.addProperty(
+            "nb_conversions", form?.let { pageValue(it, "nb_form_conversions") } ?: 0.0)
         keep.addProperty("nb_visits", pageValue(obj, "nb_visits"))
         keep.addProperty("bounce_rate", pageValue(obj, "bounce_rate"))
         keep.addProperty("exit_rate", pageValue(obj, "exit_rate"))
-        ranked.add(keep)
-        totalViews += pageValue(obj, "nb_hits")
-        if (match == null && matches(label, normalizedTitle)) {
-          keep.addProperty("isCurrentForm", true)
-          match = keep
-        }
+        starters = form?.let { pageValue(it, "nb_form_starters") } ?: 0.0
+        submitters = form?.let { pageValue(it, "nb_form_submitters") } ?: 0.0
+      } else {
+        // FormAnalytics fallback row (no standard page titles).
+        views = pageValue(obj, "nb_form_viewers")
+        starters = pageValue(obj, "nb_form_starters")
+        submitters = pageValue(obj, "nb_form_submitters")
+        keep.addProperty("siteId", obj.get("siteId")?.takeIf { it.isJsonPrimitive }?.asString)
+        keep.addProperty(
+            "idsiteform", obj.get("idsiteform")?.takeIf { it.isJsonPrimitive }?.asString)
+        keep.addProperty("nb_views", views)
+        keep.addProperty("nb_starters", starters)
+        keep.addProperty("nb_submitters", submitters)
+        keep.addProperty("nb_conversions", pageValue(obj, "nb_form_conversions"))
+      }
+      ranked.add(keep)
+      totalViews += views
+      totalStarters += starters
+      totalSubmitters += submitters
+      if (match == null && matches(label, normalizedTitle)) {
+        keep.addProperty("isCurrentForm", true)
+        match = keep
       }
     }
 
@@ -239,18 +672,27 @@ object MatomoStats {
   }
 
   /**
-   * Collects every tracked form across all accessible sites together with its monthly view/start/
-   * submit counts (via `FormAnalytics.getSummary`, flat=1). Each row is tagged with its `siteId`.
-   * Best-effort: sites without the FormAnalytics plugin or failed calls are skipped.
+   * Collects every tracked form (with its monthly view/start/submit counts via
+   * `FormAnalytics.getSummary`, flat=1). When a site is configured via
+   * `AI_FormAssistant_Matomo_SiteID`, only that site's forms are collected (matching the
+   * dashboard's single-site view); otherwise all accessible sites are queried. Each row is tagged
+   * with its `siteId`. Best-effort: sites without the FormAnalytics plugin or failed calls are
+   * skipped.
    */
   private fun collectAllForms(baseUrl: String, token: String): List<JsonObject> {
     val out = mutableListOf<JsonObject>()
-    val sites =
-        apiCall(baseUrl, token, "SitesManager.getAllSites", null) as? JsonArray ?: return out
-    for (site in sites) {
-      if (!site.isJsonObject) continue
-      val siteId =
-          site.asJsonObject.get("idsite")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+    val resolvedSite = resolvedSiteId()
+    val siteIds =
+        if (resolvedSite == "all") {
+          (apiCall(baseUrl, token, "SitesManager.getAllSites", null) as? JsonArray)?.mapNotNull {
+              site ->
+            if (!site.isJsonObject) return@mapNotNull null
+            site.asJsonObject.get("idsite")?.takeIf { it.isJsonPrimitive }?.asString
+          } ?: return out
+        } else {
+          listOf(resolvedSite)
+        }
+    for (siteId in siteIds) {
       val rows =
           flattenEntries(
               apiCall(
@@ -344,7 +786,8 @@ object MatomoStats {
       includeYesterday: Boolean
   ) {
     root.addProperty("periodLabel", periodLabel)
-    val dailyRaw = apiCall(baseUrl, token, "Actions.getPageTitles", "all", "day", "$from,$to")
+    val dailyRaw =
+        apiCall(baseUrl, token, "Actions.getPageTitles", resolvedSiteId(), "day", "$from,$to")
     if (dailyRaw == null) {
       root.addProperty("thisFormFound", false)
       root.addProperty(
@@ -415,7 +858,8 @@ object MatomoStats {
     val dayDate =
         if (date == "today" || date == "yesterday" || DATE_KEY.matches(date)) date else "yesterday"
     root.addProperty("periodLabel", dayDate)
-    val pageTitles = apiCall(baseUrl, token, "Actions.getPageTitles", "all", "day", dayDate)
+    val pageTitles =
+        apiCall(baseUrl, token, "Actions.getPageTitles", resolvedSiteId(), "day", dayDate)
     val entries = flattenEntries(pageTitles)
     val ranked = JsonArray()
     var match: JsonObject? = null
@@ -481,12 +925,19 @@ object MatomoStats {
       normalizedTitle: String
   ): JsonObject? {
     return try {
-      val sites =
-          apiCall(baseUrl, token, "SitesManager.getAllSites", null) as? JsonArray ?: return null
-      for (site in sites) {
-        if (!site.isJsonObject) continue
-        val siteObj = site.asJsonObject
-        val siteId = siteObj.get("idsite")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+      // Scan the configured site when set; otherwise every site the token can access.
+      val resolvedSite = resolvedSiteId()
+      val siteIds =
+          if (resolvedSite == "all") {
+            (apiCall(baseUrl, token, "SitesManager.getAllSites", null) as? JsonArray)?.mapNotNull {
+                site ->
+              if (!site.isJsonObject) return@mapNotNull null
+              site.asJsonObject.get("idsite")?.takeIf { it.isJsonPrimitive }?.asString
+            } ?: return null
+          } else {
+            listOf(resolvedSite)
+          }
+      for (siteId in siteIds) {
         val forms =
             apiCall(baseUrl, token, "FormAnalytics.getForms", siteId) as? JsonArray ?: continue
         var idForm: String? = null

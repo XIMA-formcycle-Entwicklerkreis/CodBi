@@ -1230,10 +1230,12 @@
                         }
                     </div>
                     <div class="cb-ai-chat-main">
-                        @if (m.view === 'plain') {
-                            <div class="cb-ai-chat-bubble">{{ m.text }}</div>
-                        } @else {
-                            <div class="cb-ai-chat-bubble cb-ai-chat-bubble--markdown" [innerHTML]="markdownHtml(m.text)"></div>
+                        @if (!m.mailDraft) {
+                            @if (m.view === 'plain') {
+                                <div class="cb-ai-chat-bubble">{{ m.text }}</div>
+                            } @else {
+                                <div class="cb-ai-chat-bubble cb-ai-chat-bubble--markdown" [innerHTML]="markdownHtml(m.text)"></div>
+                            }
                         }
                         @if (m.role === 'assistant' && m.matomoStats) {
                             <div class="cb-ai-chat-stats">
@@ -1284,7 +1286,7 @@
                                 @if (m.showRaw && m.matomoStats) {
                                     <div class="cb-ai-chat-raw-wrap">
                                         <div class="cb-ai-chat-raw-header">
-                                            <span class="cb-ai-chat-raw-title">Raw Matomo data</span>
+                                            <span class="cb-ai-chat-raw-title">{{ rawMatomoTitle }}</span>
                                             <button
                                                 type="button"
                                                 class="cb-ai-chat-raw-copy"
@@ -1296,10 +1298,10 @@
                                             </button>
                                         </div>
                                         @if (rawStatsRequests(m.matomoStats)) {
-                                            <div class="cb-ai-chat-raw-label">Matomo request(s)</div>
+                                            <div class="cb-ai-chat-raw-label">{{ matomoRequestsLabel }}</div>
                                             <pre class="cb-ai-chat-raw">{{ rawStatsRequests(m.matomoStats) }}</pre>
                                         }
-                                        <div class="cb-ai-chat-raw-label">Matomo response</div>
+                                        <div class="cb-ai-chat-raw-label">{{ matomoResponseLabel }}</div>
                                         <pre class="cb-ai-chat-raw">{{ rawStatsResponse(m.matomoStats) }}</pre>
                                     </div>
                                 }
@@ -1447,6 +1449,62 @@
                                     [ngTemplateOutletContext]="{ $implicit: m.history, scope: 'chat', kind: 'workflow' }"></ng-container>
                             </div>
                         }
+                        @if (m.role === 'assistant' && m.mailDraft) {
+                            <div class="cb-ai-mail">
+                            <div class="cb-ai-mail-row">
+                                <span class="cb-ai-mail-title">Senden an</span>
+                                <span class="cb-ai-mail-to" [title]="m.mailDraft.to">{{ m.mailDraft.to }}</span>
+                            </div>
+                            @if (!m.mailSent) {
+                                <div class="cb-ai-mail-subject-row">
+                                    <label class="cb-ai-mail-title" for="cb-ai-subject-input">Betreff</label>
+                                    <input
+                                        id="cb-ai-subject-input"
+                                        type="text"
+                                        class="cb-ai-mail-subject"
+                                        [(ngModel)]="m.mailDraft.subject"
+                                        [attr.aria-label]="'Betreff'"
+                                        placeholder="Betreff" />
+                                </div>
+                            } @else if (m.mailDraft.subject) {
+                                <div class="cb-ai-mail-subject-row">
+                                    <span class="cb-ai-mail-subject" [title]="m.mailDraft.subject">{{ m.mailDraft.subject }}</span>
+                                </div>
+                            }
+                                @if (!m.mailSent) {
+                                    <div class="cb-ai-mail-editor">
+                                        <span class="cb-ai-mail-editor-label">Nachricht bearbeiten</span>
+                                        <editor
+                                            [ngModel]="m.mailDraft.body ?? ''"
+                                            (ngModelChange)="onChatMailBodyChange(m, $event)"
+                                            [init]="mailEditorInit"></editor>
+                                    </div>
+                                    <div class="cb-ai-mail-row">
+                                        <button
+                                            type="button"
+                                            class="cb-ai-mail-send"
+                                            [disabled]="m.mailSending === true || m.mailSent === true"
+                                            (click)="sendChatMail(m)"
+                                            [attr.aria-label]="'Send the composed message by e-mail'">
+                                            <i [class]="m.mailSending ? 'pi pi-spin pi-spinner' : 'pi pi-send'" aria-hidden="true"></i>
+                                            {{ m.mailSending ? 'Senden…' : 'E-Mail senden' }}
+                                        </button>
+                                    </div>
+                                }
+                                @if (m.mailSent) {
+                                    <div class="cb-ai-mail-status cb-ai-mail-status--ok">
+                                        <i class="pi pi-check" aria-hidden="true"></i>
+                                        E-Mail gesendet.
+                                    </div>
+                                }
+                                @if (m.mailError) {
+                                    <div class="cb-ai-mail-status cb-ai-mail-status--err">
+                                        <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+                                        {{ m.mailError }}
+                                    </div>
+                                }
+                            </div>
+                        }
                         @if (m.options && m.options.length > 0) {
                             <div
                                 class="cb-ai-chat-options"
@@ -1488,7 +1546,7 @@
             }
             @if (chatLoading) {
                 <div class="cb-ai-chat-msg">
-                    <div class="cb-ai-chat-bubble cb-ai-chat-bubble--typing">Thinking…</div>
+                    <div class="cb-ai-chat-bubble cb-ai-chat-bubble--typing">{{ thinkingLabel }}</div>
                 </div>
             }
         </div>
@@ -1497,7 +1555,7 @@
                 pTextarea
                 rows="2"
                 class="cb-ai-chat-input"
-                placeholder="Ask about the form or give an instruction…"
+                [attr.placeholder]="chatInputPlaceholder"
                 title="Ctrl + Enter to send · Arrow Up/Down on the first/last line to browse past prompts"
                 [(ngModel)]="chatInput"
                 (keydown.control.enter)="sendChatMessage()"
@@ -1559,4 +1617,383 @@
                 [ngTemplateOutletContext]="{ $implicit: historyGraphData, scope: 'popup', kind: historyGraphKind }"></ng-container>
         </div>
     }
+</p-dialog>
+
+<!-- DEDICATED Matomo statistics DASHBOARD dialog (opened by the config-panel "Matomo statistics"
+     button). Shows ONLY the current form's data — never the chat, never other forms. Defaults to the
+     current month; the user can pick other periods or a custom date range. -->
+@if (dashboardVisible) {
+    <!-- The dashboard dialog is MOUNTED/UNMOUNTED via @if(dashboardVisible) with [visible]="true"
+         (instead of toggling PrimeNG's [visible] binding). The [visible] binding provably failed on the
+         second open in its embedded host (PrimeNG never re-showed the cached re-open → "works only once"),
+         whereas a fresh mount on every open reliably shows it each time. -->
+    <p-dialog
+        [visible]="true"
+        (visibleChange)="onDashboardVisibleChange($event)"
+        appendTo="body"
+        [modal]="true"
+        [draggable]="false"
+        [resizable]="false"
+        [maximizable]="false"
+        [closeOnEscape]="true"
+        [focusOnShow]="false"
+        [baseZIndex]="2147483400"
+        [style]="dashboardDialogStyle"
+        [maskStyleClass]="'cb-matomo-mask'"
+        [styleClass]="dashboardMaximized ? 'cb-matomo-dialog cb-matomo-dialog--max' : 'cb-matomo-dialog'">
+        <ng-template #header>
+            <div class="cb-matomo-dialog-head">
+                <div class="cb-matomo-brand">
+                    <img class="cb-matomo-brand-logo" [src]="codbiLogoUrl" alt="CodBi" />
+                    <span class="cb-matomo-brand-dot" aria-hidden="true"></span>
+                    <span class="cb-matomo-dialog-title">{{ mt('Matomo-Statistiken', 'Matomo Statistics', 'Statistiche Matomo', 'Matomo-statistieken') }}</span>
+                    @if (dashboardFormTitle) {
+                        <span class="cb-matomo-dialog-form">{{ dashboardFormTitle }}</span>
+                    }
+                </div>
+                <div class="cb-matomo-head-actions">
+                    <label class="cb-matomo-period-label" id="cb-matomo-period-label">{{ mt('Zeitraum', 'Period', 'Periodo', 'Periode') }}</label>
+                    <p-select
+                        id="cb-matomo-period"
+                        class="cb-matomo-period-select"
+                        styleClass="cb-matomo-period-select"
+                        panelStyleClass="cb-matomo-period-panel"
+                        appendTo="body"
+                        [options]="dashboardPeriodOptions"
+                        optionLabel="label"
+                        optionValue="value"
+                        [ngModel]="dashboardPeriod"
+                        (ngModelChange)="dashboardPeriod = $event; onDashboardPeriodChange()"
+                        [attr.aria-labelledby]="'cb-matomo-period-label'"></p-select>
+                    @if (dashboardPeriod === 'range') {
+                        <input
+                            type="date"
+                            class="cb-matomo-date"
+                            [ngModel]="dashboardDate"
+                            (ngModelChange)="dashboardDate = $event; onDashboardPeriodChange()"
+                            [attr.aria-label]="'Start date'" />
+                        <span class="cb-matomo-date-sep">–</span>
+                        <input
+                            type="date"
+                            class="cb-matomo-date"
+                            [ngModel]="dashboardDateTo"
+                            (ngModelChange)="dashboardDateTo = $event; onDashboardPeriodChange()"
+                            [attr.aria-label]="'End date'" />
+                    }
+                    <button
+                        type="button"
+                        class="cb-matomo-head-btn"
+                        (click)="reloadDashboard()"
+                        [disabled]="dashboardLoading"
+                        [title]="mt('Aktualisieren', 'Refresh', 'Aggiorna', 'Vernieuwen')">
+                        <i class="pi pi-refresh" aria-hidden="true"></i>
+                        <span>{{ mt('Aktualisieren', 'Refresh', 'Aggiorna', 'Vernieuwen') }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="cb-matomo-head-btn cb-matomo-head-btn--fields"
+                        (click)="focusDashboardFields()"
+                        [title]="mt('Feld-Analyse', 'Field analysis', 'Analisi campi', 'Veldanalyse')">
+                        <i class="pi pi-chart-pie" aria-hidden="true"></i>
+                        <span>{{ mt('Feld-Analyse', 'Field analysis', 'Analisi campi', 'Veldanalyse') }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="cb-matomo-head-btn cb-matomo-head-btn--max"
+                        (click)="toggleDashboardMaximized()"
+                        [attr.aria-label]="dashboardMaximized ? mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen') : mt('Maximieren', 'Maximize', 'Massimizza', 'Maximaliseren')"
+                        [title]="dashboardMaximized ? mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen') : mt('Maximieren', 'Maximize', 'Massimizza', 'Maximaliseren')">
+                        <i
+                            class="pi"
+                            [class.pi-window-maximize]="!dashboardMaximized"
+                            [class.pi-window-minimize]="dashboardMaximized"
+                            aria-hidden="true"></i>
+                        <span>{{ dashboardMaximized ? mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen') : mt('Maximieren', 'Maximize', 'Massimizza', 'Maximaliseren') }}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="cb-matomo-head-btn cb-matomo-head-btn--close"
+                        (click)="closeMatomoDashboard()"
+                        [title]="mt('Schließen', 'Close', 'Chiudi', 'Sluiten')"
+                        [attr.aria-label]="mt('Schließen', 'Close', 'Chiudi', 'Sluiten')">
+                        <i class="pi pi-times" aria-hidden="true"></i>
+                        <span>{{ mt('Schließen', 'Close', 'Chiudi', 'Sluiten') }}</span>
+                    </button>
+                </div>
+            </div>
+        </ng-template>
+
+        <div class="cb-matomo-body">
+            @if (dashboardLoading) {
+                <div class="cb-matomo-loading">
+                    <p-progressSpinner styleClass="cb-matomo-spinner" [strokeWidth]="'3'"></p-progressSpinner>
+                    <span>{{ mt('Statistiken werden geladen…', 'Loading statistics…', 'Caricamento statistiche…', 'Statistieken laden…') }}</span>
+                    <p-button
+                        [label]="mt('Abbrechen', 'Cancel', 'Annulla', 'Annuleren')"
+                        icon="pi pi-times"
+                        class="cb-matomo-abort-btn"
+                        severity="danger"
+                        styleClass="p-button-sm"
+                        (click)="abortDashboardLoad()"></p-button>
+                </div>
+            } @else if (dashboardData) {
+                <section class="cb-matomo-section">
+                    <div class="cb-matomo-section-head">
+                        <button
+                            type="button"
+                            class="cb-matomo-collapse"
+                            (click)="toggleDashboardPanel('kpis')"
+                            [attr.aria-expanded]="!dashboardPanelCollapsed('kpis')"
+                            [attr.aria-label]="dashboardPanelCollapsed('kpis') ? mt('Kennzahlen einblenden', 'Show key figures', 'Mostra indicatori', 'Toon kerncijfers') : mt('Kennzahlen ausblenden', 'Hide key figures', 'Nascondi indicatori', 'Verberg kerncijfers')">
+                            <i
+                                class="pi"
+                                [class.pi-chevron-down]="!dashboardPanelCollapsed('kpis')"
+                                [class.pi-chevron-right]="dashboardPanelCollapsed('kpis')"
+                                aria-hidden="true"></i>
+                            <span>{{ mt('Kennzahlen', 'Key figures', 'Indicatori', 'Kerncijfers') }}</span>
+                        </button>
+                    </div>
+                    @if (!dashboardPanelCollapsed('kpis')) {
+                        <div class="cb-matomo-kpis">
+                            <div class="cb-matomo-kpi cb-matomo-kpi--animate">
+                                <div class="cb-matomo-kpi-label">{{ mt('Seitenaufrufe gesamt', 'Total page views', 'Visualizzazioni totali', 'Totaal paginaweergaven') }}</div>
+                                <div class="cb-matomo-kpi-value">{{ fmtNumber(dashboardTotalHits) }}</div>
+                            </div>
+                            <div class="cb-matomo-kpi cb-matomo-kpi--animate">
+                                <div class="cb-matomo-kpi-label">{{ mt('Eindeutige Besucher', 'Unique visitors', 'Visitatori unici', 'Unieke bezoekers') }}</div>
+                                <div class="cb-matomo-kpi-value">{{ fmtNumber(dashboardTotalVisits) }}</div>
+                            </div>
+                            <div class="cb-matomo-kpi cb-matomo-kpi--animate">
+                                <div class="cb-matomo-kpi-label">{{ mt('Erfolgsrate', 'Success rate', 'Tasso di successo', 'Succespercentage') }}</div>
+                                <div class="cb-matomo-kpi-value">{{ fmtNumber(dashboardSuccessRate, 1) }}%</div>
+                            </div>
+                            <div class="cb-matomo-kpi cb-matomo-kpi--animate">
+                                <div class="cb-matomo-kpi-label">{{ mt('Ø Ladezeit', 'Avg. load time', 'Tempo di caricamento medio', 'Gem. laadtijd') }}</div>
+                                <div class="cb-matomo-kpi-value">{{ fmtNumber(dashboardAvgLoadSeconds, 1) }} s</div>
+                            </div>
+                        </div>
+                    }
+                </section>
+
+                <section class="cb-matomo-section">
+                    <div class="cb-matomo-section-head">
+                        <button
+                            type="button"
+                            class="cb-matomo-collapse"
+                            (click)="toggleDashboardPanel('charts')"
+                            [attr.aria-expanded]="!dashboardPanelCollapsed('charts')"
+                            [attr.aria-label]="dashboardPanelCollapsed('charts') ? mt('Diagramme einblenden', 'Show charts', 'Mostra grafici', 'Toon grafieken') : mt('Diagramme ausblenden', 'Hide charts', 'Nascondi grafici', 'Verberg grafieken')">
+                            <i
+                                class="pi"
+                                [class.pi-chevron-down]="!dashboardPanelCollapsed('charts')"
+                                [class.pi-chevron-right]="dashboardPanelCollapsed('charts')"
+                                aria-hidden="true"></i>
+                            <span>{{ mt('Diagramme', 'Charts', 'Grafici', 'Grafieken') }}</span>
+                        </button>
+                    </div>
+                    @if (!dashboardPanelCollapsed('charts')) {
+                        <div class="cb-matomo-charts">
+                            <div class="cb-matomo-panel cb-matomo-panel--wide">
+                                <div class="cb-matomo-panel-head">
+                                    <span class="cb-matomo-panel-title">{{ mt('Seitenaufrufe & Besucher pro Tag', 'Page views & visitors per day', 'Visualizzazioni e visitatori al giorno', 'Paginaweergaven en bezoekers per dag') }}</span>
+                                    <span class="cb-matomo-period-badge">{{ dashboardPeriodLabel }}</span>
+                                    <button
+                                        type="button"
+                                        class="cb-matomo-max"
+                                        (click)="openDashboardGraph('trend')"
+                                        [title]="mt('Diagramm maximieren', 'Maximize chart', 'Massimizza grafico', 'Grafiek maximaliseren')"
+                                        [attr.aria-label]="mt('Diagramm maximieren', 'Maximize chart', 'Massimizza grafico', 'Grafiek maximaliseren')">
+                                        <i class="pi pi-window-maximize" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                                <div class="cb-matomo-chart-wrap cb-matomo-chart-wrap--trend">
+                                    @if (dashboardTrendChartId) {
+                                        <canvas [id]="dashboardTrendChartId" class="cb-matomo-canvas" aria-label="Page views over time"></canvas>
+                                    } @else {
+                                        <p class="cb-matomo-empty">{{ mt('Keine täglichen Aufrufe im gewählten Zeitraum.', 'No daily views in the selected period.', 'Nessuna visualizzazione giornaliera nel periodo selezionato.', 'Geen dagelijkse weergaven in de geselecteerde periode.') }}</p>
+                                    }
+                                </div>
+                            </div>
+                            <div class="cb-matomo-panel">
+                                <div class="cb-matomo-panel-head">
+                                    <span class="cb-matomo-panel-title">{{ mt('Meistgenutzte Felder', 'Most used fields', 'Campi più usati', 'Meest gebruikte velden') }}</span>
+                                    <button
+                                        type="button"
+                                        class="cb-matomo-max"
+                                        (click)="openDashboardGraph('fields')"
+                                        [title]="mt('Diagramm maximieren', 'Maximize chart', 'Massimizza grafico', 'Grafiek maximaliseren')"
+                                        [attr.aria-label]="mt('Diagramm maximieren', 'Maximize chart', 'Massimizza grafico', 'Grafiek maximaliseren')">
+                                        <i class="pi pi-window-maximize" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                                <div class="cb-matomo-chart-wrap cb-matomo-chart-wrap--fields">
+                                    @if (dashboardFieldsChartId) {
+                                        <canvas [id]="dashboardFieldsChartId" class="cb-matomo-canvas" aria-label="Field usage"></canvas>
+                                    } @else {
+                                        <p class="cb-matomo-empty">{{ mt('Keine Felddaten verfügbar.', 'No field data available.', 'Nessun dato sui campi disponibile.', 'Geen veldgegevens beschikbaar.') }}</p>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </section>
+
+                <section id="cb-matomo-field-analysis" class="cb-matomo-fieldanalysis cb-matomo-section">
+                    <div class="cb-matomo-section-head">
+                        <button
+                            type="button"
+                            class="cb-matomo-collapse"
+                            (click)="toggleDashboardPanel('fields')"
+                            [attr.aria-expanded]="!dashboardPanelCollapsed('fields')"
+                            [attr.aria-label]="dashboardPanelCollapsed('fields') ? mt('Feld-Analyse einblenden', 'Show field analysis', 'Mostra analisi campi', 'Toon veldanalyse') : mt('Feld-Analyse ausblenden', 'Hide field analysis', 'Nascondi analisi campi', 'Verberg veldanalyse')">
+                            <i
+                                class="pi"
+                                [class.pi-chevron-down]="!dashboardPanelCollapsed('fields')"
+                                [class.pi-chevron-right]="dashboardPanelCollapsed('fields')"
+                                aria-hidden="true"></i>
+                            <span>{{ mt('Feld-Analyse', 'Field analysis', 'Analisi campi', 'Veldanalyse') }}</span>
+                        </button>
+                    </div>
+                    @if (!dashboardPanelCollapsed('fields')) {
+                        <div class="cb-matomo-fieldanalysis-body">
+                            <div class="cb-matomo-panel">
+                                <div class="cb-matomo-panel-head">
+                                    <span class="cb-matomo-panel-title">{{ mt('Verweildauer je Feld (Ø)', 'Dwell time per field (avg.)', 'Tempo per campo (media)', 'Verblijftijd per veld (gem.)') }}</span>
+                                    <button
+                                        type="button"
+                                        class="cb-matomo-max"
+                                        (click)="openDashboardGraph('timings')"
+                                        [title]="mt('Diagramm maximieren', 'Maximize chart', 'Massimizza grafico', 'Grafiek maximaliseren')"
+                                        [attr.aria-label]="mt('Diagramm maximieren', 'Maximize chart', 'Massimizza grafico', 'Grafiek maximaliseren')">
+                                        <i class="pi pi-window-maximize" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                                <div class="cb-matomo-chart-wrap cb-matomo-chart-wrap--timings">
+                                    @if (dashboardTimingsChartId) {
+                                        <canvas [id]="dashboardTimingsChartId" class="cb-matomo-canvas" aria-label="Field timings"></canvas>
+                                    } @else {
+                                        <p class="cb-matomo-empty">{{ mt('Keine Zeitdaten verfügbar.', 'No timing data available.', 'Nessun dato sui tempi disponibile.', 'Geen tijdgegevens beschikbaar.') }}</p>
+                                    }
+                                </div>
+                            </div>
+                            <div class="cb-matomo-panel">
+                                <div class="cb-matomo-panel-head">
+                                    <span class="cb-matomo-panel-title">{{ mt('Häufig korrigierte Felder', 'Frequently corrected fields', 'Campi spesso corretti', 'Vaak gecorrigeerde velden') }}</span>
+                                    <button
+                                        type="button"
+                                        class="cb-matomo-max"
+                                        (click)="openDashboardCorrections()"
+                                        [title]="mt('Anzeige maximieren', 'Maximize list', 'Massimizza elenco', 'Lijst maximaliseren')"
+                                        [attr.aria-label]="mt('Anzeige maximieren', 'Maximize list', 'Massimizza elenco', 'Lijst maximaliseren')">
+                                        <i class="pi pi-window-maximize" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                                <div class="cb-matomo-list">
+                                    @for (row of dashboardCorrectionsRows(); track $index) {
+                                        <div class="cb-matomo-list-row">
+                                            <span class="cb-matomo-list-name">{{ row['label'] ?? row['name'] ?? '?' }}</span>
+                                            <span class="cb-matomo-list-bar">
+                                                <span class="cb-matomo-list-bar-fill" [style.width.%]="correctionWidth($index)"></span>
+                                            </span>
+                                            <span class="cb-matomo-list-count">{{ fmtNumber(dashboardCorrectionCount(row)) }}</span>
+                                        </div>
+                                    } @empty {
+                                        <p class="cb-matomo-empty">{{ mt('Keine Korrekturen erfasst.', 'No corrections recorded.', 'Nessuna correzione registrata.', 'Geen correcties geregistreerd.') }}</p>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </section>
+            } @else if (dashboardAborted) {
+                <div class="cb-matomo-error">
+                    <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+                    <p>{{ mt('Der Abruf wurde abgebrochen. Bereits geladene Daten bleiben erhalten und werden beim erneuten Öffnen nicht erneut abgefragt. Offene Abfragen können Sie hier fortsetzen.', 'The request was cancelled. Already loaded data is kept and is not queried again on the next open. You can resume pending requests here.', 'La richiesta è stata annullata. I dati già caricati vengono mantenuti e non vengono richiesti di nuovo alla prossima apertura. È possibile riprendere le richieste in sospeso qui.', 'Het verzoek is geannuleerd. Reeds geladen gegevens blijven behouden en worden bij de volgende opening niet opnieuw opgevraagd. Openstaande verzoeken kunt u hier hervatten.') }}</p>
+                    <p-button
+                        [label]="mt('Laden fortsetzen', 'Resume loading', 'Riprendi caricamento', 'Laden hervatten')"
+                        icon="pi pi-refresh"
+                        class="cb-matomo-abort-btn"
+                        styleClass="p-button-sm"
+                        (click)="resumeDashboardLoad()"></p-button>
+                </div>
+            } @else {
+                <div class="cb-matomo-error">
+                    <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+                    <p>{{ mt('Die Statistiken des aktuellen Formulars konnten nicht geladen werden.', 'The statistics of the current form could not be loaded.', 'Impossibile caricare le statistiche del modulo corrente.', 'De statistieken van het huidige formulier konden niet worden geladen.') }}</p>
+                </div>
+            }
+            </div>
+        </p-dialog>
+}
+
+<!-- Full-screen maximized dashboard chart popup. Deliberately a PLAIN DOM overlay (@if-controlled),
+     NOT a PrimeNG <p-dialog>: the previous p-dialog approach raced PrimeNG's [visible]/onShow
+     lifecycle — clicking the maximize button set dashboardGraphVisible=true but PrimeNG immediately
+     emitted visibleChange(false) (and onShow never fired), so the popup never stayed open
+     ("works only once" / "shows nothing at all"). A plain @if overlay + explicit chart creation is
+     deterministic and can be maximized/restored an unlimited number of times. The visibleChange/
+     onShow handlers are therefore no longer wired for this overlay. -->
+@if (dashboardGraphVisible) {
+    <div class="cb-matomo-graph-overlay">
+        <div class="cb-matomo-graph-head">
+            <span class="cb-matomo-graph-title">{{ dashboardGraphMaximized ? dashboardGraphTitle : '' }}</span>
+            <button
+                type="button"
+                class="cb-matomo-graph-restore"
+                (click)="closeDashboardGraph()"
+                [title]="mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen')"
+                [attr.aria-label]="mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen')">
+                <i class="pi pi-window-minimize" aria-hidden="true"></i>
+                <span>{{ mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen') }}</span>
+            </button>
+        </div>
+        <div id="cb-matomo-graph-body" class="cb-matomo-graph-body"></div>
+    </div>
+}
+
+<!-- Full-screen popup of the "Häufig korrigierte Felder" list (opened via its panel's maximize
+     button). Styled like the maximized chart popup but shows the plain list, since this panel has
+     no chart canvas of its own. -->
+<p-dialog
+    [visible]="dashboardCorrectionsMaximized"
+    (visibleChange)="onDashboardCorrectionsVisibleChange($event)"
+    [modal]="true"
+    [draggable]="false"
+    [resizable]="false"
+    [maximizable]="false"
+    [closeOnEscape]="true"
+    [focusOnShow]="false"
+    [baseZIndex]="2147483705"
+    maskStyleClass="cb-matomo-graph-mask"
+    styleClass="cb-matomo-graph-dialog"
+    [style]="{ width: '100vw', height: '100vh', maxWidth: '100vw', borderRadius: '0' }">
+    <ng-template #header>
+        <div class="cb-matomo-graph-head">
+            <span class="cb-matomo-graph-title">{{ mt('Häufig korrigierte Felder', 'Frequently corrected fields', 'Campi spesso corretti', 'Vaak gecorrigeerde velden') }}</span>
+            <button
+                type="button"
+                class="cb-matomo-graph-restore"
+                (click)="closeDashboardCorrections()"
+                [title]="mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen')"
+                [attr.aria-label]="mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen')">
+                <i class="pi pi-window-minimize" aria-hidden="true"></i>
+                <span>{{ mt('Wiederherstellen', 'Restore', 'Ripristina', 'Herstellen') }}</span>
+            </button>
+        </div>
+    </ng-template>
+    <div class="cb-matomo-graph-body cb-matomo-graph-body--list">
+        <div class="cb-matomo-list">
+            @for (row of dashboardCorrectionsRows(); track $index) {
+                <div class="cb-matomo-list-row">
+                    <span class="cb-matomo-list-name">{{ row['label'] ?? row['name'] ?? '?' }}</span>
+                    <span class="cb-matomo-list-bar">
+                        <span class="cb-matomo-list-bar-fill" [style.width.%]="correctionWidth($index)"></span>
+                    </span>
+                    <span class="cb-matomo-list-count">{{ fmtNumber(dashboardCorrectionCount(row)) }}</span>
+                </div>
+            } @empty {
+                <p class="cb-matomo-empty">Keine Korrekturen erfasst.</p>
+            }
+        </div>
+    </div>
 </p-dialog>

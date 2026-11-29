@@ -57,6 +57,17 @@ export function registerCustomFormProperties(): void {
     // elements" marker switch only; do NOT duplicate it after the preview switch.
     showCompanion: false,
   });
+  // "Disable loader": when ON, the CodBi loading animation is disabled for ALL CodBi elements of
+  // the published form. Defaults to OFF and overrides the plugin-level `DISABLE_LOADER` property
+  // (a per-element `data-cb-LOADER="none"` takes precedence over this form-level switch).
+  registerCustomFormProperty({
+    editor: CodbiSwitchEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.disable_loader"],
+    label: i18n("designer.property.disable_loader"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
   // Configuration template
   registerCustomFormProperty({
     editor: "SelectEditor",

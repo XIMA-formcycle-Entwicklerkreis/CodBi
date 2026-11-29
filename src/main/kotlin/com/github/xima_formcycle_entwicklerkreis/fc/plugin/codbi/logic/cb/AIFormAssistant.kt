@@ -119,6 +119,27 @@ class AIFormAssistant : IPluginServletAction {
         ?.trim()
         ?.takeIf { it.isNotBlank() }
         ?.let { AI.matomoApiKey = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_SiteID")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoSiteId = it }
+    // Per-field Matomo badge severity thresholds (CSV of ascending numbers).
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Usage")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoFieldThresholdsUsage = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Dwell")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoFieldThresholdsDwell = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Corrections")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoFieldThresholdsCorrections = it }
     // LDAP request url(s) of this installation — the CodBi LDAP functionalities fall back to them
     // when their own URL parameter is empty, so the assistant must know whether they exist (see
     // AICodBiAssistant.buildLdapConfigBlock).

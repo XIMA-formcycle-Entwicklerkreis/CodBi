@@ -172,8 +172,15 @@ object WorkflowLaneMaterializer {
    * `2` = form-ELEMENT references (upload fields, xpath targets, `[%field%]` placeholders) are
    * re-pointed at the mirrored copies (see [remapElementReferences]). Lanes materialized before
    * that kept naming SOURCE elements, which does not exist in the reflecting form.
+   *
+   * `3` = the reference map is also derived from the Mirror WIDGET configuration
+   * ([MirrorFormAccess.mirroredElementReferenceMap]), so the namespaced runtime names are known
+   * even when the reflecting form never materialized its copies, and for elements that are
+   * themselves mirrored in the source form (`[%field%]` -> `[%mir1_field%]` ->
+   * `[%mir2_mir1_field%]`). Lanes materialized before that kept the SOURCE name, which the
+   * reflecting form never submits — the placeholder resolved to an EMPTY string at execution time.
    */
-  internal const val PARAM_REMAP_SCHEMA = 2
+  internal const val PARAM_REMAP_SCHEMA = 3
 
   /**
    * Content-based revision of [source]'s node tree (depth-first: type, name, params of every node).

@@ -211,6 +211,9 @@ Set the `Active_AI` plugin property to a comma-separated list of modules:
 | `LDAP_URL` | LDAP server URL for form features |
 | `LDAP_URL_BACKEND` | LDAP backend URL |
 | `Matomo_SiteID` / `Matomo_URL` | Matomo analytics tracking |
+| `AI_FormAssistant_Matomo_FieldThresholds_Usage` | CSV of numbers for the **usage** ("most used fields") badge. Unlike the other two, **higher usage is better**: green when the count is above the highest number, yellow between the second and the highest, red below the second (and a larger red below the lowest). The numbers are sorted descending automatically, so order does not matter (default `30,15,5`) |
+| `AI_FormAssistant_Matomo_FieldThresholds_Dwell` | CSV of ascending numbers (default `10,20,30`) for the **dwell time** (seconds, "Verweildauer") badge number, same banding |
+| `AI_FormAssistant_Matomo_FieldThresholds_Corrections` | CSV of ascending numbers (default `1,3,10`) for the **corrections** badge number, same banding |
 | `wgtMirror_WatcherIntervalSeconds` | Interval (seconds, default `30`, clamped to `5`…`3600`) of the Mirror auto-sync watcher that re-materializes changed source workflow paths into their reflecting forms. The first pass runs after the same delay; read at plugin startup |
 | `APIDoc_UsersAllowedToSYNC` | Users allowed to sync the API-Documentation Manager |
 | `AI_Log_SensitiveElements` | CSV of elements that are considered **sensitive** and must be verified by the editor in the AI change log (always-on red border + a per-node verification checkbox; the log also opens automatically after an inference that used one of them). May name CodBi elements (`HTML.CSS`, `OpenPLZ.Autocomplete`), **FORMCYCLE widgets** (`XTextField`, `XTextArea`) and **workflow nodes / triggers** (`FC_EMAIL`, `FC_SQL_STATEMENT`). Re-read on every log load, so changes take effect the next time the log is opened |

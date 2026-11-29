@@ -185,6 +185,28 @@ class XMirror : IXItemWidget, IXItemAppendable {
       renderInvalidReferenceHint(container, renderCtx, status, elementName.orEmpty(), locale)
       return
     }
+    // The optional DESIGNER-ONLY CSS now lives on the SOURCE element (edited in its CodBi config
+    // panel), not on this widget — entering it once styles every Mirror that reflects the element.
+    // `renderItemPreview` runs ONLY inside the designer canvas — the published form is rendered by
+    // `renderItem` — so a <style> emitted here never reaches the published form and is inherently
+    // "designer-only". The rules apply inside the designer's own <form>, which carries BOTH
+    // `xm-form` and `xm-context-designer`; authors may scope to `form.xm-form.xm-context-designer`
+    // explicitly. Read the source element's raw persist JSON (which holds its `properties` bag,
+    // including the `designer.element.property.designer_css` value), decode it and inject it.
+    val designerCss =
+        MirrorFormAccess.findElementJson(
+                MirrorFormAccess.systemContext(), formRef, elementRef, formName, elementKey)
+            ?.getJSONObject("properties")
+            ?.getString(Constants.DESIGNER_ELEMENT_PROPERTY_DESIGNER_CSS)
+    if (!designerCss.isNullOrBlank()) {
+      // The stored value is the CodBi CSS editor's PERSISTED form, not real CSS: for
+      // `cssKind:"stylesheet"` `encodeCssValue` (CssValueCodec.ts) stores `{`/`}` as the
+      // angle-bracket
+      // dialect `<`/`>` and prefixes a `^` CSV-escape whenever the value contains a comma. Decode
+      // it
+      // back into real CSS before it is injected into the <style>.
+      container.appendChild(RawStyle(decodeDesignerCss(designerCss)))
+    }
     val wrapper = Div()
     val customClasses = renderData.cssClassesCustom
     wrapper.setCSSClass(
@@ -504,6 +526,22 @@ class XMirror : IXItemWidget, IXItemAppendable {
     override fun write(): String = markup
   }
 
+  /**
+   * A gagawa node whose [write] emits a `<style type="text/css">` element containing [css]
+   * verbatim.
+   *
+   * Used to inject the DESIGNER-ONLY stylesheet into the designer canvas from [renderItemPreview].
+   * The CSS is read from the MIRRORED SOURCE element's `designer.element.property.designer_css`
+   * property (entered once in the source element's CodBi config panel; every Mirror reflecting it
+   * applies it here). Any `</` sequence inside the CSS is escaped to `<\/` so a stray
+   * selector/string can never close the `<style>` block early.
+   */
+  private class RawStyle(css: String) : Node("style") {
+    private val markup: String = "<style type=\"text/css\">${css.replace("</", "<\\/")}</style>"
+
+    override fun write(): String = markup
+  }
+
   private companion object {
     /**
      * The Mirror widget icon: a perspective mirror frame (its left side nearer to the observer)
@@ -534,6 +572,51 @@ class XMirror : IXItemWidget, IXItemAppendable {
             // Near (left) frame edge drawn LAST so it sits ON TOP of the arrow.
             "<path d='M17 11 L17 37' fill='none' stroke='#2563eb' stroke-width='2.6' " +
             "stroke-linecap='round' stroke-linejoin='round'/></svg>"
+
+    /**
+     * Decodes the persisted `DESIGNER_ELEMENT_PROPERTY_DESIGNER_CSS` value (read from the mirrored
+     * source element) back into real CSS before it is injected into the designer canvas.
+     *
+     * The value is written by the CodBi CSS editor's `encodeCssValue` (`CssValueCodec.ts`) for
+     * `cssKind:"stylesheet"`, which:
+     * 1. stores real braces `{`/`}` as the angle-bracket dialect `<`/`>` (so the value survives the
+     *    `HTML.CSS` attribute processing), and
+     * 2. prefixes the value with a `^` CSV-escape whenever it contains a comma.
+     *
+     * This reverses both steps — mirroring the editor's `decodeCssValue` + `dialectToBraces`: strip
+     * the leading `^`, undo the `°{`/`°}` escaped-brace protection, and convert the angle-bracket
+     * dialect to real braces. The `<`/`>` conversion only happens when every `>` is a closable
+     * brace (i.e. every `>` has a preceding unmatched `<`); an unmatched `>` is a CSS child
+     * combinator (`A > B { ... }`) and the text is left unchanged so a selector is never mangled.
+     */
+    private fun decodeDesignerCss(stored: String): String {
+      val dePrefixed = if (stored.startsWith(CSS_ESCAPE_PREFIX)) stored.substring(1) else stored
+      val deProtected = dePrefixed.replace(CSS_ESCAPED_OPEN, "{").replace(CSS_ESCAPED_CLOSE, "}")
+      if (!deProtected.contains(CSS_DIALECT_OPEN) && !deProtected.contains(CSS_DIALECT_CLOSE)) {
+        return deProtected
+      }
+      var depth = 0
+      val open = CSS_DIALECT_OPEN.single()
+      val close = CSS_DIALECT_CLOSE.single()
+      for (c in deProtected) {
+        if (c == open) {
+          depth += 1
+        } else if (c == close) {
+          if (depth == 0) return deProtected // unmatched `>`: a child combinator, leave untouched
+          depth -= 1
+        }
+      }
+      return deProtected.replace(CSS_DIALECT_OPEN, "{").replace(CSS_DIALECT_CLOSE, "}")
+    }
+
+    /** The CSV-escape prefix `encodeCssValue` adds to values containing a comma. */
+    private const val CSS_ESCAPE_PREFIX = "^"
+    /** The `°{` / `°}` protection the runtime applies to escaped braces (see `decodeCssValue`). */
+    private const val CSS_ESCAPED_OPEN = "°{"
+    private const val CSS_ESCAPED_CLOSE = "°}"
+    /** The angle-bracket brace dialect `encodeCssValue` stores `{`/`}` in for stylesheets. */
+    private const val CSS_DIALECT_OPEN = "<"
+    private const val CSS_DIALECT_CLOSE = ">"
   }
 
   /** Human-readable label shown for this widget in the designer's element list. */

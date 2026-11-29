@@ -3,6 +3,8 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.CodbiConfigTemplate
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_CONFIG_TEMPLATE
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_CONFIG_TEMPLATE_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_DISABLE_LOADER
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_DISABLE_LOADER_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS
@@ -52,6 +54,15 @@ internal class CodbiFormProperties(private val properties: XFormProperties) {
     get(): Boolean =
         booleanProperty(
             DESIGNER_PROPERTY_PREVIEW_ELEMENTS, DESIGNER_PROPERTY_PREVIEW_ELEMENTS_DEFAULT)
+
+  /**
+   * Whether the CodBi loading animation is disabled for ALL CodBi elements of the form (the
+   * "disable loader" switch in the CodBi form panel). This overrides the plugin-level
+   * `DISABLE_LOADER` property but is itself overridden by a per-element `data-cb-LOADER="none"`.
+   */
+  val disableLoader
+    get(): Boolean =
+        booleanProperty(DESIGNER_PROPERTY_DISABLE_LOADER, DESIGNER_PROPERTY_DISABLE_LOADER_DEFAULT)
 
   /** The configuration template for the code library, if any. */
   val configTemplate

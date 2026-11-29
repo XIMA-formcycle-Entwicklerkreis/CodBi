@@ -2191,6 +2191,303 @@ cb-ai-assistant {
     }
 }
 
+/* The composed e-mail draft shown inside an assistant bubble (after the text). One row that keeps
+   the whole statement visible: "Senden an <address> <subject> [button]". The whole block has a 1em
+   margin to the bubble's border. */
+.cb-ai-mail {
+    margin: 1em 0;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* Single line: label + darkorange address + bold subject + the send button 1em after the subject. */
+.cb-ai-mail-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4em;
+    line-height: 1.5;
+}
+
+/* Full-width subject block: the "Betreff" label on top and the input/span taking the whole
+   remaining width of the bubble so the subject can be edited comfortably. */
+.cb-ai-mail-subject-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.3em;
+    margin: 0.5em 0;
+    width: 100%;
+    box-sizing: border-box;
+
+    .cb-ai-mail-title {
+        display: block;
+    }
+}
+
+.cb-ai-mail-title {
+    font-weight: 600;
+    color: #475569;
+    text-transform: uppercase;
+    font-size: 0.72em;
+    letter-spacing: 0.04em;
+}
+
+/* The recipient address — darkorange, delimited from the surrounding text by a normal space. */
+.cb-ai-mail-to {
+    color: #ff8a3d;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+/* The e-mail subject — bold, directly after the address. When editing is active it becomes an inline
+   text input so the user can change the subject the assistant generated before sending. */
+.cb-ai-mail-subject {
+    font-weight: 700;
+    color: #0f172a;
+    overflow-wrap: anywhere;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+
+    &[type="text"] {
+        font-weight: 600;
+        width: 100%;
+        min-width: 0;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        background: #ffffff;
+        color: #0f172a;
+        padding: 0.35em 0.5em;
+        font-size: inherit;
+        font-family: inherit;
+        line-height: 1.4;
+
+        &:focus {
+            outline: none;
+            border-color: #ff8a3d;
+            box-shadow: 0 0 0 2px rgba(255, 138, 61, 0.25);
+        }
+
+        &::placeholder {
+            color: #94a3b8;
+        }
+    }
+}
+
+/* Send button: darkorange border, round rectangle. The label height matches the leading icon and it
+   animates on hover (fill + lift) and on click (press). */
+.cb-ai-mail-send {
+    margin-top: 1em;
+    margin-left: 1em;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
+    padding: 0.35em 1em;
+    border: 2px solid #ff8a3d;
+    border-radius: 999px;
+    background: transparent;
+    color: #c2410c;
+    font-size: 0.85em;
+    font-weight: 600;
+    font-family: inherit;
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+        background 0.18s ease,
+        color 0.18s ease,
+        transform 0.12s ease,
+        box-shadow 0.18s ease;
+
+    /* Make the icon the same height as the label so they visually align. */
+    .pi {
+        font-size: 1em;
+        line-height: 1;
+    }
+
+    &:hover:not(:disabled) {
+        background: #ff8a3d;
+        color: #ffffff;
+        box-shadow: 0 2px 8px rgba(255, 138, 61, 0.4);
+        transform: translateY(-1px);
+    }
+
+    &:active:not(:disabled) {
+        transform: translateY(0) scale(0.97);
+    }
+
+    &:disabled {
+        opacity: 0.55;
+        cursor: default;
+    }
+}
+
+.cb-ai-mail-status {
+    margin-top: 0.4em;
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    font-size: 0.82em;
+
+    &--ok {
+        color: #16a34a;
+    }
+
+    &--err {
+        color: #dc2626;
+    }
+}
+
+/* The rich (TinyMCE) editor used to review/edit the composed mail body inside a chat bubble. Sits
+   below the "Senden an <adresse> <betreff>" row and above the send button. Dark themed so it blends
+   with the assistant bubble; the inner editor area keeps the fonts/colors readable and the whole
+   block scrolls with max-height instead of pushing the bubble open forever. */
+.cb-ai-mail-editor {
+    margin: 0.6em 0 0.2em;
+    width: 100%;
+    box-sizing: border-box;
+
+    .cb-ai-mail-editor-label {
+        display: block;
+        font-weight: 600;
+        color: #475569;
+        text-transform: uppercase;
+        font-size: 0.72em;
+        letter-spacing: 0.04em;
+        margin-bottom: 0.3em;
+    }
+
+    .tox {
+        border-radius: 8px;
+        border: 1px solid #334155;
+        background: #f8fafc;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.15), 0 4px 12px rgba(15, 23, 42, 0.10);
+    }
+
+    .tox .tox-toolbar,
+    .tox .tox-toolbar__primary {
+        background: transparent;
+        border-bottom: 1px solid #334155;
+    }
+
+    .tox .tox-toolbar__group {
+        border-color: #334155;
+    }
+
+    /* Dark, clearly-ENABLED toolbar icons (not light/grey) so every control — including TinyMCE's
+       aria-disabled undo/redo/outdent — reads as a black, active button on the light toolbar. The
+       normal icon colour is forced dark (#222f3e) with !important so TinyMCE's own styles cannot
+       wash it out; hover/enabled states tint it green to signal interactivity. */
+    .tox .tox-tbtn,
+    .tox .tox-mbtn {
+        color: #222f3e !important;
+    }
+
+    .tox .tox-tbtn[disabled],
+    .tox .tox-tbtn[aria-disabled="true"],
+    .tox .tox-mbtn[disabled],
+    .tox .tox-mbtn[aria-disabled="true"] {
+        color: #222f3e !important;
+        opacity: 0.85;
+    }
+
+    .tox .tox-tbtn[disabled] svg,
+    .tox .tox-tbtn[aria-disabled="true"] svg,
+    .tox .tox-mbtn[disabled] svg,
+    .tox .tox-mbtn[aria-disabled="true"] svg {
+        fill: #222f3e !important;
+        opacity: 0.85;
+    }
+
+    .tox .tox-tbtn:hover,
+    .tox .tox-tbtn:focus,
+    .tox .tox-mbtn:hover,
+    .tox .tox-mbtn:focus {
+        background: rgba(57, 208, 136, 0.18);
+        color: #065f46 !important;
+    }
+
+    .tox .tox-tbtn--enabled {
+        background: rgba(57, 208, 136, 0.22);
+        color: #065f46 !important;
+    }
+
+    .tox .tox-tbtn svg,
+    .tox .tox-mbtn svg {
+        fill: #222f3e !important;
+    }
+
+    .tox .tox-tbtn:hover svg,
+    .tox .tox-mbtn:hover svg,
+    .tox .tox-tbtn--enabled svg {
+        fill: #065f46 !important;
+    }
+
+    /* TinyMCE fades format buttons (bold/italic/underline/forecolor …) with .tox-tbtn--disabled when
+       no matching selection makes them currently applicable — e.g. bold at the very start of a short
+       document. That opacity 0.5 makes them look broken even though they click and work fine. Keep
+       them visible/active so every toolbar control reads as enabled. */
+    .tox .tox-tbtn--disabled,
+    .tox .tox-tbtn[disabled]:not([aria-disabled="true"]) {
+        opacity: 1;
+        cursor: pointer;
+    }
+
+    .tox .tox-tbtn--disabled svg {
+        opacity: 1;
+    }
+
+    .tox .tox-tbtn--disabled:hover,
+    .tox .tox-tbtn--disabled:focus {
+        background: rgba(57, 208, 136, 0.18);
+        color: #065f46 !important;
+    }
+
+    .tox .tox-tbtn--disabled:hover svg {
+        fill: #065f46 !important;
+    }
+
+    /* The editable area: light paper (white) for a familiar mail-editing surface with a dark
+       toolbar, matching the Manager dialog's TinyMCE while looking native inside the bubble. */
+    .tox .tox-edit-area {
+        background: #ffffff;
+        border-top: 1px solid #e2e8f0;
+    }
+
+    .tox .tox-edit-area__iframe,
+    .tox .tox-edit-area iframe {
+        background: #ffffff;
+    }
+
+    .tox-tinymce {
+        max-height: 430px;
+        overflow: auto;
+    }
+}
+
+/* TinyMCE renders its popups/menus (#tinymce-popups) and modal dialogs (.tox-dialog-wrap, appended
+   to <body>) outside the Angular component subtree. The chat dialog is pinned at a very high
+   z-index (2147483000 !important) so the default TinyMCE aux z-index would place these popups
+   underneath it and they would appear not to open. Raise the aux surface above the chat dialog. */
+#tinymce-popups {
+    z-index: 2147484000 !important;
+    position: fixed;
+}
+
+.tox.tox-tinymce-aux,
+.tox .tox-dialog-wrap {
+    z-index: 2147484000 !important;
+}
+
+/* Maximized (fullscreen) mode: TinyMCE pins the editor to the viewport with .tox-fullscreen at its
+   default z-index, which sits below the chat dialog. Raise it above the dialog so the maximize
+   button makes the editor span the whole screen instead of appearing stuck behind the bubble. */
+.tox.tox-fullscreen {
+    z-index: 2147484000 !important;
+}
+
 /* Quick-reply options below a chat bubble that offers choices. Rendered as selectable chips inside
    the bubble column (same width as the bubble); once an option was picked the whole group dims. A
    bubble offering more than 10 options shows a filter field above the chips (see
@@ -4331,4 +4628,939 @@ body.cb-dialog-transparent .p-dialog {
     background: rgba(96, 165, 250, 0.22);
     border-radius: 2px;
     box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35);
+}
+
+/* ---------------------------------------------------------------------------
+ * Matomo statistics DASHBOARD dialog.
+ *
+ * A dedicated, CodBi-styled dashboard (like the reference "XIMA Formular-Matomo
+ * Tracking" panel but restyled in the CodBi glass/panel design language). It is
+ * opened from the form-config CodBi panel's "Matomo statistics" button and is
+ * scoped strictly to the CURRENT form — only that form's page-title stats,
+ * KPIs and per-field FormAnalytics are shown. This dialog is NOT the form
+ * assistant chat: no bubbles, no other-forms panels.
+ *
+ * Palette (CodBi graph colours):
+ *   green #39D088  blue #17BAFF  amber #FFBB38  red #FF6B6B  purple #BA84FF
+ * ------------------------------------------------------------------------- */
+
+/* Force the Matomo dashboard mask above the Formcycle designer. The designer uses very high z-index
+   values for its own overlays, and PrimeNG's z-index manager may not assign a high enough value for
+   this dynamically created (modal) dialog — so pin it near the maximum, one step below the dialog. */
+body .cb-matomo-mask {
+    z-index: 2147483400 !important;
+    background: rgba(15, 23, 42, 0.55) !important;
+    backdrop-filter: blur(3px);
+
+    /* Fade the backdrop out while the dialog shrinks away so the designer is usable again. */
+    &.cb-matomo-mask--closing {
+        backdrop-filter: blur(0);
+        opacity: 0;
+        transition: opacity 0.25s ease;
+    }
+}
+
+/* Exit animation for the dialog / its mask: shrink + fade within 0.25s so the designer underneath
+   is revealed and usable immediately after closing. */
+@keyframes cb-matomo-dialog-out {
+    to {
+        opacity: 0;
+        transform: scale(0);
+    }
+}
+
+.cb-matomo-dialog.p-dialog.cb-matomo-dialog--closing {
+    pointer-events: none;
+    animation: cb-matomo-dialog-out 0.25s ease forwards;
+}
+
+.cb-matomo-graph-dialog.p-dialog.cb-matomo-graph-dialog--closing {
+    pointer-events: none;
+    animation: cb-matomo-dialog-out 0.25s ease forwards;
+}
+
+/* The dashboard dialog frame: a tall, wide glass panel. Also pinned near the maximum so it can never
+   end up behind the designer windows (or PrimeNG's default stack). `!important` beats the inline
+   z-index PrimeNG writes from baseZIndex. */
+.cb-matomo-dialog.p-dialog {
+    z-index: 2147483500 !important;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 138, 61, 0.5);
+    background: linear-gradient(180deg, #0f172a 0%, #111a2e 100%);
+    box-shadow:
+        0 24px 60px rgba(2, 6, 23, 0.55),
+        0 4px 14px rgba(2, 6, 23, 0.4);
+    color: #e2e8f0;
+    scrollbar-color: #475569 transparent;
+    scrollbar-width: thin;
+
+    .p-dialog-header {
+        background: transparent;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+        border-radius: 16px 16px 0 0;
+        padding: 0.8rem 1rem;
+        color: #e2e8f0;
+    }
+
+    .p-dialog-content {
+        background: transparent;
+        color: #e2e8f0;
+        border-radius: 0 0 16px 16px;
+        padding: 0;
+        overflow: auto;
+        /* Darkorange scrollbar (transparent track) — matches the change-log / chat bubble listing. */
+        scrollbar-color: #ff9f40 transparent;
+        scrollbar-width: thin;
+
+        &::-webkit-scrollbar {
+            width: 10px;
+        }
+
+        &::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        &::-webkit-scrollbar-thumb {
+            background: #ff9f40;
+            border-radius: 8px;
+        }
+
+        &::-webkit-scrollbar-thumb:hover {
+            background: #ffb266;
+        }
+    }
+}
+
+/* The maximized dashboard dialog fills the entire designer window (no rounded corners). */
+.cb-matomo-dialog--max.p-dialog {
+    border-radius: 0;
+    border: 0;
+    box-shadow: none;
+
+    .p-dialog-header {
+        border-radius: 0;
+    }
+
+    .p-dialog-content {
+        border-radius: 0;
+    }
+}
+
+/* Header row: brand dot + title + form name, then the period / action controls. */
+.cb-matomo-dialog-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    width: 100%;
+}
+
+.cb-matomo-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #f1f5f9;
+    white-space: nowrap;
+}
+
+.cb-matomo-brand-dot {
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: 50%;
+    background: radial-gradient(circle at 32% 32%, #7ef0bd, #39d088 60%, #1e9e68);
+    box-shadow: 0 0 10px rgba(57, 208, 136, 0.6);
+    flex-shrink: 0;
+}
+
+/* CodBi logo in front of the green brand dot, matching the chat/prompt-assistant dialogs. */
+.cb-matomo-brand-logo {
+    width: 1.45rem;
+    height: 1.45rem;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
+.cb-matomo-dialog-title {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.cb-matomo-dialog-form {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: #94a3b8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 26rem;
+}
+
+/* Right-aligned controls (period label + select + date fields + buttons). */
+.cb-matomo-head-actions {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.cb-matomo-period-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #7dd8a8;
+    margin-right: 0.15rem;
+}
+
+/* Light field + select used for period / date inputs on the dark header. */
+.cb-matomo-period,
+.cb-matomo-date {
+    appearance: none;
+    box-sizing: border-box;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: 0.8rem;
+    font-family: inherit;
+    line-height: 1.3;
+    padding: 0.28rem 0.55rem;
+    outline: none;
+    cursor: pointer;
+
+    &:focus {
+        border-color: #39d088;
+        box-shadow: 0 0 0 2px rgba(57, 208, 136, 0.25);
+    }
+}
+
+.cb-matomo-date {
+    width: 7.4rem;
+}
+
+/* The period select shows its own custom chevron so there is a visible dropdown affordance
+   (the native arrow is hidden via appearance:none). The apply is kept above the control so the
+   popup list is not drawn underneath it. */
+.cb-matomo-period {
+    position: relative;
+    z-index: 3;
+    padding-right: 1.7rem;
+    background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='%2339d088' d='M5 6 0 1 1.4-.4 5 3.2 8.6-.4 10 1z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.55rem center;
+
+    &:hover {
+        border-color: #39d088;
+    }
+}
+
+/* PrimeNG p-select used as the period selector. Inline, it must land quite high so the dropdown
+   also sits above the (high) modal masks — the panel is appended to <body> and pinned near the
+   dashboard's z-index so it can never be drawn underneath the dialog or blurred by a mask. */
+.cb-matomo-period-select.p-select {
+    display: inline-flex;
+    align-items: center;
+    min-width: 11.5rem;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: 0.8rem;
+    padding: 0.28rem 0.55rem;
+    transform: none;
+    box-shadow: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &:hover,
+    &:focus,
+    &.p-focus {
+        border-color: #39d088;
+        box-shadow: 0 0 0 2px rgba(57, 208, 136, 0.25);
+    }
+
+    .p-select-label {
+        color: #e2e8f0;
+        background: transparent;
+    }
+
+    .p-select-trigger .p-select-trigger-icon {
+        color: #39d088;
+    }
+}
+
+/* The peer option list (appended to <body>) — dark glass, above everything. */
+.cb-matomo-period-panel.p-select-overlay,
+.cb-matomo-period-panel.p-selectpanel,
+.cb-matomo-period-panel.p-connected-overlay,
+body .cb-matomo-period-panel {
+    z-index: 2147484000 !important;
+    background: #111a2e;
+    border: 1px solid rgba(57, 208, 136, 0.35);
+    border-radius: 10px;
+    box-shadow: 0 18px 40px rgba(2, 6, 23, 0.6);
+    color: #e2e8f0;
+    /* Darkorange scrollbar (transparent track) — matches the change-log scrollbar in the form
+       assistant and the maximized "Häufig korrigierte Felder" list. */
+    max-height: 18rem;
+    overflow: auto;
+    scrollbar-color: #ff9f40 transparent;
+    scrollbar-width: thin;
+
+    .p-select-option,
+    .p-select-item,
+    .p-select-option-group {
+        background: transparent;
+        color: #e2e8f0;
+        font-size: 0.82rem;
+        padding: 0.45rem 0.7rem;
+
+        &:hover,
+        &.p-focus,
+        &.p-highlight {
+            background: rgba(57, 208, 136, 0.18);
+            color: #a7f3d0;
+        }
+    }
+}
+
+.cb-matomo-date-sep {
+    color: #64748b;
+    font-size: 0.8rem;
+}
+
+/* Buttons in the header ("Aktualisieren" and "Feld-Analyse"). */
+.cb-matomo-head-btn {
+    appearance: none;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    background: #1e293b;
+    color: #cbd5e1;
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-family: inherit;
+    padding: 0.3rem 0.7rem;
+    cursor: pointer;
+    transition:
+        background 0.15s ease,
+        border-color 0.15s ease,
+        transform 0.1s ease;
+
+    &:hover {
+        background: #273449;
+        color: #ffffff;
+        border-color: #39d088;
+    }
+
+    &:active {
+        transform: scale(0.97);
+    }
+
+    &--fields {
+        border-color: rgba(57, 208, 136, 0.5);
+        background: rgba(57, 208, 136, 0.14);
+        color: #7dd8a8;
+
+        &:hover {
+            background: rgba(57, 208, 136, 0.24);
+            border-color: #39d088;
+            color: #a7f3d0;
+        }
+    }
+}
+
+/* The scrollable body of the dashboard. */
+.cb-matomo-body {
+    padding: 1rem 1.1rem 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+/* Loading spinner block. */
+.cb-matomo-loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 3rem 1rem;
+    color: #94a3b8;
+    font-size: 0.85rem;
+
+    .cb-matomo-spinner {
+        border: 3px solid rgba(57, 208, 136, 0.25);
+        border-top-color: #39d088;
+        border-radius: 50%;
+        width: 2.4rem;
+        height: 2.4rem;
+        animation: cb-matomo-spin 0.9s linear infinite;
+    }
+}
+
+/* Abort / resume buttons in the loading banner and the aborted-state error box. */
+.cb-matomo-abort-btn {
+    margin-top: 0.25rem;
+
+    &.p-button {
+        .p-button-label {
+            font-weight: 600;
+        }
+    }
+}
+
+/* KPI card grid — cards fade in with a gentle rise (staggered via --animate). */
+.cb-matomo-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.7rem;
+}
+
+.cb-matomo-kpi {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.7rem 0.85rem;
+    border-radius: 12px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    background: linear-gradient(180deg, rgba(30, 41, 59, 0.85), rgba(15, 23, 42, 0.9));
+    box-shadow: 0 6px 16px rgba(2, 6, 23, 0.35);
+    overflow: hidden;
+
+    /* A slim coloured accent bar on the top edge, tinted per card. */
+    &::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: linear-gradient(90deg, transparent, var(--accent, #39d088), transparent);
+        opacity: 0.8;
+    }
+
+    &--animate {
+        animation: cb-matomo-kpi-in 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+}
+
+@keyframes cb-matomo-kpi-in {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.cb-matomo-kpi-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #94a3b8;
+}
+
+.cb-matomo-kpi-value {
+    font-size: 1.45rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: #f1f5f9;
+    font-variant-numeric: tabular-nums;
+
+    small {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #7dd8a8;
+        margin-left: 0.15rem;
+    }
+}
+
+/* The two-panel chart area (trend wide on the left, fields doughnut on the right). */
+.cb-matomo-charts {
+    display: grid;
+    grid-template-columns: 1.55fr 1fr;
+    gap: 0.8rem;
+}
+
+/* A glass-y content panel. */
+.cb-matomo-panel {
+    border-radius: 12px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    background: linear-gradient(180deg, rgba(30, 41, 59, 0.85), rgba(15, 23, 42, 0.9));
+    box-shadow: 0 6px 16px rgba(2, 6, 23, 0.35);
+    overflow: hidden;
+    min-width: 0;
+
+    &-head {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.6rem 0.85rem;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    }
+
+    &-title {
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: #e2e8f0;
+    }
+}
+
+/* Period badge shown next to a panel title (e.g. "Jan – Nov 2026"). */
+.cb-matomo-period-badge {
+    margin-left: auto;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: #7dd8a8;
+    background: rgba(57, 208, 136, 0.14);
+    border: 1px solid rgba(57, 208, 136, 0.35);
+    border-radius: 999px;
+    padding: 0.08rem 0.55rem;
+    white-space: nowrap;
+}
+
+/* Scrollable chart area inside each panel. */
+.cb-matomo-chart-wrap {
+    padding: 0.6rem 0.7rem 0.7rem;
+    min-height: 230px;
+
+    &--trend {
+        height: 340px;
+    }
+
+    &--fields {
+        height: 340px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    &--timings {
+        height: auto;
+    }
+}
+
+.cb-matomo-canvas {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+/* Empty / no-data state. */
+.cb-matomo-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    height: 100%;
+    min-height: 120px;
+    color: #94a3b8;
+    text-align: center;
+    font-size: 0.85rem;
+    padding: 1rem;
+
+    i {
+        font-size: 1.6rem;
+        color: #475569;
+    }
+}
+
+/* Collapsible dashboard section: a rounded, softly-bordered group with a toggle head. */
+.cb-matomo-section {
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 12px;
+    background: rgba(30, 41, 59, 0.28);
+    overflow: hidden;
+
+    > .cb-matomo-section-head {
+        display: flex;
+        align-items: center;
+        padding: 0.4rem 0.7rem;
+    }
+}
+
+/* Header row of a collapsible section, holding an inline chevron toggle. */
+.cb-matomo-section-head {
+    /* The field-analysis head spans the full grid width inside its section body. */
+    grid-column: 1 / -1;
+}
+
+/* Toggle button ("Kennzahlen" / "Diagramme" / "Feld-Analyse"). */
+.cb-matomo-collapse {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    border: 0;
+    background: transparent;
+    color: #cbd5e1;
+    font-size: 0.82rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-family: inherit;
+    padding: 0.3rem 0.5rem;
+    border-radius: 8px;
+    cursor: pointer;
+    transition:
+        color 0.15s ease,
+        background 0.15s ease;
+
+    &:hover {
+        color: #ffffff;
+        background: rgba(57, 208, 136, 0.12);
+    }
+
+    .pi {
+        width: 0.9rem;
+        font-size: 0.85rem;
+        color: #39d088;
+        transition: transform 0.15s ease;
+    }
+}
+
+/* The field-analysis section keeps its id for scroll-to; body is a horizontal panel grid. */
+.cb-matomo-fieldanalysis {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+
+    &.cb-matomo-section > .cb-matomo-section-head {
+        grid-column: 1 / -1;
+    }
+
+    .cb-matomo-fieldanalysis-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+        gap: 0.9rem;
+        padding: 0 0.7rem 0.7rem;
+    }
+}
+
+/* Small maximize glyph placed at the right end of a chart panel header. */
+.cb-matomo-max {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    margin-left: 0.4rem;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    background: #1e293b;
+    color: #94a3b8;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition:
+        color 0.15s ease,
+        border-color 0.15s ease,
+        background 0.15s ease;
+
+    &:hover {
+        color: #a7f3d0;
+        border-color: #39d088;
+        background: rgba(57, 208, 136, 0.14);
+    }
+}
+
+/* Numeric badge appended to each "frequently corrected fields" row. */
+.cb-matomo-list-count {
+    flex: 0 0 auto;
+    min-width: 1.9rem;
+    text-align: right;
+    color: #ffbb38;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8rem;
+}
+
+/* Full-screen single-chart overlay — mask just under the Matomo dialog so the popup pops on top. */
+body .cb-matomo-graph-mask {
+    z-index: 2147483600 !important;
+    background: rgba(2, 6, 23, 0.7) !important;
+    backdrop-filter: blur(2px);
+}
+
+.cb-matomo-graph-dialog.p-dialog {
+    z-index: 2147483700 !important;
+    border-radius: 0;
+    border: 0;
+    background: #0f172a;
+    box-shadow: none;
+    color: #e2e8f0;
+
+    .p-dialog-header {
+        background: transparent;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+        border-radius: 0;
+        padding: 0.7rem 1rem;
+        color: #e2e8f0;
+    }
+
+    .p-dialog-content {
+        background: transparent;
+        color: #e2e8f0;
+        border-radius: 0;
+        padding: 0;
+        overflow: hidden;
+    }
+
+    .cb-matomo-graph-head {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        width: 100%;
+    }
+
+    .cb-matomo-graph-title {
+        font-size: 0.95rem;
+        font-weight: 700;
+        color: #f1f5f9;
+        min-width: 0;
+    }
+
+    /* Restore (shrink-back) button for the full-screen single-chart popup, right-aligned. */
+    .cb-matomo-graph-restore {
+        margin-left: auto;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        background: #1e293b;
+        color: #e2e8f0;
+        font-size: 0.78rem;
+        font-family: inherit;
+        line-height: 1.3;
+        padding: 0.28rem 0.6rem;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+
+        .pi {
+            font-size: 0.85rem;
+            color: #7dd8a8;
+        }
+
+        &:hover {
+            border-color: #39d088;
+            color: #f1f5f9;
+        }
+    }
+}
+
+/* Container the maximized live canvas is moved into. `overflow: auto` plus the darkorange scrollbar
+ * (transparent track) is a safety net so content that does not quite fit — e.g. all rows of the
+ * "Verweildauer" chart — can still be scrolled into view with a scrollbar matching the change-log. */
+.cb-matomo-graph-body {
+    width: 100%;
+    height: calc(100vh - 3.5rem);
+    padding: 0.7rem;
+    box-sizing: border-box;
+    overflow: auto;
+    scrollbar-color: #ff9f40 transparent;
+    scrollbar-width: thin;
+}
+
+/* Full-screen maximized dashboard chart overlay — a plain DOM overlay replacing the previous PrimeNG
+ * <p-dialog> (which raced its [visible]/onShow lifecycle: onShow never fired, so the maximized chart
+ * neither showed nor could be maximized more than once). Fixed + flex column so the header stays on
+ * top and the chart body fills the rest of the viewport. */
+.cb-matomo-graph-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 2147483700;
+    display: flex;
+    flex-direction: column;
+    background: #0f172a;
+    color: #e2e8f0;
+
+    /* Header bar, replicating the old .p-dialog-header look. */
+    .cb-matomo-graph-head {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        width: 100%;
+        padding: 0.7rem 1rem;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+        background: transparent;
+        box-sizing: border-box;
+    }
+
+    .cb-matomo-graph-title {
+        font-size: 0.95rem;
+        font-weight: 700;
+        color: #f1f5f9;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Restore (shrink-back) button for the full-screen single-chart popup, right-aligned. */
+    .cb-matomo-graph-restore {
+        margin-left: auto;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        background: #1e293b;
+        color: #e2e8f0;
+        font-size: 0.78rem;
+        font-family: inherit;
+        line-height: 1.3;
+        padding: 0.28rem 0.6rem;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+
+        .pi {
+            font-size: 0.85rem;
+            color: #7dd8a8;
+        }
+
+        &:hover {
+            border-color: #39d088;
+            color: #f1f5f9;
+        }
+    }
+
+    /* The chart body fills the flex column below the header (instead of the old fixed
+     * calc(100vh - 3.5rem)). */
+    .cb-matomo-graph-body {
+        flex: 1 1 auto;
+        height: auto;
+        min-height: 0;
+    }
+}
+
+/* The live canvas restyled for the full-screen popup (width/height are applied by Chart.js). */
+.cb-matomo-graph-canvas {
+    width: 100% !important;
+    height: 100% !important;
+    display: block;
+}
+
+/* The full-screen "Häufig korrigierte Felder" list (no chart, so the plain list fills the popup). */
+.cb-matomo-graph-body--list {
+    overflow: auto;
+    scrollbar-color: #ff9f40 transparent;
+    scrollbar-width: thin;
+
+    .cb-matomo-list {
+        max-width: 64rem;
+        margin: 0 auto;
+        padding: 0.4rem 0.6rem;
+    }
+
+    .cb-matomo-list-row {
+        font-size: 0.9rem;
+    }
+
+    .cb-matomo-list-bar {
+        height: 0.65rem;
+    }
+}
+
+/* A vertical list ("most used fields" timings + "corrected fields"). */
+.cb-matomo-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.7rem 0.85rem;
+}
+
+.cb-matomo-list-row {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 0.82rem;
+}
+
+.cb-matomo-list-name {
+    flex: 0 0 40%;
+    color: #cbd5e1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cb-matomo-list-bar {
+    flex: 1 1 auto;
+    height: 0.55rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+}
+
+.cb-matomo-list-bar-fill {
+    /* A block (not inline) canvas so the inline width/height % actually take effect — inline
+       elements ignore width/height, leaving the bar unfilled (0x0). */
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #ffbb38, #ff8a3d);
+    box-shadow: 0 0 8px rgba(255, 187, 56, 0.4);
+    transition: width 0.5s ease;
+}
+
+.cb-matomo-list-val {
+    flex: 0 0 2.2rem;
+    text-align: right;
+    color: #e2e8f0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Error state. */
+.cb-matomo-error {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.9rem 1rem;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 107, 107, 0.4);
+    background: rgba(255, 107, 107, 0.12);
+    color: #fecaca;
+    font-size: 0.85rem;
+
+    i {
+        color: #ff6b6b;
+    }
+}
+
+/* Respomsive: stack the two chart panels once the dialog is narrow. */
+@media (max-width: 900px) {
+    .cb-matomo-charts {
+        grid-template-columns: 1fr;
+    }
+
+    .cb-matomo-chart-wrap--trend,
+    .cb-matomo-chart-wrap--fields {
+        height: 300px;
+    }
+
+    .cb-matomo-fieldanalysis .cb-matomo-fieldanalysis-body {
+        grid-template-columns: 1fr;
+    }
+
+    .cb-matomo-dialog-form {
+        max-width: 16rem;
+    }
 }

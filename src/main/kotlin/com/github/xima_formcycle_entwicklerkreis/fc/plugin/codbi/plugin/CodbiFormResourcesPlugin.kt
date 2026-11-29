@@ -25,6 +25,7 @@ import java.io.IOException
 import java.net.URI
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.*
+import java.util.Locale.ROOT
 import java.util.jar.JarInputStream
 import java.util.logging.Logger
 import java.util.zip.ZipEntry
@@ -138,6 +139,8 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
                         initData?.properties?.getProperty("Matomo_SiteID") ?: "",
                         initData?.properties?.getProperty("Matomo_URL") ?: ""),
                 "GVSettings.js" to createGVJsDescriptor(gvProperties),
+                "LoaderSettings.js" to
+                    createLoaderJsDescriptor(initData?.properties?.getProperty("DISABLE_LOADER")),
                 formResourceDescriptor("codbi.js", RESOURCE_PATH_CODBI_SCRIPT, version),
                 formResourceDescriptor("codbi.css", RESOURCE_PATH_CODBI_CSS, version),
                 formResourceDescriptor(
@@ -411,6 +414,38 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
 
     return DefaultPluginFormResourceDescriptor.builder()
         .fileName("GVSettings.js")
+        .mimeType("text/javascript")
+        .resource(resource)
+        .includeInForm(true)
+        .build()
+  }
+
+  /**
+   * Creates a dynamic JS-Resource that writes the plugin-level "globally disable the CodBi loading
+   * animation" setting into **window.codbiSettings.disableLoader**.
+   *
+   * The CodBi loading animation is shown in the frontend whenever a CodBi functionality is being
+   * processed. This plugin property disables it GLOBALLY for all forms/elements. More specific
+   * overrides (the form's CodBi panel switch and the per-element switch) take precedence at runtime
+   * (see `loaderDisabledFor` in `global-scope.ts`).
+   *
+   * @param rawValue The raw plugin property value; `true`/`1`/`yes` disable the animation, anything
+   *   else (including an absent/blank value) leaves it enabled.
+   * @return The appropriate [IPluginFormResourceDescriptor].
+   */
+  private fun createLoaderJsDescriptor(rawValue: String?): IPluginFormResourceDescriptor {
+    val disable = rawValue?.trim()?.lowercase(ROOT) in setOf("true", "1", "yes", "on")
+    val jsContent =
+        "window.codbiSettings = window.codbiSettings || {};" +
+            " window.codbiSettings.disableLoader = ${disable};"
+    val resource =
+        ByteArrayResourceDescriptor(
+            URI("plugin:${PLUGIN_FORM_RESOURCES_ID}/LoaderSettings.js?v=dynamic"),
+            jsContent.toByteArray(UTF_8),
+            UTF_8)
+
+    return DefaultPluginFormResourceDescriptor.builder()
+        .fileName("LoaderSettings.js")
         .mimeType("text/javascript")
         .resource(resource)
         .includeInForm(true)

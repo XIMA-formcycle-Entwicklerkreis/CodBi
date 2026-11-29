@@ -464,11 +464,13 @@ class AICodBiAssistant : IPluginServletAction {
           "SensitiveCheck" -> handleSensitiveCheck(params)
           "ApplyLogEntry" -> handleApplyLogEntry(params)
           "HistoryReport" -> handleHistoryReport(params)
+          "MatomoDashboard" -> handleMatomoDashboard(params)
           "RestoreLocalElement" -> handleRestoreLocalElement(params)
           "TouchWorkflow" -> handleTouchWorkflow(params)
           "MirrorPush" -> handlePushMirror(params)
           "DraftLocalElement" -> handleLocalElementDraft(params)
           "CommitLocalElement" -> handleLocalElementCommit(params)
+          "SendMail" -> handleMailSend(params)
           else -> jsonResponse("""{"error":"Unknown action"}""")
         }
       }
@@ -518,6 +520,60 @@ class AICodBiAssistant : IPluginServletAction {
           workflowVersionId,
           e.message)
       jsonResponse("""{"error":${gson.toJson(e.message ?: "TouchWorkflow failed")}}""")
+    }
+  }
+
+  /**
+   * Sends an email through the FORMCYCLE system mail server (the same one the workflow MAIL node
+   * uses) on behalf of the user. Called with `X-Action: SendMail` and request parameters `to`,
+   * `subject` and `body` by the frontend when the user confirms a composed chat draft with the
+   * "Send" button. Delegates the actual send (whitelist / format / rate-limit checks + the
+   * reflection-based `IMailContext.send`) to [MailBridge.sendMail], so the AI-initiated mail path,
+   * the LLAMA proxy and this designer chat share one implementation.
+   */
+  private fun handleMailSend(params: IPluginServletActionParams): IPluginServletActionRetVal {
+    val to = params.requestParameters["to"]?.firstOrNull()?.trim()
+    val subject = params.requestParameters["subject"]?.firstOrNull()?.trim()
+    val body = params.requestParameters["body"]?.firstOrNull()?.trim()
+    if (to.isNullOrBlank() || subject.isNullOrBlank() || body.isNullOrBlank()) {
+      return jsonResponse(
+          """{"success":false,"error":${gson.toJson("Missing 'to', 'subject' or 'body'")}}""")
+    }
+    val clientIP = run {
+      val xff =
+          params.headerMap.entries
+              .find { it.key.equals("X-Forwarded-For", ignoreCase = true) }
+              ?.value
+      if (!xff.isNullOrBlank()) xff.split(",").first().trim()
+      else {
+        val xri =
+            params.headerMap.entries.find { it.key.equals("X-Real-IP", ignoreCase = true) }?.value
+        if (!xri.isNullOrBlank()) xri.trim() else params.remoteAddr?.trim() ?: "unknown"
+      }
+    }
+    val sessionId =
+        params.headerMap.entries
+            .find { it.key.equals("X-Session-Id", ignoreCase = true) }
+            ?.value
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: "chat-$clientIP-${System.currentTimeMillis().toString().takeLast(6)}"
+    return try {
+      // The designer chat's composed draft is edited in the TinyMCE editor, so its body is an HTML
+      // fragment that must be sent as `text/html` (rendered), not as raw tags inside a plain-text
+      // mail. The plain-text CALL:mail path from the LLAMA proxy keeps its default text/plain.
+      val result = MailBridge.sendMail(to, subject, body, sessionId, clientIP, html = true)
+      logger.info(
+          "[AICodBiAssistant] SendMail to '{}' via chat bubble: success={}", to, result.success)
+      val outcome =
+          if (result.success)
+              """{"success":true,"to":${gson.toJson(result.recipient)},"subject":${gson.toJson(result.subject)}}"""
+          else """{"success":false,"to":${gson.toJson(to)},"error":${gson.toJson(result.error)}}"""
+      jsonResponse("""{"mail":$outcome,"available":${MailBridge.isAvailable}}""")
+    } catch (e: Exception) {
+      logger.error("[AICodBiAssistant] SendMail failed: {}", e.message)
+      jsonResponse(
+          """{"mail":{"success":false,"to":${gson.toJson(to)},"error":${gson.toJson(e.message ?: "SendMail failed")}},"available":${MailBridge.isAvailable}}""")
     }
   }
 
@@ -760,6 +816,27 @@ class AICodBiAssistant : IPluginServletAction {
         ?.trim()
         ?.takeIf { it.isNotBlank() }
         ?.let { AI.matomoApiKey = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_SiteID")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoSiteId = it }
+    // Per-field Matomo badge severity thresholds (CSV of ascending numbers).
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Usage")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoFieldThresholdsUsage = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Dwell")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoFieldThresholdsDwell = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Corrections")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { AI.matomoFieldThresholdsCorrections = it }
     // LDAP request url(s) of this installation (LDAP_URL = frontend domain, LDAP_URL_BACKEND =
     // backend domain). The CodBi LDAP functionalities fall back to them when their own URL
     // parameter
@@ -915,7 +992,36 @@ class AICodBiAssistant : IPluginServletAction {
       val em = emf.createEntityManager()
       try {
         em.createNativeQuery("SELECT COUNT(*) FROM codbi_ai_prompt").singleResult
-        jsonResponse(gson.toJson(mapOf("status" to "ok")))
+        val statusJson =
+            JsonObject().apply {
+              addProperty("status", "ok")
+              addProperty("matomoConfigured", MatomoStats.isConfigured())
+              // Per-field Matomo badge severity thresholds. The designer overlay colours/sizes the
+              // field-stat badges (usage / dwell / corrections) by these ascending bands.
+              add(
+                  "matomoFieldThresholds",
+                  JsonObject().apply {
+                    add(
+                        "usage",
+                        JsonArray().apply {
+                          AI.parseFieldThresholds(AI.matomoFieldThresholdsUsage, "5,15,30")
+                              .forEach { add(it) }
+                        })
+                    add(
+                        "dwell",
+                        JsonArray().apply {
+                          AI.parseFieldThresholds(AI.matomoFieldThresholdsDwell, "10,20,30")
+                              .forEach { add(it) }
+                        })
+                    add(
+                        "corrections",
+                        JsonArray().apply {
+                          AI.parseFieldThresholds(AI.matomoFieldThresholdsCorrections, "1,3,10")
+                              .forEach { add(it) }
+                        })
+                  })
+            }
+        jsonResponse(gson.toJson(statusJson))
       } finally {
         em.close()
       }
@@ -1158,6 +1264,97 @@ class AICodBiAssistant : IPluginServletAction {
     // The report payload is a pure, deterministic document (snapshots, versions, timeline, form
     // diagram + workflow graph) — echoed to the frontend verbatim so the graph opens instantly.
     return jsonResponse(report.payload.toString())
+  }
+
+  /**
+   * Serves the Matomo statistics DASHBOARD for the CURRENT form (no AI inference). Called with
+   * `X-Action: MatomoDashboard` and the request parameters:
+   * - `formKey` (required) — the active designer form, resolved to its title via
+   *   [resolveCurrentFormTitle] so `MatomoStats.queryFormDashboard` can match it against the
+   *   tracking data. The query is scoped STRICTLY to the current form (only its page-title stats,
+   *   KPIs and per-field FormAnalytics), never ranking or exposing other forms' data.
+   * - `period` / `date` / `dateTo` (optional) — forwarded verbatim to the Matomo Reporting API (see
+   *   [MatomoStats.queryFormDashboard]). `period` defaults to "month" = the current month.
+   * - `part` (optional) — "trend" / "kpis" / "fields" to compute only that dashboard section (or
+   *   null/blank/"all" for everything). Used by the frontend to fetch the sections in parallel and
+   *   to resume only the still-missing section(s) after the user aborts a slow load.
+   *
+   * Response shape: `{"matomoStats": {{"formTitle","period","periodLabel","dailyTrend","totals",
+   * "kpis","fieldAnalytics","thisFormFound","hint","matomoRequests"}}, "formTitle": "<title>"}`.
+   * This payload is consumed by the dedicated dashboard dialog in ai-assistant.ts (KPI cards,
+   * day-trend line, field-usage doughnut and field-timing bar, all animated) — the frontend never
+   * routes it through the form-assistant chat. When Matomo is not configured or the form is not
+   * found in the tracking data, `matomoStats` is null/absent and a human-readable `error` tells the
+   * frontend why the dashboard dialog could not be filled.
+   */
+  private fun handleMatomoDashboard(
+      params: IPluginServletActionParams
+  ): IPluginServletActionRetVal {
+    val formKey =
+        params.requestParameters["formKey"]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    val period =
+        params.requestParameters["period"]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    val date = params.requestParameters["date"]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    val dateTo =
+        params.requestParameters["dateTo"]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    val part = params.requestParameters["part"]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+    if (!MatomoStats.isConfigured()) {
+      return jsonResponse(
+          gson.toJson(
+              mapOf(
+                  "matomoStats" to null,
+                  "error" to
+                      "The Matomo statistics are NOT available because the administrator has NOT " +
+                          "configured the plugin properties. Define the plugin properties " +
+                          "\"AI_FormAssistant_Matomo_URL\" and \"AI_FormAssistant_Matomo_APIKey\" " +
+                          "in order for the statistics of the current form to be queried.")))
+    }
+
+    val userContext =
+        try {
+          getUserContext(params)
+        } catch (e: Exception) {
+          logger.warn(
+              "[AICodBiAssistant] Could not resolve user context for Matomo dashboard: {}",
+              e.message)
+          null
+        }
+    val title =
+        if (!formKey.isNullOrBlank() && userContext != null) {
+          try {
+            resolveCurrentFormTitle(userContext, formKey)
+          } catch (e: Exception) {
+            logger.warn(
+                "[AICodBiAssistant] Could not resolve form title for Matomo dashboard: {}",
+                e.message)
+            null
+          }
+        } else null
+
+    // The dashboard uses the fast per-form-only query (never ranks/exposes other forms). The
+    // optional siteId is passed through when the frontend happens to send it.
+    val stats = MatomoStats.queryFormDashboard(title, period, date, dateTo, null, part)
+    if (stats == null) {
+      logger.info(
+          "[AICodBiAssistant] MatomoDashboard: no statistics for formKey={} (title={})",
+          formKey,
+          title)
+      return jsonResponse(
+          gson.toJson(
+              mapOf(
+                  "matomoStats" to null,
+                  "error" to
+                      "The statistics of the current form could not be retrieved from Matomo (the " +
+                          "form was not found in the tracking data, or the Matomo query failed).")))
+    }
+    val statsJson = parseStatsJson(stats)
+    logger.info(
+        "[AICodBiAssistant] MatomoDashboard: served statistics for formKey={} (title={}) — no inference",
+        formKey,
+        title)
+    return jsonResponse(
+        gson.toJson(mapOf("matomoStats" to (statsJson ?: JsonObject()), "formTitle" to title)))
   }
 
   /**
@@ -3978,6 +4175,9 @@ class AICodBiAssistant : IPluginServletAction {
     // the numbered list the AI gave in the chat popup instead of being asked again.
     val chatContext = buildChatContext(chatTurns)
     var pendingChatAnswer: String? = null
+    // For "instructions + question" chat turns the composed external-recipient mail (if requested)
+    // travels alongside the answer so the frontend can offer a Send button for it.
+    var pendingChatMailDraft: ChatMailDraft? = null
     // User context + form key are needed so the chat AI can request the current form's Matomo
     // statistics (the backend resolves the form title and queries the Matomo server configured via
     // the AI_FormAssistant_Matomo_* plugin properties).
@@ -4071,11 +4271,13 @@ class AICodBiAssistant : IPluginServletAction {
       } catch (e: Exception) {
         logger.warn("[AICodBiAssistant] Failed to record chat change log: {}", e.message)
       }
+      val chatMailDraftJson = chatAnswerResult.mailDraft?.let { gson.toJson(it) }
       return jsonResponse(
-          """{"intent":${gson.toJson(intent)},"chatAnswer":${gson.toJson(answerText)},"hasQuestion":${chatAnswerResult.hasQuestion},"tokens":${chatAnswerResult.tokensIn + chatAnswerResult.tokensOut},"tokensIn":${chatAnswerResult.tokensIn},"tokensOut":${chatAnswerResult.tokensOut},"cost":${chatCost ?: "null"},"currency":${gson.toJson(chatPrice?.currency)},"matomoStats":${matomoStatsJson ?: "null"},"history":${historyJson ?: "null"}}""")
+          """{"intent":${gson.toJson(intent)},"chatAnswer":${gson.toJson(answerText)},"hasQuestion":${chatAnswerResult.hasQuestion},"tokens":${chatAnswerResult.tokensIn + chatAnswerResult.tokensOut},"tokensIn":${chatAnswerResult.tokensIn},"tokensOut":${chatAnswerResult.tokensOut},"cost":${chatCost ?: "null"},"currency":${gson.toJson(chatPrice?.currency)},"matomoStats":${matomoStatsJson ?: "null"},"history":${historyJson ?: "null"},"mailDraft":${chatMailDraftJson ?: "null"}}""")
     }
     if (chatAnswerResult != null && chatAnswerResult.hasQuestion) {
       pendingChatAnswer = chatAnswerResult.answer
+      pendingChatMailDraft = chatAnswerResult.mailDraft
     }
     // The chat classification is a FULL inference of its own (its own system prompt + the form
     // structure). It used to be counted only for pure chat turns, so every INSTRUCTION run was
@@ -5282,6 +5484,7 @@ class AICodBiAssistant : IPluginServletAction {
     }
     if (pendingChatAnswer != null) {
       result.append(""","hasQuestion":true,"chatAnswer":${gson.toJson(pendingChatAnswer)}""")
+      pendingChatMailDraft?.let { draft -> result.append(""","mailDraft":${gson.toJson(draft)}""") }
       // Attach the structured statistics when the AI requested them (same chart data as the
       // answer-only response above).
       parseStatsJson(matomoStatsContext)?.let { stats ->
@@ -33700,6 +33903,13 @@ When NO configured specialist sensibly matches the user's request:
        * the chat pass (see [produceChatAnswer]). Returned to the frontend as the report payload.
        */
       val historyContext: String? = null,
+      // A composed email draft for an EXTERNAL RECIPIENT when the user asks the assistant to
+      // compose
+      // a message AND explicitly requests to send it (e.g. "Sende die Nachricht an
+      // Amt@Ansbach.de").
+      // Shape { "to", "subject", "body" }; rendered by the chat bubble as a Send button on the
+      // FORM/CYCE mail server (the same one the workflow MAIL node uses).
+      val mailDraft: ChatMailDraft? = null,
       // Which OPTIONAL clarification sections (payment / livedata / http / approval) this request
       // involves, as decided by the SAME chat-classification call (no extra inference). Empty when
       // the
@@ -33739,6 +33949,14 @@ When NO configured specialist sensibly matches the user's request:
       // deterministic keyword detector remains the fallback authority for the veto.
       val needsEndingPage: Boolean? = null
   )
+
+  /**
+   * A composed email draft for an EXTERNAL RECIPIENT, produced by the assistant when the user asks
+   * it to COMPOSE a message AND explicitly requests to send it (e.g. "Sende die Nachricht an
+   * Amt@Ansbach.de"). The chat bubble renders a "Send" button that forwards these three values to
+   * the [handleMailSend] action, which sends them via the FORM/CYCE system mail server.
+   */
+  private data class ChatMailDraft(val to: String, val subject: String, val body: String)
 
   /** Reads the `chatHistory` request param (JSON array of {user, assistant} turns). */
   private fun parseChatHistory(params: IPluginServletActionParams): List<ChatTurn> {
@@ -33941,8 +34159,43 @@ When NO configured specialist sensibly matches the user's request:
           // Statistics were already provided but the model still asks — fall through to the normal
           // envelope parsing / strict retry below so the run does not loop forever.
         }
-        parseChatAnswerRaw(raw, system)?.let {
-          return it
+        val parsedAnswer = parseChatAnswerRaw(raw, system)
+        if (parsedAnswer != null) {
+          // SAFETY-NET (answer stall): the cheap classifier occasionally answers a statistics/usage
+          // question with a premature, non-data envelope ("Alles klar!", a "no stats yet" text)
+          // instead of emitting the {status:"need_matomo_stats"} SIGNAL on its first try — so
+          // statsFetched stays false and the user would see a meaningless ack while the data the
+          // question actually needs was never fetched. When the model produced a normal answer but
+          // the user's question clearly asks for the current form's USAGE/STATISTICS (judged by
+          // MEANING, the same vocabulary the prompt teaches), force the Matomo fetch exactly as if
+          // the signal had been emitted: set statsFetched, load the stats context and re-run the
+          // round WITH the data — the assistant thereby "waits for the retrieved data" and answers
+          // from the real tracking data instead of an ack. This preserves the model's own signal
+          // when it works; it only kicks in as a safety net.
+          if (!statsFetched && MatomoStats.isConfigured() && isLikelyMatomoQuestion(prompt)) {
+            statsFetched = true
+            val effectiveRequest =
+                inferMatomoPeriod(prompt, MatomoStatsRequest("month", null, null, null))
+            val focusedRequest = inferMatomoFocus(prompt, effectiveRequest)
+            matomoStatsContext =
+                fetchMatomoStatsContext(
+                    formKey,
+                    userContext,
+                    focusedRequest.period,
+                    focusedRequest.date,
+                    focusedRequest.dateTo,
+                    focusedRequest.focus)
+            logger.info(
+                "[AICodBiAssistant] Matomo safety-net: question asked for statistics but the model " +
+                    "answered without a data request — forcing stats fetch (period={}, date={} -> " +
+                    "effective {}); context length={}",
+                focusedRequest.period,
+                focusedRequest.date,
+                focusedRequest.period,
+                matomoStatsContext?.length ?: 0)
+            continue
+          }
+          return parsedAnswer
         }
         // The first response was not the structured envelope — retry once with a strict instruction
         // so the model emits ONLY the raw JSON object.
@@ -33957,6 +34210,11 @@ When NO configured specialist sensibly matches the user's request:
       return null
     }
 
+    // Holds the tier-1 (cheap, WITHOUT complete form) classification so the outer catch can fall
+    // back to it if the tier-2 full-answer pass fails (e.g. the external API rejects the request
+    // with context_length_exceeded because the complete form JSON blows its window).
+    var tier1Fallback: ChatAnswer? = null
+
     return try {
       // TIER 1 — CLASSIFY (cheap): decide hasQuestion / hasInstructions / topics WITHOUT the
       // complete
@@ -33964,7 +34222,15 @@ When NO configured specialist sensibly matches the user's request:
       // here and never pays the ~60k-char complete form.
       val tier1Chars = buildSystem(withFullContext = false).length
       val classified = runTier(withFullContext = false)
-      if (classified != null && !classified.hasQuestion) {
+      tier1Fallback = classified
+      // STATISTICS SAFEGUARD (meaning-driven, NOT keyword-based): if the assistant recognized a
+      // statistics / tracking / usage question and emitted the `need_matomo_stats` signal this
+      // turn, `statsFetched` is true. Such a turn is ALWAYS answer-only — the answer to "how often
+      // was this form called?" is data retrieved from Matomo, never a form/workflow modification.
+      // Even when the classifier ALSO mislabels the turn as an instruction (hasInstructions=true),
+      // forcing these flags guarantees the caller's answer-only branch wins and none of the build
+      // passes (runWorkflowCreation, form Emit) ever run.
+      if (classified != null && !classified.hasQuestion && !statsFetched) {
         logger.info(
             "[AICodBiAssistant] Chat two-tier: hasQuestion=false, hasInstructions={} — full-answer tier SKIPPED (tier-1 system={} chars; complete form withheld={} chars)",
             classified.hasInstructions,
@@ -33976,20 +34242,57 @@ When NO configured specialist sensibly matches the user's request:
             matomoStatsContext = matomoStatsContext,
             historyContext = historyContext)
       }
+      // STATISTICS SHORT-CIRCUIT: when this turn fetched Matomo statistics, the tier-1 answer is
+      // ALREADY complete — it contains the real tracking data (the tier-1 system prompt already
+      // carried matomoStatsContext; only the complete form JSON was withheld). Re-running tier-2
+      // would merely re-format the same answer, but it re-sends the FULL ~400k-char form JSON,
+      // which can exceed the model's context window (context_length_exceeded) and cause the whole
+      // answer pass to FAIL with null — losing an otherwise complete statistics answer. So skip
+      // tier-2 entirely and return the tier-1 answer (answer-only, never an instruction).
+      if (classified != null && statsFetched) {
+        logger.info(
+            "[AICodBiAssistant] Chat two-tier: Matomo statistics fetched this turn — full-answer tier SKIPPED to stay within context (tier-1 system={} chars; complete form withheld={} chars)",
+            tier1Chars,
+            completeFormJson?.length ?: 0)
+        return classified.copy(
+            hasQuestion = true,
+            hasInstructions = false,
+            intent = "none",
+            tokensIn = tokensIn,
+            tokensOut = tokensOut,
+            matomoStatsContext = matomoStatsContext,
+            historyContext = historyContext)
+      }
       if (classified != null) {
         // TIER 2 — ANSWER (full): the message IS a question, so re-run WITH the complete form/
-        // workflow so the answer can cite exact classes/attributes/datatype/options.
+        // workflow so the answer can cite exact classes/attributes/datatype/options. When the
+        // assistant requested the Matomo statistics, the full context carries them, so the model
+        // answers from real tracking data here.
         val tier2Chars = buildSystem(withFullContext = true).length
         logger.info(
             "[AICodBiAssistant] Chat two-tier: question detected — running full-answer tier (tier-1 system={} chars, tier-2 system={} chars)",
             tier1Chars,
             tier2Chars)
         val answered = runTier(withFullContext = true)
-        return (answered ?: classified).copy(
-            tokensIn = tokensIn,
-            tokensOut = tokensOut,
-            matomoStatsContext = matomoStatsContext,
-            historyContext = historyContext)
+        val base = (answered ?: classified)
+        // When the assistant requested the statistics for this question, the turn is answer-only
+        // regardless of what the envelope claims — no form/workflow change may be produced.
+        return if (statsFetched) {
+          base.copy(
+              hasQuestion = true,
+              hasInstructions = false,
+              intent = "none",
+              tokensIn = tokensIn,
+              tokensOut = tokensOut,
+              matomoStatsContext = matomoStatsContext,
+              historyContext = historyContext)
+        } else {
+          base.copy(
+              tokensIn = tokensIn,
+              tokensOut = tokensOut,
+              matomoStatsContext = matomoStatsContext,
+              historyContext = historyContext)
+        }
       }
       // classified == null (classification failed in BOTH rounds) → fall through to the last-resort
       // heuristic answer below.
@@ -34014,6 +34317,26 @@ When NO configured specialist sensibly matches the user's request:
           historyContext = historyContext)
     } catch (e: Exception) {
       logger.warn("[AICodBiAssistant] Chat answer pass failed: {}", e.message)
+      // Robust fallback: never discard an already-successful tier-1 answer when the full-answer
+      // (tier-2) pass throws — e.g. the external API returns context_length_exceeded because the
+      // complete form JSON re-sent in tier-2 exceeds its context window. Tier-1 runs WITHOUT that
+      // huge complete form, so it is far less likely to overflow; handing its envelope back keeps
+      // the chat bubble alive instead of surfacing null (no answer at all). When statistics were
+      // fetched this turn, force the answer-only flags exactly like the normal stats path does.
+      if (tier1Fallback != null) {
+        logger.warn(
+            "[AICodBiAssistant] Chat answer pass failed — falling back to tier-1 classification (hasQuestion={}, statsFetched={})",
+            tier1Fallback.hasQuestion,
+            statsFetched)
+        return tier1Fallback.copy(
+            hasQuestion = if (statsFetched) true else tier1Fallback.hasQuestion,
+            hasInstructions = if (statsFetched) false else tier1Fallback.hasInstructions,
+            intent = if (statsFetched) "none" else tier1Fallback.intent,
+            tokensIn = tokensIn,
+            tokensOut = tokensOut,
+            matomoStatsContext = matomoStatsContext,
+            historyContext = historyContext)
+      }
       null
     }
   }
@@ -34081,6 +34404,25 @@ When NO configured specialist sensibly matches the user's request:
         logger.warn(
             "[AICodBiAssistant] Chat envelope carries no 'hasInstructions' key — failing open to instructions=true so the build pass decides instead of discarding the request")
       }
+      // A composed email draft for an EXTERNAL RECIPIENT (compose AND send), e.g.
+      // {"mailDraft":{"to":"Amt@Ansbach.de","subject":"...","body":"..."}}. Absent = no such draft.
+      val mailDraft: ChatMailDraft? =
+          obj.get("mailDraft")
+              ?.takeIf { it.isJsonObject }
+              ?.let { d ->
+                val to = d.asJsonObject.get("to")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                val subject =
+                    d.asJsonObject.get("subject")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                val body =
+                    d.asJsonObject.get("body")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+                if (to.isNullOrBlank() || subject.isNullOrBlank() || body.isNullOrBlank()) {
+                  logger.warn(
+                      "[AICodBiAssistant] Chat envelope 'mailDraft' is incomplete (missing to/subject/body) — ignoring it")
+                  null
+                } else {
+                  ChatMailDraft(to = to, subject = subject, body = body)
+                }
+              }
       ChatAnswer(
           hasQuestion = obj.get("hasQuestion")?.asBoolean ?: false,
           hasInstructions = hasInstructionsRaw ?: true,
@@ -34092,7 +34434,8 @@ When NO configured specialist sensibly matches the user's request:
           needsClarification = needsClarification,
           needsToolContext = needsToolContext,
           intent = intent,
-          needsEndingPage = needsEndingPage)
+          needsEndingPage = needsEndingPage,
+          mailDraft = mailDraft)
     } catch (e: Exception) {
       logger.warn("[AICodBiAssistant] Could not parse chat answer: {}", e.message)
       null
@@ -34216,6 +34559,167 @@ When NO configured specialist sensibly matches the user's request:
                     text.contains("insgesamt") ||
                     text.contains("in total")))
     return if (allForms) request.copy(focus = "all_forms") else request
+  }
+
+  /**
+   * Meaning-based detector for a statistics / usage / analytics question about the current form,
+   * used as a safety net when the cheap tier-1 classifier answers such a question with a premature,
+   * non-data envelope instead of emitting the {"status":"need_matomo_stats"} signal. It mirrors the
+   * multilingual vocabulary the chat prompt teaches (German, English, Italian, Dutch, French,
+   * Spanish). It is deliberately CONSERVATIVE: it triggers only on clear statistics/usage wording
+   * plus a question/request, so an actual form-modification instruction is never misrouted to a
+   * Matomo fetch.
+   */
+  private fun isLikelyMatomoQuestion(prompt: String): Boolean {
+    val text = prompt.lowercase()
+    // Strong "this is a statistics/usage question" phrases (any language). Presence of ANY of these
+    // in combination with the message reading as a question/request marks the turn as a Matomo
+    // statistics question, irrespective of the exact wording.
+    val statsTerms =
+        listOf(
+            // German
+            "aufrufe",
+            "aufgerufen",
+            "aufruft",
+            "aufrufen",
+            "abrufstatistik",
+            "zugriffe",
+            "zugriffen",
+            "besuche",
+            "besucht",
+            "besucher",
+            "nutzung",
+            "statistik",
+            "statistiken",
+            "korrekturen",
+            "korrigiert",
+            "verweildauer",
+            "abgebrochen",
+            "abbrüche",
+            "abschließ",
+            "abgeschickt",
+            "abgesendet",
+            "übermittelt",
+            "top 10",
+            "meist ",
+            "häufigsten",
+            "häufigste",
+            "optimierungs",
+            "optimierung",
+            "analysiere",
+            "analyse ",
+            "analysieren",
+            "feldauflösung",
+            "ausfülldauer",
+            // English
+            "statistics",
+            "stats",
+            "usage",
+            "views",
+            "view count",
+            "hits",
+            "visits",
+            "visitors",
+            "corrections",
+            "corrected",
+            "dwell",
+            "abandoned",
+            "bounce",
+            "submitted",
+            "conversions",
+            "top 10",
+            "most used",
+            "most corrected",
+            "most popular",
+            "optimiz",
+            "analyz",
+            "analytics",
+            "how often",
+            "how many times",
+            // Italian
+            "statistiche",
+            "visite",
+            "visualizzazioni",
+            "utilizzo",
+            "correzioni",
+            "corretti",
+            "abbandon",
+            "ottimizz",
+            "analizz",
+            "quante volte",
+            "quanto spesso",
+            // Dutch
+            "statistieken",
+            "bezoeken",
+            "weergaven",
+            "gebruik",
+            "correcties",
+            "gecorrigeerd",
+            "verlaten",
+            "optimalis",
+            "analyseer",
+            "hoe vaak",
+            "hoeveel keer",
+            // French
+            "statistiques",
+            "visites",
+            "affichages",
+            "utilisation",
+            "corrections",
+            "corrigés",
+            "abandon",
+            "optimis",
+            "analys",
+            "combien de fois",
+            // Spanish
+            "estadísticas",
+            "visitas",
+            "vistas",
+            "uso",
+            "correcciones",
+            "corregidos",
+            "abandono",
+            "optimiz",
+            "análisis",
+            "analiz",
+            "cuántas veces",
+            "cuantas veces")
+    // Require both a stats term AND that the message reads as a question/request (contains a
+    // question mark, a WH-word, or an imperative of "show/analyse/list"). This avoids firing on
+    // factual statements that merely mention a statistic word.
+    val soundsLikeQuestionRequest =
+        text.contains("?") ||
+            text.contains(" zeig") ||
+            text.contains(" wie oft") ||
+            text.contains("wie viele") ||
+            text.contains("how often") ||
+            text.contains("how many") ||
+            text.contains("quante volte") ||
+            text.contains("quanto spesso") ||
+            text.contains("hoe vaak") ||
+            text.contains("hoeveel keer") ||
+            text.contains("combien de fois") ||
+            text.contains("cuántas veces") ||
+            text.contains("cuantas veces") ||
+            listOf(
+                    " was ",
+                    " welche ",
+                    " welcher ",
+                    " welches ",
+                    " welche ",
+                    " analysiere ",
+                    " analysieren ",
+                    " what ",
+                    " which ",
+                    " how ",
+                    " show ",
+                    " analyse ",
+                    " analizza ",
+                    " analyser ",
+                    " utilizza ",
+                    " mostra ")
+                .any { text.contains(it) }
+    return soundsLikeQuestionRequest && statsTerms.any { text.contains(it) }
   }
 
   /**

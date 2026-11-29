@@ -76,6 +76,51 @@ abstract class AI : CodBi(), IPluginServletAction {
     @Volatile @JvmStatic var matomoApiKey: String? = null
 
     /**
+     * Matomo site (idSite) whose statistics the AI assistant queries — the dashboard's
+     * "Aufrufe"/views counter. Configured via the plugin property `AI_FormAssistant_Matomo_SiteID`.
+     * When set, statistics are read from this single site (matching how the "XIMA Formular-Matomo
+     * Tracking" dashboard is hard-coded to `idSite=7`); when blank, all sites the token can access
+     * are queried.
+     */
+    @Volatile @JvmStatic var matomoSiteId: String? = null
+
+    /**
+     * CSV of (at least two) ascending numbers defining the green/yellow/red severity bands for the
+     * **usage** ("most used fields") Matomo field statistic shown as the per-element badge on the
+     * designer canvas. Configured via the plugin property
+     * `AI_FormAssistant_Matomo_FieldThresholds_Usage` (default `5,15,30`).
+     */
+    @Volatile @JvmStatic var matomoFieldThresholdsUsage: String? = null
+
+    /**
+     * CSV of ascending numbers defining the severity bands for the **dwell time** ("Verweildauer")
+     * Matomo field statistic (seconds). Plugin property
+     * `AI_FormAssistant_Matomo_FieldThresholds_Dwell` (default `10,20,30`).
+     */
+    @Volatile @JvmStatic var matomoFieldThresholdsDwell: String? = null
+
+    /**
+     * CSV of ascending numbers defining the severity bands for the **corrections** Matomo field
+     * statistic. Plugin property `AI_FormAssistant_Matomo_FieldThresholds_Corrections` (default
+     * `1,3,10`).
+     */
+    @Volatile @JvmStatic var matomoFieldThresholdsCorrections: String? = null
+
+    /**
+     * Parses a CSV of numbers (e.g. `"10, 20, 30"`) into a sorted ascending list. When fewer than
+     * two usable numbers are present, [defaults] (also a CSV) is parsed instead. Used for the
+     * per-field badge severity thresholds.
+     */
+    @JvmStatic
+    fun parseFieldThresholds(raw: String?, defaults: String): List<Double> {
+      val parsed = raw?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() } ?: emptyList()
+      val effective =
+          if (parsed.size >= 2) parsed
+          else defaults.split(",").mapNotNull { it.trim().toDoubleOrNull() }
+      return effective.sorted()
+    }
+
+    /**
      * LDAP request URL that the CodBi LDAP functionalities use when their own `URL` parameter is
      * empty. Configured via the plugin property `LDAP_URL` (frontend domain) — see also
      * [ldapUrlBackend]; the form runtime resolves whichever of the two matches the browser's domain
@@ -329,6 +374,27 @@ abstract class AI : CodBi(), IPluginServletAction {
         ?.trim()
         ?.takeIf { it.isNotBlank() }
         ?.let { matomoApiKey = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_SiteID")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { matomoSiteId = it }
+    // Per-field Matomo badge severity thresholds (CSV of ascending numbers).
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Usage")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { matomoFieldThresholdsUsage = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Dwell")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { matomoFieldThresholdsDwell = it }
+    configData.properties
+        .getProperty("AI_FormAssistant_Matomo_FieldThresholds_Corrections")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?.let { matomoFieldThresholdsCorrections = it }
 
     if (!expirationValue.isNullOrBlank()) {
       expirationValue.toLongOrNull()?.let {

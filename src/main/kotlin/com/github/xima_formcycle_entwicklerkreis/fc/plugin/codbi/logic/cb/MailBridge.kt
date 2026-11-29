@@ -44,8 +44,10 @@ object MailBridge : CodBi() {
 
   // region Configuration (set during plugin initialisation)
 
-  /** Whether the mail bridge is enabled. Enable via `AI_Mail_Enabled=true`. */
-  @Volatile var enabled: Boolean = false
+  /**
+   * Whether the mail bridge is enabled. Enabled by default; disable via `AI_Mail_Enabled=false`.
+   */
+  @Volatile var enabled: Boolean = true
 
   /** Regex pattern that recipient addresses must match. `null` = allow all. */
   @Volatile var allowedRecipientPattern: Regex? = null
@@ -108,9 +110,13 @@ object MailBridge : CodBi() {
    *
    * @param to Recipient email address.
    * @param subject Email subject.
-   * @param body Email body (plain text).
+   * @param body Email body. Plain text by default; when [html] is true it is treated as an HTML
+   *   fragment (e.g. from the chat's TinyMCE mail editor) and wrapped into a minimal HTML document
+   *   send with the `text/html` content type so mail clients render it.
    * @param sessionId The streaming session ID for per-session rate limiting.
    * @param clientIP The IP address of the requesting client (for audit logging).
+   * @param html When true the body is an HTML fragment and is sent as `text/html` instead of plain
+   *   text.
    * @return A [MailResult] indicating success or failure with a reason.
    */
   fun sendMail(
@@ -118,9 +124,13 @@ object MailBridge : CodBi() {
       subject: String,
       body: String,
       sessionId: String,
-      clientIP: String = "unknown"
+      clientIP: String = "unknown",
+      html: Boolean = false
   ): MailResult {
     if (!enabled) {
+      log(
+          LogLevel.WARNING,
+          "Mail bridge is DISABLED (AI_Mail_Enabled=false) - refusing to send mail")
       return MailResult(success = false, error = "\u2709\uFE0F\uD83D\uDEAB")
     }
 
@@ -161,10 +171,23 @@ object MailBridge : CodBi() {
 
     // Sanitize subject (prevent header injection)
     val safeSubject = subject.replace(Regex("[\r\n]"), " ").take(200)
-    val safeBody = body.take(50_000) + "\n\n\u2728 $aiDisclaimer"
+    // Build the final body. Plain-text messages keep their raw text; HTML fragments are wrapped in
+    // a
+    // minimal document (generic-ish font so the AI's list/paragraph tags render instead of
+    // appearing
+    // as literal source) and the disclaimer is appended as a muted footer.
+    val mimeType = if (html) "text/html" else "text/plain"
+    val safeBody =
+        if (html) {
+          "<html><body style=\"font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; font-size: 14px; color: #1f2937;\">" +
+              (body.take(50_000).ifBlank { "<p></p>" }) +
+              "<br /><p style=\"color:#6b7280; font-size:12px;\">\u2728 $aiDisclaimer</p></body></html>"
+        } else {
+          body.take(50_000) + "\n\n\u2728 $aiDisclaimer"
+        }
 
     return try {
-      sendViaFormcycleApi(to, safeSubject, safeBody)
+      sendViaFormcycleApi(to, safeSubject, safeBody, mimeType)
 
       // Record successful send for rate limiting
       sessionCount.incrementAndGet()
@@ -190,7 +213,7 @@ object MailBridge : CodBi() {
    * All FC mail classes are in `fc-logic` (test-scoped at compile time) but available at runtime,
    * so reflection is required.
    */
-  private fun sendViaFormcycleApi(to: String, subject: String, body: String) {
+  private fun sendViaFormcycleApi(to: String, subject: String, body: String, mimeType: String) {
     // 1. Get system mail context via MailContextProvider (static, no DB query needed)
     val contextProviderClass = Class.forName("de.xima.fc.mail.MailContextProvider")
     val mailContext =
@@ -219,7 +242,7 @@ object MailBridge : CodBi() {
                 String::class.java, // senderName
                 String::class.java // to
                 )
-            .newInstance(subject, body, "text/plain", senderAddr, senderName, to)
+            .newInstance(subject, body, mimeType, senderAddr, senderName, to)
 
     // 4. Send via IMailContext.send(IBaseMailData)
     val mailContextInterface = Class.forName("de.xima.fc.mail.interfaces.IMailContext")

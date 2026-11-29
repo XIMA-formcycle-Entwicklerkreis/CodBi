@@ -1,5 +1,5 @@
 // #region Imports
-import { $, Callbacks, Editors, type IPropertyDescriptor, type TEditorCfg } from "@de-xima/fc-form-designer";
+import { $, Callbacks, Editors, getJQuery, type IPropertyDescriptor, type TEditorCfg } from "@de-xima/fc-form-designer";
 import { Constants } from "codbi-common";
 import { i18n } from "./i18n.js";
 // #endregion Imports
@@ -187,15 +187,15 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
       }
       // Drop a leftover container from a previous editor instance (the panel may be rebuilt without
       // removing the wrapper of the old row), then place this one.
-      document.querySelectorAll(".codbi-quick-links").forEach((el) => {
+      for (const el of document.querySelectorAll(".codbi-quick-links")) {
         if (el !== aside) {
           el.remove();
         }
-      });
+      }
       // Already wrapped (e.g. `place` ran twice for the same instance)? Then only ensure the aside is
       // the last child of the wrapper.
       const existingWrapper = row.parentElement?.closest(".codbi-quick-links-host");
-      if (existingWrapper && existingWrapper.contains(row)) {
+      if (existingWrapper?.contains(row)) {
         existingWrapper.appendChild(aside);
         return;
       }
@@ -258,6 +258,25 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
    * side we render: `"form"` (structure diagram) or `"workflow"` (workflow graph).
    */
   private static readonly HISTORY_OPEN_EVENT = "codbi:history:open";
+
+  /**
+   * Dispatched by the "Matomo statistics" button so the mounted `cb-ai-assistant` host fetches the
+   * Matomo dashboard for the CURRENT form (scoped via the active formKey) and opens it in a dialog.
+   */
+  private static readonly MATOMO_OPEN_EVENT = "codbi:matomo:open";
+
+  /**
+   * Form property persisted by the "Feld-Statistiken" switch that sits next to the "Matomo
+   * statistics" button. Default OFF; stored with the form. (Literal — mirrors the value in
+   * `constants.properties` — so the switch works even if the generated constant set lags a build.)
+   */
+  private static readonly FIELD_STATS_PROPERTY = "codbi-prop-show-matomo-field-stats";
+
+  /**
+   * Dispatched when the field-stats switch is flipped so the always-mounted `cb-ai-assistant` host
+   * reacts (fetch/reuse the current form's field analytics and push them to the canvas overlay).
+   */
+  private static readonly FIELD_STATS_TOGGLE_EVENT = "codbi:matomo:fieldstats:toggle";
 
   /**
    * Builds the quick links shown below the "Preview" switch: the form assistant and the local API
@@ -327,8 +346,113 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
     );
     historyGroup.append(formHistory, workflowHistory);
 
-    container.append(assistantGroup, historyGroup);
+    // Matomo statistics for the CURRENT form — a third, single-button row directly below the two
+    // history buttons. It is shown enabled only when the administrator has configured the Matomo
+    // plugin properties; otherwise it stays visible but DISABLED, with a tooltip explaining what it
+    // is for and why it cannot be used yet.
+    const matomoGroup = document.createElement("div");
+    // `--matomo` makes this row WRAP inside the (narrow) property panel so the switch can never be
+    // clipped off the right edge: it sits to the right of the button when there is room, otherwise
+    // directly below it.
+    matomoGroup.className = "codbi-quick-actions codbi-quick-actions--matomo";
+    const matomo = this.buildQuickAction(
+      "first",
+      "pi pi-chart-bar",
+      "designer.quicklink.matomo.label",
+      "designer.quicklink.matomo",
+      () => {
+        // The always-mounted `cb-ai-assistant` host fetches per-form Matomo statistics (scoped to
+        // the active form) and opens them in a dashboard dialog.
+        document.dispatchEvent(new CustomEvent(CodbiSwitchEditor.MATOMO_OPEN_EVENT));
+      },
+    );
+    // The switch sits directly next to the Matomo button and toggles the per-element field-stat
+    // badges (usage / dwell / corrections) on the design canvas.
+    matomoGroup.append(matomo, this.buildFieldStatsSwitch());
+    // On mount, ask the backend whether Matomo is configured, then enable the button (and swap its
+    // tooltip to the opening hint) — or keep it disabled with an explanatory tooltip.
+    CodbiSwitchEditor.seedMatomoConfigured(matomo);
+
+    container.append(assistantGroup, historyGroup, matomoGroup);
     return container;
+  }
+
+  /**
+   * Builds the "Feld-Statistiken" switch shown next to the "Matomo statistics" button. It edits the
+   * persisted form property {@link FIELD_STATS_PROPERTY} (default OFF) and notifies the mounted
+   * `cb-ai-assistant` host, which fetches (or reuses) the current form's Matomo field analytics for
+   * the current month and pushes them to the designer overlay for the per-element badges.
+   */
+  private buildFieldStatsSwitch(): HTMLElement {
+    const lang = (document.documentElement.lang || navigator.language || "de").toLowerCase();
+    const de = lang.startsWith("de");
+    const caption = de ? "Feld-Statistiken" : "Field stats";
+    const title = de
+      ? "Matomo-Feldstatistiken (Nutzung, Verweildauer, Korrekturen) als Badges auf den Formularelementen anzeigen"
+      : "Show Matomo field statistics (usage, dwell time, corrections) as badges on the form elements";
+    const group = document.createElement("span");
+    group.className = "codbi-switch-group codbi-fieldstats-switch";
+    group.title = title;
+    const built = this.buildSwitch(`${CodbiSwitchEditor.FIELD_STATS_PROPERTY}-input`, title);
+    const input = built.input;
+    // Seed from the persisted form property (the designer never calls setValue for this property,
+    // because it is not a dedicated property-editor row — the switch lives in the quick-links aside).
+    input.checked = readBoolean(this.config.designer, CodbiSwitchEditor.FIELD_STATS_PROPERTY);
+    input.addEventListener("change", () => {
+      const on = input.checked;
+      this.persist(CodbiSwitchEditor.FIELD_STATS_PROPERTY, on ? this.onValue : this.offValue);
+      try {
+        document.dispatchEvent(
+          new CustomEvent(CodbiSwitchEditor.FIELD_STATS_TOGGLE_EVENT, { detail: { enabled: on } }),
+        );
+      } catch {
+        /* ignore */
+      }
+    });
+    const cap = document.createElement("span");
+    cap.className = "codbi-switch__caption";
+    cap.textContent = caption;
+    group.append(built.label, cap);
+    console.info("[CodBi] Matomo field-stats switch mounted", {
+      property: CodbiSwitchEditor.FIELD_STATS_PROPERTY,
+      checked: input.checked,
+    });
+    return group;
+  }
+
+  /**
+   * Resolves the backend's Matomo-configured status once and drives the Matomo quick-link button's
+   * enabled state. When the administrator has NOT configured the plugin properties
+   * (`AI_FormAssistant_Matomo_URL` / `AI_FormAssistant_Matomo_APIKey`) the button stays disabled and
+   * shows an explanatory tooltip — the button itself is always present, so users learn about the
+   * feature even before it is configured.
+   */
+  private static seedMatomoConfigured(button: HTMLButtonElement): void {
+    const baseUrl = `${window.location.href.split("/").slice(0, 4).join("/")}/`;
+    getJQuery().ajax({
+      url: `${baseUrl}plugin?name=CodBi_AICodBiAssistant`,
+      type: "GET",
+      headers: { "X-Action": "Status" },
+      dataType: "json",
+      success: (response: { status?: string; matomoConfigured?: boolean; error?: string } | null) => {
+        const configured = response?.matomoConfigured === true && response?.status === "ok";
+        if (!configured) {
+          // Leave the button disabled and explain WHY it is disabled (and what it is for).
+          button.disabled = true;
+          const translate = i18n as (key: string) => string;
+          const title = translate("designer.quicklink.matomo.disabled");
+          button.title = title;
+          button.setAttribute("aria-label", translate("designer.quicklink.matomo.label"));
+          button.classList.add("codbi-quick-action--disabled");
+        }
+      },
+      error: () => {
+        // Status could not be read (DB down / network) — fail closed: keep the button disabled
+        // rather than letting a click open an empty dialog.
+        button.disabled = true;
+        button.classList.add("codbi-quick-action--disabled");
+      },
+    });
   }
 
   /** Builds one `<label class="codbi-switch"><input><span.track>…</span></label>` switch. */

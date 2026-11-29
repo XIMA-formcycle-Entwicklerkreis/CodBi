@@ -3581,6 +3581,8 @@ const OWN_NODE_SELECTOR = [
   ".codbi-elem-preview",
   ".codbi-func-preview--rendered",
   "#codbi-elem-marker-css",
+  ".codbi-matomo-badge",
+  "#codbi-matomo-fieldstats-css",
 ].join(", ");
 
 /** Attributes whose changes are worth reporting — everything else is designer noise. */
@@ -3667,7 +3669,13 @@ function isOwnMutation(record: MutationRecord): boolean {
  * injected, no mutation can have taken one of our widgets down.
  */
 function hasTrackedWidgets(): boolean {
-  return badges.size > 0 || funcBadges.size > 0 || previewSwitches.size > 0 || pinnedPreviewWrappers.size > 0;
+  return (
+    badges.size > 0 ||
+    funcBadges.size > 0 ||
+    previewSwitches.size > 0 ||
+    pinnedPreviewWrappers.size > 0 ||
+    matomoBadges.size > 0
+  );
 }
 
 function lostOwnWidgets(): boolean {
@@ -3682,6 +3690,11 @@ function lostOwnWidgets(): boolean {
     }
   }
   for (const widget of previewSwitches.values()) {
+    if (!widget.isConnected) {
+      return true;
+    }
+  }
+  for (const widget of matomoBadges.values()) {
     if (!widget.isConnected) {
       return true;
     }
@@ -5323,6 +5336,13 @@ function refreshBadges(): void {
   try {
     const designer = designerInstance();
     const items = designer?.items ?? {};
+    // Per-field Matomo badges are an INDEPENDENT mode (toggled by its own form property), so they are
+    // refreshed here regardless of the "mark CodBi elements" state.
+    try {
+      refreshFieldStatsBadges(items);
+    } catch (x) {
+      console.error("[CodBi] Matomo field stats: refresh failed", x);
+    }
     const liveMirrors = new Set<string>();
     const liveFuncs = new Set<string>();
     const livePreview = new Set<string>();
@@ -5592,6 +5612,583 @@ function onKeyDown(event: KeyboardEvent): void {
   // binding here toggled the per-element preview (writing `data-cb-elem-preview`) and stole that shortcut.
 }
 
+// #region Matomo per-field statistics badges
+/** Form property toggling the per-element Matomo field-stat badges (default OFF). Literal so the
+ *  overlay resolves the SAME property the switch persists, even if generated constants lag. */
+const SHOW_FIELD_STATS_PROPERTY = "codbi-prop-show-matomo-field-stats";
+
+/** One field's Matomo statistics, keyed by the element's field name (normalized). */
+interface IMatomoFieldStatEntry {
+  usage?: number;
+  dwell?: number;
+  corrections?: number;
+}
+
+/** Per-stat severity thresholds (ascending numbers). */
+interface IMatomoThresholds {
+  usage: number[];
+  dwell: number[];
+  corrections: number[];
+}
+
+/** Runtime switch override reported by the config-panel switch (null → read the form property). */
+let fieldStatsEnabled: boolean | null = null;
+/** Raw fieldAnalytics object received from the AI host. */
+let fieldStatsAnalytics: Record<string, unknown> | null = null;
+/** Severity thresholds (defaults until the host reports the configured values). */
+let fieldStatsThresholds: IMatomoThresholds = {
+  usage: [5, 15, 30],
+  dwell: [10, 20, 30],
+  corrections: [1, 3, 10],
+};
+/** Element-name → statistics map built from {@link fieldStatsAnalytics}. */
+let fieldStatsMap = new Map<string, IMatomoFieldStatEntry>();
+/** Injected Matomo badge per item id. */
+const matomoBadges = new Map<string, HTMLElement>();
+/** Timestamp (ms) of the last "please send the stats" request, to throttle retries. */
+let fieldStatsLastRequestAt = 0;
+
+/** Clock icon (dwell time) — always rendered white on a coloured chip. */
+const CLOCK_ICON_SVG =
+  '<svg viewBox="0 0 16 16" width="9" height="9" aria-hidden="true">' +
+  '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/>' +
+  '<path d="M8 4.5V8l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+/** Pencil icon (corrections) — always rendered white on a coloured chip. */
+const PENCIL_ICON_SVG =
+  '<svg viewBox="0 0 16 16" width="9" height="9" aria-hidden="true">' +
+  '<path d="M3 13l1-3 6.5-6.5 2 2L6 12l-3 1Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>' +
+  '<path d="M9.5 4.5l2 2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+
+/**
+ * Stylesheet for the combined per-field Matomo badge: a pill anchored to the element's BOTTOM-RIGHT
+ * corner. The pill's BACKGROUND is a horizontal gradient built from the severity colour of every
+ * displayed statistic (see `ensureMatomoBadge`), so when the statistics have different warning
+ * levels the colour transitions smoothly instead of switching hard. Icons stay white on a subtle
+ * translucent chip; numbers are white and grow with their severity level.
+ */
+const MATOMO_BADGE_CSS = `
+.codbi-matomo-badge{position:absolute;bottom:4px;right:4px;z-index:6;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;padding:2px 7px;background:#334155;border:1px solid rgba(255,255,255,.4);border-radius:999px;box-shadow:0 1px 3px rgba(15,23,42,.35);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1;white-space:nowrap;pointer-events:auto;user-select:none;cursor:default;color:#fff}
+.codbi-matomo-stat{display:inline-flex;align-items:center;gap:3px}
+.codbi-matomo-stat__icon{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;color:#fff;flex:0 0 auto;background:rgba(255,255,255,.2)}
+.codbi-matomo-stat__icon svg{display:block;width:9px;height:9px}
+.codbi-matomo-stat__num{font-weight:600;color:#fff;text-shadow:0 1px 1px rgba(0,0,0,.35)}
+.codbi-matomo-stat--lvl1 .codbi-matomo-stat__num{font-size:11px;font-weight:600}
+.codbi-matomo-stat--lvl2 .codbi-matomo-stat__num{font-size:13px;font-weight:700}
+.codbi-matomo-stat--lvl3 .codbi-matomo-stat__num{font-size:15px;font-weight:800}
+.codbi-matomo-stat--lvl4 .codbi-matomo-stat__num{font-size:17px;font-weight:900}
+`;
+const matomoStyledRoots = new WeakSet<TMarkerRoot>();
+
+/** Row keys that never carry the numeric metric of a field-analytics row. */
+const MATOMO_META_KEYS = new Set(["label", "name", "rank", "idsiteform", "siteId", "title"]);
+/** Known correction-count column keys, tried before the generic "first numeric" fallback. */
+const MATOMO_CORRECTION_KEYS = [
+  "nb_corrections",
+  "corrections",
+  "nb_edits",
+  "edits",
+  "nb_changes",
+  "count",
+  "total",
+  "nb_hits",
+  "hits",
+];
+
+/** Whether the designer UI language is German (used for the badge tooltips). */
+function fieldStatsLangDe(): boolean {
+  try {
+    const lang = (document.documentElement.lang || navigator.language || "de").toLowerCase();
+    return lang.startsWith("de");
+  } catch {
+    return true;
+  }
+}
+
+/** Whether the field-stat badges are currently ON (switch override, else the persisted property). */
+function isFieldStatsEnabled(): boolean {
+  if (fieldStatsEnabled !== null) {
+    return fieldStatsEnabled;
+  }
+  try {
+    const value = designerInstance()?.getFormPropertyValueForCurrentLang?.(SHOW_FIELD_STATS_PROPERTY);
+    return value === "1" || value === 1 || value === true || value === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** Parses a possibly-stringified number (handles "12", "12.5", "12%", "1.234,5"). */
+function fieldStatToNumber(value: unknown): number {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value === "string") {
+    const n = Number.parseFloat(value.replace("%", "").replace(",", "."));
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+/** Normalizes a field label/name for matching (trim + lowercase). */
+function normalizeFieldKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/** The human label of a field-analytics row. */
+function fieldStatLabel(row: Record<string, unknown>): string {
+  for (const key of ["label", "name", "title"]) {
+    const v = row[key];
+    if (typeof v === "string" && v.trim()) {
+      return v.trim();
+    }
+  }
+  return "";
+}
+
+/** Preferred metric columns for the "most used fields" (usage) statistic, most specific first. */
+const MATOMO_USAGE_KEYS = [
+  "nb_visits",
+  "nb_hits",
+  "hits",
+  "nb_actions",
+  "nb_interactions",
+  "interactions",
+  "nb_form_starters",
+  "count",
+  "value",
+];
+
+/** Preferred metric columns for the field "dwell time" statistic (`time` is Matomo's column). */
+const MATOMO_TIMING_KEYS = [
+  "time",
+  "avg_time",
+  "average_time",
+  "time_avg",
+  "avgtime",
+  "duration",
+  "time_spent",
+  "timespent",
+  "avg",
+  "value",
+];
+
+/** Reads the first present preferred metric column from [keys], else the largest remaining numeric
+ *  value (ignoring the meta columns). Prevents a timing/id/count column masquerading as another
+ *  statistic. */
+function fieldStatMetric(row: Record<string, unknown>, keys: readonly string[]): number {
+  for (const key of keys) {
+    if (key in row) {
+      const n = fieldStatToNumber(row[key]);
+      if (n > 0) {
+        return n;
+      }
+    }
+  }
+  let max = 0;
+  for (const [key, value] of Object.entries(row)) {
+    if (MATOMO_META_KEYS.has(key)) {
+      continue;
+    }
+    const n = fieldStatToNumber(value);
+    if (n > max) {
+      max = n;
+    }
+  }
+  return max;
+}
+
+/** Raw dwell-time metric of one field-timings row. */
+function fieldStatDwellRaw(row: Record<string, unknown>): number {
+  return fieldStatMetric(row, MATOMO_TIMING_KEYS);
+}
+
+/**
+ * Unit factor for a field-timings dataset. Matomo's FormAnalytics returns the field time in
+ * MILLISECONDS in some versions (the `time` column); an average dwell of many minutes per field is
+ * implausible, so when the MEDIAN raw value is large the whole dataset is treated as milliseconds
+ * (÷1000). A dataset already in seconds (median small) is left unchanged. Computed once per dataset
+ * so every badge scales consistently with the dialog chart.
+ */
+function fieldStatDwellScale(rows: Array<Record<string, unknown>>): number {
+  const values = rows
+    .map((r) => fieldStatDwellRaw(r))
+    .filter((v) => v > 0)
+    .sort((a, b) => a - b);
+  if (values.length === 0) {
+    return 1;
+  }
+  const median = values[Math.floor(values.length / 2)];
+  return median > 300 ? 1 / 1000 : 1;
+}
+
+/** Correction count of a row: a known correction key first, else the largest remaining number. */
+function fieldStatCorrectionMetric(row: Record<string, unknown>): number {
+  for (const key of MATOMO_CORRECTION_KEYS) {
+    if (key in row) {
+      const n = fieldStatToNumber(row[key]);
+      if (n > 0) {
+        return n;
+      }
+    }
+  }
+  let max = 0;
+  for (const [key, value] of Object.entries(row)) {
+    if (MATOMO_META_KEYS.has(key)) {
+      continue;
+    }
+    const n = fieldStatToNumber(value);
+    if (n > max) {
+      max = n;
+    }
+  }
+  return max;
+}
+
+/** Builds the element-name → statistics map from the raw `fieldAnalytics` object. */
+function buildFieldStatsMap(analytics: Record<string, unknown> | null): Map<string, IMatomoFieldStatEntry> {
+  const map = new Map<string, IMatomoFieldStatEntry>();
+  if (!analytics) {
+    return map;
+  }
+  const rowsOf = (key: string): Array<Record<string, unknown>> => {
+    const value = analytics[key];
+    return Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
+  };
+  const put = (label: string, kind: keyof IMatomoFieldStatEntry, value: number): void => {
+    if (!label || !(value > 0)) {
+      return;
+    }
+    const key = normalizeFieldKey(label);
+    if (!key) {
+      return;
+    }
+    const entry = map.get(key) ?? {};
+    if (entry[kind] == null || value > (entry[kind] as number)) {
+      entry[kind] = value;
+    }
+    map.set(key, entry);
+  };
+  const timingRows = rowsOf("fieldTimings");
+  const dwellScale = fieldStatDwellScale(timingRows);
+  for (const row of rowsOf("mostUsedFields")) {
+    put(fieldStatLabel(row), "usage", fieldStatMetric(row, MATOMO_USAGE_KEYS));
+  }
+  for (const row of timingRows) {
+    put(fieldStatLabel(row), "dwell", fieldStatDwellRaw(row) * dwellScale);
+  }
+  for (const row of rowsOf("fieldCorrections")) {
+    put(fieldStatLabel(row), "corrections", fieldStatCorrectionMetric(row));
+  }
+  return map;
+}
+
+/**
+ * Coerces the raw thresholds payload into arrays with defaults.
+ *
+ * Direction differs per statistic:
+ * - **dwell** and **corrections**: higher = worse, so thresholds are sorted ASCENDING
+ *   (`[greenMax, yellowMax, deepRedMin]`).
+ * - **usage**: higher = better, so thresholds are sorted DESCENDING
+ *   (`[greenMin, yellowMin, deepRedBelow]`): a higher usage count is greener.
+ */
+function sanitizeThresholds(raw: unknown): IMatomoThresholds {
+  const src = (raw ?? {}) as { usage?: unknown; dwell?: unknown; corrections?: unknown };
+  const arr = (value: unknown, fallback: number[], direction: "asc" | "desc"): number[] => {
+    const parsed = Array.isArray(value) ? value.map((x) => fieldStatToNumber(x)).filter((x) => x > 0) : [];
+    if (parsed.length < 2) {
+      return fallback;
+    }
+    return parsed.sort((a, b) => (direction === "asc" ? a - b : b - a));
+  };
+  return {
+    usage: arr(src.usage, [30, 15, 5], "desc"),
+    dwell: arr(src.dwell, [10, 20, 30], "asc"),
+    corrections: arr(src.corrections, [1, 3, 10], "asc"),
+  };
+}
+
+/**
+ * Classifies a value against the thresholds → a colour + an increasing size level.
+ *
+ * @param higherIsBetter usage (`true`): thresholds are descending and a HIGHER value is greener
+ *   (green ≥ t0, yellow ≥ t1, red below t1, deepest red below t2).
+ * @param higherIsBetter `false` (dwell/corrections): thresholds are ascending and a HIGHER value is
+ *   worse (green ≤ t0, yellow ≤ t1, red above t1, deepest red above t2).
+ */
+function classifyStat(
+  value: number,
+  thresholds: number[],
+  higherIsBetter: boolean,
+): { color: "green" | "yellow" | "red"; level: 1 | 2 | 3 | 4 } {
+  if (!Array.isArray(thresholds) || thresholds.length < 2) {
+    return { color: "green", level: 1 };
+  }
+  if (higherIsBetter) {
+    if (value >= thresholds[0]) {
+      return { color: "green", level: 1 };
+    }
+    if (value >= thresholds[1]) {
+      return { color: "yellow", level: 2 };
+    }
+    return { color: "red", level: thresholds.length >= 3 && value < thresholds[2] ? 4 : 3 };
+  }
+  if (value <= thresholds[0]) {
+    return { color: "green", level: 1 };
+  }
+  if (value <= thresholds[1]) {
+    return { color: "yellow", level: 2 };
+  }
+  return { color: "red", level: thresholds.length >= 3 && value > thresholds[2] ? 4 : 3 };
+}
+
+/** Formats a statistic value for the badge. Dwell time is shown in seconds, switching to whole/
+ *  decimal minutes once it reaches 60 s (e.g. `90s` → `1.5min`); the others are integers. */
+function formatStat(value: number, kind: keyof IMatomoFieldStatEntry): string {
+  if (kind === "dwell") {
+    if (value >= 60) {
+      // One decimal, but no trailing ".0" (1.0 → "1min", 1.5 → "1.5min").
+      const minutes = Math.round((value / 60) * 10) / 10;
+      return `${minutes}min`;
+    }
+    return `${Math.round(value)}s`;
+  }
+  return String(Math.round(value));
+}
+
+/** Candidate field names of an element (item properties + the rendered `data-name`). */
+function fieldNameCandidates(item: IMarkerItemLike, anchor: HTMLElement): string[] {
+  const props = propertiesOf(item) ?? {};
+  const out = new Set<string>();
+  for (const key of ["name", "caption", "label", "title"]) {
+    const value = stringProp(props, key);
+    if (value) {
+      out.add(value);
+    }
+  }
+  try {
+    const el = anchor.querySelector<HTMLElement>("[data-name]");
+    const dataName = el?.getAttribute("data-name");
+    if (dataName) {
+      out.add(dataName);
+    }
+  } catch {
+    /* ignore */
+  }
+  return Array.from(out);
+}
+
+/** Injects the Matomo badge stylesheet into `root` (once). */
+function installMatomoBadgeStyles(root: TMarkerRoot): void {
+  if (matomoStyledRoots.has(root)) {
+    return;
+  }
+  matomoStyledRoots.add(root);
+  try {
+    const doc = root instanceof Document ? root : (root.ownerDocument ?? document);
+    const style = doc.createElement("style");
+    style.id = "codbi-matomo-fieldstats-css";
+    style.textContent = MATOMO_BADGE_CSS;
+    if (root instanceof Document) {
+      (root.head ?? root.documentElement)?.appendChild(style);
+    } else {
+      root.appendChild(style);
+    }
+  } catch (x) {
+    console.error("[CodBi] Matomo field stats: could not inject the badge stylesheet", x);
+  }
+}
+
+/** Creates or updates the combined Matomo badge for one element (no-op when unchanged). */
+function ensureMatomoBadge(
+  item: IMarkerItemLike,
+  anchor: HTMLElement,
+  entry: IMatomoFieldStatEntry,
+  fieldName: string,
+): void {
+  const id = item.getId?.() ?? "";
+  if (!id) {
+    return;
+  }
+  const signature = [
+    fieldName,
+    entry.usage ?? "",
+    entry.dwell ?? "",
+    entry.corrections ?? "",
+    JSON.stringify(fieldStatsThresholds),
+  ].join("|");
+  const existing = matomoBadges.get(id);
+  if (existing && existing.dataset.codbiMatomoSig === signature && existing.isConnected) {
+    return;
+  }
+  existing?.remove();
+  const doc = anchor.ownerDocument ?? document;
+  const badge = doc.createElement("div");
+  badge.className = "codbi-matomo-badge";
+  badge.dataset.codbiMatomoSig = signature;
+
+  let worst = 0; // 0 green, 1 yellow, 2 red
+  const colorRank: Record<string, number> = { green: 0, yellow: 1, red: 2 };
+  const colorHex: Record<string, string> = { green: "#1e9e68", yellow: "#d98e00", red: "#dc2626" };
+  const colors: string[] = [];
+  const addStat = (kind: keyof IMatomoFieldStatEntry, value: number | undefined, icon: string, label: string): void => {
+    if (value == null || !(value > 0)) {
+      return;
+    }
+    // Usage is inverted (higher = better); dwell/corrections are higher = worse.
+    const cls = classifyStat(value, fieldStatsThresholds[kind], kind === "usage");
+    colors.push(cls.color);
+    if (colorRank[cls.color] > worst) {
+      worst = colorRank[cls.color];
+    }
+    const group = doc.createElement("span");
+    group.className = `codbi-matomo-stat codbi-matomo-stat--${cls.color} codbi-matomo-stat--lvl${cls.level}`;
+    group.title = `${label}: ${formatStat(value, kind)}`;
+    const iconEl = doc.createElement("span");
+    iconEl.className = "codbi-matomo-stat__icon";
+    iconEl.innerHTML = icon;
+    const num = doc.createElement("span");
+    num.className = "codbi-matomo-stat__num";
+    num.textContent = formatStat(value, kind);
+    group.append(iconEl, num);
+    badge.appendChild(group);
+  };
+
+  const de = fieldStatsLangDe();
+  addStat("usage", entry.usage, EYE_ICON_SVG, de ? "Nutzung" : "Usage");
+  addStat("dwell", entry.dwell, CLOCK_ICON_SVG, de ? "Verweildauer (Ø)" : "Dwell time (avg.)");
+  addStat("corrections", entry.corrections, PENCIL_ICON_SVG, de ? "Korrekturen" : "Corrections");
+
+  if (badge.childElementCount === 0) {
+    return;
+  }
+  // Smoothly blend the severity colour of every displayed statistic into ONE gradient background
+  // (usage → dwell → corrections), so different warning levels transition instead of switching hard.
+  if (colors.length === 1) {
+    badge.style.background = colorHex[colors[0]];
+  } else if (colors.length > 1) {
+    const stops = colors.map((color, i) => `${colorHex[color]} ${Math.round((i / (colors.length - 1)) * 100)}%`);
+    badge.style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
+  }
+  badge.style.borderColor = colorHex[worst === 2 ? "red" : worst === 1 ? "yellow" : "green"];
+  badge.title = de ? `Matomo-Statistiken für "${fieldName}"` : `Matomo statistics for "${fieldName}"`;
+  ensureRelativeAnchor(anchor);
+  anchor.appendChild(badge);
+  matomoBadges.set(id, badge);
+}
+
+/** Re-applies (or clears) the per-element Matomo field-stat badges. Idempotent. */
+function refreshFieldStatsBadges(items: Record<string, IMarkerItemLike>): void {
+  const enabled = isFieldStatsEnabled();
+  if (!enabled) {
+    for (const badge of matomoBadges.values()) {
+      badge.remove();
+    }
+    matomoBadges.clear();
+    return;
+  }
+  // Ask the host for the data when the switch is on but nothing arrived yet. Throttled so it also
+  // retries once the (possibly still initializing) AI host is listening. Any badges from a previous
+  // dataset are removed so a period without data does not leave stale badges behind.
+  if (fieldStatsMap.size === 0) {
+    for (const badge of matomoBadges.values()) {
+      badge.remove();
+    }
+    matomoBadges.clear();
+    const now = Date.now();
+    if (now - fieldStatsLastRequestAt > 2500) {
+      fieldStatsLastRequestAt = now;
+      try {
+        document.dispatchEvent(new CustomEvent("codbi:matomo:fieldstats:request"));
+      } catch {
+        /* ignore */
+      }
+    }
+    return;
+  }
+  const live = new Set<string>();
+  for (const item of Object.values(items)) {
+    if (!item || isMirrorItem(item)) {
+      continue;
+    }
+    const anchor = anchorFor(item);
+    if (!anchor) {
+      continue;
+    }
+    let entry: IMatomoFieldStatEntry | undefined;
+    let matched = "";
+    for (const candidate of fieldNameCandidates(item, anchor)) {
+      const found = fieldStatsMap.get(normalizeFieldKey(candidate));
+      if (found) {
+        entry = found;
+        matched = candidate;
+        break;
+      }
+    }
+    if (!entry) {
+      continue; // Elements not represented in any Matomo panel get no badge.
+    }
+    const id = item.getId?.() ?? "";
+    if (!id) {
+      continue;
+    }
+    live.add(id);
+    // Observe the canvas document too, so a later re-render re-applies this badge even when the
+    // "mark CodBi elements" mode is OFF (the marker path otherwise installs the observer).
+    const root = rootFor(anchor);
+    observeRoot(root);
+    installMatomoBadgeStyles(root);
+    try {
+      ensureMatomoBadge(item, anchor, entry, matched);
+    } catch (x) {
+      console.error("[CodBi] Matomo field stats: could not render the badge", x);
+    }
+  }
+  for (const [id, badge] of Array.from(matomoBadges.entries())) {
+    if (!live.has(id)) {
+      badge.remove();
+      matomoBadges.delete(id);
+    }
+  }
+}
+
+/** Data update pushed by the AI host (fieldAnalytics + thresholds). */
+function onFieldStatsUpdate(event: Event): void {
+  const detail = (
+    event as CustomEvent<{
+      fieldAnalytics?: Record<string, unknown> | null;
+      thresholds?: unknown;
+    }>
+  ).detail;
+  fieldStatsAnalytics = detail?.fieldAnalytics ?? null;
+  if (detail?.thresholds != null) {
+    fieldStatsThresholds = sanitizeThresholds(detail.thresholds);
+  }
+  fieldStatsMap = buildFieldStatsMap(fieldStatsAnalytics);
+  scheduleRefresh();
+}
+
+/** The config-panel switch was flipped. */
+function onFieldStatsToggle(event: Event): void {
+  const enabled = (event as CustomEvent<{ enabled?: boolean }>).detail?.enabled;
+  if (typeof enabled === "boolean") {
+    fieldStatsEnabled = enabled;
+  }
+  if (enabled) {
+    fieldStatsLastRequestAt = 0;
+    try {
+      document.dispatchEvent(new CustomEvent("codbi:matomo:fieldstats:request"));
+    } catch {
+      /* ignore */
+    }
+  } else {
+    fieldStatsMap = new Map();
+    fieldStatsAnalytics = null;
+    fieldStatsLastRequestAt = 0;
+  }
+  scheduleRefresh();
+}
+// #endregion Matomo per-field statistics badges
+
 /** Installs the designer hooks, the ALT+V shortcut and the canvas mutation observers. */
 export function enableCodbiElementMarkers(): void {
   try {
@@ -5644,6 +6241,12 @@ export function enableCodbiElementMarkers(): void {
       }
       scheduleRefresh();
     });
+
+    // Matomo per-field statistics badges: the AI host pushes the analytics + thresholds, and the
+    // config-panel switch requests a refresh. Enable the badges automatically when the switch was
+    // persisted ON in the form.
+    document.addEventListener("codbi:matomo:fieldstats:update", onFieldStatsUpdate);
+    document.addEventListener("codbi:matomo:fieldstats:toggle", onFieldStatsToggle);
 
     // The designer frame (palette + properties panel) is always observed; the canvas root is
     // observed lazily once we reach a marker item there (see `observeRoot`).

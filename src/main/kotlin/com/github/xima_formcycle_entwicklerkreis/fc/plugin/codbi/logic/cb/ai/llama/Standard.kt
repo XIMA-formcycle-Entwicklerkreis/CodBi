@@ -398,9 +398,13 @@ class Standard : LLAMA() {
             (if (webAccessEnabled) "enabled" else "disabled"))
 
     // Configure MailBridge from plugin properties (enabled by default unless explicitly disabled)
-    props.getProperty("AI_Mail_Enabled")?.trim()?.lowercase()?.let { value ->
-      MailBridge.enabled = value in listOf("true", "1", "yes")
-    }
+    val aiMailEnabled = props.getProperty("AI_Mail_Enabled")?.trim()?.lowercase()
+    // default-ENABLED: when the property is absent or empty, keep the mail bridge ENABLED;
+    // it is disabled ONLY when the property is explicitly set to a false-y value.
+    MailBridge.enabled =
+        !(aiMailEnabled != null &&
+            aiMailEnabled.isNotEmpty() &&
+            aiMailEnabled !in listOf("true", "1", "yes"))
     props
         .getProperty("AI_Mail_AllowedRecipients")
         ?.trim()

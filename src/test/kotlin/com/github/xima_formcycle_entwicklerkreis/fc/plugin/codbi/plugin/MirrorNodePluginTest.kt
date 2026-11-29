@@ -434,6 +434,75 @@ class MirrorNodePluginTest {
         remapped.contains("[%unknownField%]"), "an unreferenced placeholder must stay intact")
   }
 
+  /**
+   * An element that is ITSELF mirrored in the source form is submitted under the INTERMEDIATE
+   * namespace there (`mir1_field`), so the source workflow names it that way. Reflecting that
+   * workflow into a form that mirrors the same element again yields the double-namespaced name —
+   * the placeholder must follow the whole chain instead of staying on `mir1_field` (which the
+   * reflecting form never submits, so it resolved to an EMPTY string).
+   */
+  @Test
+  fun `parameter remap follows a chain of mirror namespaces`() {
+    val (remapped, _) =
+        WorkflowLaneMaterializer.remapParams(
+            null,
+            null,
+            emptyMap(),
+            emptyMap(),
+            emptyMap(),
+            """{"body":"<p>[%mir1_field%] [[%other%]] [%outside%]</p>"}""",
+            mapOf("mir1_field" to "mir2_mir1_field"))
+
+    assertTrue(remapped.contains("[%mir2_mir1_field%]"), remapped)
+    assertTrue(remapped.contains("[%outside%]"), "a field outside the mirror must stay intact")
+  }
+
+  /**
+   * The RUNTIME names of a form are what a workflow placeholder has to use: its own item names plus
+   * the namespaced names its Mirror widgets contribute. The Mirror widget itself submits no value,
+   * while its materialized copies (ordinary items) do.
+   */
+  @Test
+  fun `runtime element names list the submitted items but not the mirror widget itself`() {
+    val form =
+        JSON.parseObject(
+            """{"items":[
+                 {"className":"XTextField","properties":{"id":"xi-tf-1","name":"tfName"}},
+                 {"className":"XContainer","properties":{"id":"xi-c-1","name":"cName","elements":["xi-tf-2"]}},
+                 {"className":"XTextField","properties":{"id":"xi-tf-2","name":"innerName","parentid":"xi-c-1"}},
+                 {"className":"XMirror","properties":{"id":"xi-m-1","name":"mir1",
+                    "codbi_mirror_form":"project-9","codbi_mirror_element":"xi-tf-9"}},
+                 {"className":"XTextField","properties":{"id":"xi-tf-3","name":"mir1_copied",
+                    "codbi_mirror_owner":"xi-m-1","parentid":"xi-m-1"}}]}""")
+
+    val names = MirrorFormAccess.runtimeElementNames(null, "project-1", form)
+
+    assertTrue(names.contains("tfName"), names.toString())
+    assertTrue(names.contains("innerName"), names.toString())
+    assertTrue(names.contains("mir1_copied"), names.toString())
+    assertFalse(names.contains("mir1"), "the Mirror widget itself submits no value")
+  }
+
+  /**
+   * Restricting the walk to the mirrored element keeps placeholders of the REFLECTING form out of
+   * the remap: only names INSIDE the mirrored subtree (the element included) may be namespaced.
+   */
+  @Test
+  fun `runtime element names can be restricted to the mirrored subtree`() {
+    val form =
+        JSON.parseObject(
+            """{"items":[
+                 {"className":"XTextField","properties":{"id":"xi-tf-1","name":"tfName"}},
+                 {"className":"XContainer","properties":{"id":"xi-c-1","name":"cName","elements":["xi-tf-2"]}},
+                 {"className":"XTextField","properties":{"id":"xi-tf-2","name":"innerName","parentid":"xi-c-1"}}]}""")
+
+    val names = MirrorFormAccess.runtimeElementNames(null, "project-1", form, "xi-c-1")
+
+    assertTrue(names.contains("cName"), "the mirrored element itself belongs to the subtree")
+    assertTrue(names.contains("innerName"), names.toString())
+    assertFalse(names.contains("tfName"), "an element outside the mirrored subtree is not mapped")
+  }
+
   /** A field OUTSIDE the mirrored element has no copy and must keep its source reference. */
   @Test
   fun `parameter remap leaves references without a mirrored copy untouched`() {

@@ -191,6 +191,18 @@ export interface CodbiSettings {
   };
   /** Global variables reflected from plugin properties prefixed with `GV_` (key is the part after the prefix). */
   gv: Record<string, string>;
+  /**
+   * GLOBALLY disables the CodBi loading animation for every form/element. Reflects the plugin
+   * property `DISABLE_LOADER`. More specific overrides (the form's CodBi panel switch and the
+   * per-element switch) take precedence (see {@link loaderDisabledFor}).
+   */
+  disableLoader?: boolean;
+  /**
+   * Disables the CodBi loading animation for ALL CodBi elements of the form this page renders.
+   * Written by the render callback from the form's CodBi panel switch; overrides the global
+   * `disableLoader`, but is itself overridden by a per-element `data-cb-LOADER="none"`.
+   */
+  disableFormLoader?: boolean;
 }
 
 /**
@@ -2570,6 +2582,31 @@ export class CodBi implements CodbiGlobal {
     return result;
   }
   /**
+   * Determines whether the loading animation shall be shown for the given {@link Element }, taking
+   * every disabling level into account. The most specific switch always wins:
+   *
+   * 1. **Per-element** `data-cb-LOADER` / `cbLOADER` attribute set to `"none"` disables the loader
+   *    for this element only (highest priority).
+   * 2. **Form-level** `window.codbiSettings.disableFormLoader` (the form's CodBi panel switch)
+   *    disables it for ALL CodBi elements of the form.
+   * 3. **Global** `window.codbiSettings.disableLoader` (the plugin property) disables it everywhere.
+   *
+   * @param element The element to check.
+   * @returns `true` when the loading animation must be suppressed for {@link element}, `false` otherwise.
+   */
+  protected loaderDisabledFor(element: Element): boolean {
+    if (
+      element
+        .getAttribute(element.hasAttribute("cbLOADER") ? "cbLOADER" : "data-cb-LOADER")
+        ?.toLocaleLowerCase()
+        .trim() === "none"
+    ) {
+      return true;
+    }
+    const settings = window.codbiSettings;
+    return settings?.disableFormLoader === true || settings?.disableLoader === true;
+  }
+  /**
    * Injects the {@link CodBiLogo } and a CSS loading animation after the given {@link destination }.
    *
    * @param destination The {@link Element } that shall precede the {@link CodBiLogo }. */
@@ -2794,10 +2831,7 @@ export class CodBi implements CodbiGlobal {
             // #endregion Check DB for override (once per functionality).
             // #region  Show loading animations and disable input as long as CodBi-Code for that element hasn't loaded,
             //          if not deactivated.
-            if (
-              toProcess.getAttribute("data-cb-LOADER")?.toLocaleLowerCase().trim() !== "none" &&
-              toProcess.tagName !== "HEAD"
-            ) {
+            if (!this.loaderDisabledFor(toProcess) && toProcess.tagName !== "HEAD") {
               this.injectLoadingAnim(toProcess);
             }
             // #endregion Show loading animations and disable input as long as CodBi-Code for that element hasn't loaded,
@@ -2833,13 +2867,7 @@ export class CodBi implements CodbiGlobal {
                 const currentElement = this.reQueryIfDetached(toProcess);
                 toInvoke(codbiAttributes, currentElement);
                 // #region Disable loading animation and remove logo when CodBi finished processing that element.
-                if (
-                  currentElement
-                    .getAttribute(currentElement.hasAttribute("cbLOADER") ? "cbLOADER" : "data-cb-LOADER")
-                    ?.toLocaleLowerCase()
-                    .trim() !== "none" &&
-                  currentElement.tagName !== "HEAD"
-                ) {
+                if (!this.loaderDisabledFor(currentElement) && currentElement.tagName !== "HEAD") {
                   this.removeLoaderAnim(currentElement);
                 }
                 // #endregion Disable loading animation and remove logo when CodBi finished processing that element.
@@ -2893,10 +2921,7 @@ export class CodBi implements CodbiGlobal {
 
                         toInvoke(codbiAttributesLocal, toApplyOn);
                         // #region Disable loading animation when CodBi finished processing that element.
-                        if (
-                          toProcess.getAttribute("data-cb-LOADER")?.toLocaleLowerCase().trim() !== "none" &&
-                          toApplyOn.tagName !== "HEAD"
-                        ) {
+                        if (!this.loaderDisabledFor(toApplyOn) && toApplyOn.tagName !== "HEAD") {
                           this.removeLoaderAnim(toApplyOn);
                         }
 
@@ -2969,13 +2994,7 @@ export class CodBi implements CodbiGlobal {
                     const currentElement = this.reQueryIfDetached(toProcess);
                     this.functionalities.get(functionality.toLowerCase().trim())(codbiAttributes, currentElement);
                     // #region Disable loading animation and remove logo when CodBi finished processing that element.
-                    if (
-                      currentElement
-                        .getAttribute(currentElement.hasAttribute("cbLOADER") ? "cbLOADER" : "data-cb-LOADER")
-                        ?.toLocaleLowerCase()
-                        .trim() !== "none" &&
-                      currentElement.tagName !== "HEAD"
-                    ) {
+                    if (!this.loaderDisabledFor(currentElement) && currentElement.tagName !== "HEAD") {
                       this.removeLoaderAnim(currentElement);
                     }
                     // #endregion Disable loading animation and remove logo when CodBi finished processing that element.

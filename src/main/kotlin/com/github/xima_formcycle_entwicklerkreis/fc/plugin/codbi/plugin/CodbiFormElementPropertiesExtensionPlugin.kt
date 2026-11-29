@@ -1,6 +1,7 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_ELEMENT_PROPERTY_DESIGNER_CSS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_ELEMENT_PROPERTY_FUNCS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_ELEMENT_PROPERTY_FUNCS_NAME
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_ELEMENT_PROPERTIES_EXTENSION_ID
@@ -45,7 +46,8 @@ class CodbiFormElementPropertiesExtensionPlugin :
     return IPluginFormElementPropertiesExtensionRetVal {
       listOf(
           XItemPropertyDesc(DESIGNER_ELEMENT_PROPERTY_FUNCS, ""),
-          XItemPropertyDesc(DESIGNER_ELEMENT_PROPERTY_FUNCS_NAME, ""))
+          XItemPropertyDesc(DESIGNER_ELEMENT_PROPERTY_FUNCS_NAME, ""),
+          XItemPropertyDesc(DESIGNER_ELEMENT_PROPERTY_DESIGNER_CSS, ""))
     }
   }
 }

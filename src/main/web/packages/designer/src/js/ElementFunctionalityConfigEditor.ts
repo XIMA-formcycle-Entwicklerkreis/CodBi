@@ -33,6 +33,7 @@ import {
 import { attachCssValueTooltip, openCssEditor } from "./CssEditor.js";
 import { cssValueSummary } from "./CssValueCodec.js";
 import { attachCsvValueTooltip, openCsvGridEditor } from "./CsvGridEditor.js";
+import { ensureElementDesignerCssEditorStyle } from "./ElementDesignerCssEditor.js";
 import { openEPBuilder } from "./EPBuilder.js";
 import {
   FUNC_ATTRIBUTE as VALUE_EDITOR_FUNC_ATTRIBUTE,
@@ -108,6 +109,17 @@ const kI18n = i18nTyped as unknown as (key: string) => string;
  * ElementFunctionalityConfigEditor#registerCodBiEnableListener}.
  */
 const CODBI_ENABLE_CHECKBOX_SELECTOR = "#form-codbi-prop-enable-input";
+
+/**
+ * The attribute that disables the loading animation for a SINGLE element. When set to `"none"` the
+ * runtime's {@link loaderDisabledFor} check in `global-scope.ts` skips the spinner for that element —
+ * which takes precedence over BOTH the form-level "disable loader" switch and the plugin property.
+ * The relay also recognizes the legacy `cbLOADER` spelling, which `writeLoaderAttribute` resolves
+ * case-insensitively so no case duplicate is ever created.
+ */
+const LOADER_DISABLE_ATTRIBUTE = "data-cb-LOADER";
+/** The value that disables the loading animation (any other value / absence leaves it enabled). */
+const LOADER_DISABLE_VALUE = "none";
 
 /**
  * Tracks which "CodBi aktiviert" checkboxes already carry our `change` listener, so re-instantiating the
@@ -239,6 +251,13 @@ export const ELEMENT_FUNCTIONALITY_CATEGORY_ID = "codbi-cat-main";
 export const ELEMENT_FUNCS_PROPERTY = String(Constants["designer.element.property.funcs"]);
 /** Platform-available `designer.element.property.funcs_name` (cached display names). */
 export const ELEMENT_FUNCS_NAME_PROPERTY = String(Constants["designer.element.property.funcs_name"]);
+/**
+ * Platform-available `designer.element.property.designer_css`: an optional designer-only stylesheet
+ * written to the element's CodBi config panel. Mirrors reflecting this element apply it - scoped to
+ * the designer form - so the mirrored content can be styled while designing (read by
+ * `XMirror.renderItemPreview`, never shipped to the published form).
+ */
+export const ELEMENT_DESIGNER_CSS_PROPERTY = String(Constants["designer.element.property.designer_css"]);
 
 /**
  * The **per-element CodBi configuration** editor. Unlike the Functionality widget (which wraps a
@@ -358,6 +377,17 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
   private readonly paramSection: HTMLElement;
   /** The activation notice shown in place of the panel while the form-level CodBi enable checkbox is unchecked. */
   private readonly codBiDisabledHint: HTMLElement;
+  /** The loading-animation disable section (a foldable `<details>`, hidden while the form-level CodBi
+   * enable checkbox is unchecked). */
+  private readonly loaderSection: HTMLElement;
+  /** The horizontal ruler that separates the functionality double-button from the loader section. It is
+   * a sibling before the loader `<details>` and is hidden together with that section while CodBi is off. */
+  private readonly loaderRuler: HTMLElement;
+  /** The switch checkbox of the loaderSection (ON disables the loader for the element). */
+  private readonly loaderSwitchInput: HTMLInputElement;
+  /** The designer-CSS launcher button inside the loaderSection (its value is the encoded
+   * stylesheet stored on the element's persist `properties` under `codbi_mirror_designer_css`). */
+  private readonly loaderCssButton: HTMLButtonElement;
 
   constructor(config: TEditorCfg<IElementFunctionalityConfigDescriptor>) {
     super(config, "", "text");
@@ -603,6 +633,102 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
     this.stdOptionsAll = stdOptionsAll;
     this.stdToggleButton = stdToggleButton;
     // #endregion 2. Standard-configuration listing.
+    // #region 2b. Loading-animation disable. A ruler below the functionality double-button opens a new
+    // section holding exactly ONE setting: a switch that, when ON, writes `data-cb-LOADER="none"` onto
+    // the element so the runtime skips the loading spinner FOR THIS element - overriding BOTH the
+    // form-level "disable loader" switch and the plugin property (see loaderDisabledFor in global-scope).
+    // The section is a FOLDABLE `<details>`: the ruler + title header stay visible as the summary, and
+    // the switch collapses / expands on the header click (mirrors the CodBi-inactive notice so the
+    // panel stays compact until the user wants to configure the loader).
+    const loaderSection = document.createElement("details");
+    loaderSection.className = "codbi-func-config__section codbi-func-config__section--loader";
+    loaderSection.open = false;
+    // A `<div>` (not an `<hr>`) with an explicit height/background: the designer's host stylesheets
+    // reset `<hr>` elements (border/height zero), which left the divider invisible. A flex item with
+    // an explicit 1px border-top always renders.
+    const loaderRuler = document.createElement("div");
+    loaderRuler.className = "codbi-func-config__ruler";
+    loaderRuler.style.cssText =
+      "flex:0 0 auto;display:block;width:100%;height:0;margin:2em 0 0;" +
+      "border:0;border-top:1px solid rgba(0,0,0,0.18);";
+    const loaderTitle = document.createElement("summary");
+    loaderTitle.className = "codbi-func-config__title";
+    loaderTitle.style.cursor = "pointer";
+    // The designer host stylesheets hide the native `<details>` marker, so WITHOUT an explicit
+    // disclosure arrow nobody can tell the header unfolds a panel. An inline chevron (▸/▾) renders
+    // in every font and is flipped by the `toggle` listener on the `<details>` below.
+    const loaderChevron = document.createElement("span");
+    loaderChevron.className = "codbi-func-config__chevron";
+    loaderChevron.setAttribute("aria-hidden", "true");
+    loaderChevron.textContent = "▸";
+    const loaderTitleText = document.createElement("span");
+    // The section holds ALL settings that are common to form elements (currently the per-element
+    // loader switch and the designer-only stylesheet), so it must NOT be titled "Lade-Animation" —
+    // that is only one of its settings. "Elementeinstellungen" is the correct scoping title.
+    loaderTitleText.textContent = kI18n("designer.element.property.elementSettings.title");
+    loaderTitle.append(loaderChevron, loaderTitleText);
+    // A row that carries the per-element loader-disable setting: a VISIBLE text label next to the
+    // switch (the switch alone had only a tooltip, so its purpose was invisible).
+    const loaderControlRow = document.createElement("span");
+    loaderControlRow.className = "codbi-func-config__loader-row";
+    const loaderLabelText = document.createElement("span");
+    loaderLabelText.className = "codbi-func-config__loader-label";
+    loaderLabelText.textContent = kI18n("designer.element.property.loader.disable");
+    const loaderLabel = document.createElement("label");
+    loaderLabel.className = "codbi-switch";
+    loaderLabel.title = kI18n("designer.element.property.loader.disable");
+    const loaderSwitch = document.createElement("input");
+    loaderSwitch.type = "checkbox";
+    loaderSwitch.className = "codbi-switch__input";
+    loaderSwitch.title = kI18n("designer.element.property.loader.disable");
+    loaderSwitch.setAttribute("aria-label", kI18n("designer.element.property.loader.disable"));
+    loaderSwitch.addEventListener("change", () => this.writeLoaderAttribute(loaderSwitch.checked));
+    const loaderTrack = document.createElement("span");
+    loaderTrack.className = "codbi-switch__track";
+    const loaderThumb = document.createElement("span");
+    loaderThumb.className = "codbi-switch__thumb";
+    loaderTrack.appendChild(loaderThumb);
+    loaderLabel.append(loaderSwitch, loaderTrack);
+    loaderControlRow.append(loaderLabelText, loaderLabel);
+    // The designer-only stylesheet launcher: the same compact button the standalone property row used,
+    // but now living INSIDE this section so it travels with the other per-element settings. The value
+    // is read/written on the SELECTED element's persist `properties` bag (see `currentDesignerCssValue`
+    // / `applyDesignerCssValue`), and mirrors reflecting this element apply it in the designer.
+    const loaderCssButton = document.createElement("button");
+    loaderCssButton.type = "button";
+    loaderCssButton.className = "codbi-element-css-button";
+    loaderCssButton.title = kI18n("designer.element.property.designerCss");
+    loaderCssButton.setAttribute("aria-label", kI18n("designer.element.property.designerCss"));
+    this.loaderCssButton = loaderCssButton;
+    attachCssValueTooltip(
+      loaderCssButton,
+      () => this.currentDesignerCssValue(),
+      kI18n("designer.element.property.designerCss"),
+    );
+    loaderCssButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openCssEditor({
+        document: window.document,
+        anchor: loaderCssButton,
+        parameterName: kI18n("designer.element.property.designerCss"),
+        value: this.currentDesignerCssValue(),
+        spec: { type: "css", cssKind: "stylesheet" },
+        onApply: (applied: string): void => this.applyDesignerCssValue(applied),
+      });
+    });
+    // The `<summary>` must be the FIRST child of `<details>` for the disclosure widget to collapse.
+    // The ruler (`loaderRuler`) therefore lives as a sibling BEFORE the `<details>` (see the append
+    // call in the constructor), so the divider + title stay visible while only the settings fold away.
+    loaderSection.append(loaderTitle, loaderControlRow, loaderCssButton);
+    // Flip the chevron whenever the section opens/closes (the native marker is hidden by the host CSS).
+    loaderSection.addEventListener("toggle", () => {
+      loaderChevron.textContent = loaderSection.open ? "▾" : "▸";
+    });
+    this.loaderSection = loaderSection;
+    this.loaderRuler = loaderRuler;
+    this.loaderSwitchInput = loaderSwitch;
+    // #endregion 2b. Loading-animation disable.
 
     // #region 3. Parameter table (applied directly to the selected element).
     const paramSection = document.createElement("div");
@@ -639,7 +765,9 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
     this.codBiDisabledHint = codBiDisabledHint;
     // #endregion 4. CodBi-disabled notice.
 
-    this.root.append(stdSection, funcSection, paramSection, codBiDisabledHint);
+    // The loader ruler is a sibling BEFORE the foldable `<details>` loader section, so the divider
+    // always separates the functionality double-button from the (collapsible) loader switch section.
+    this.root.append(stdSection, funcSection, loaderRuler, loaderSection, paramSection, codBiDisabledHint);
     // The (potentially hundreds of) listing rows are built OFF the selection critical path — see
     // `scheduleElementConfigRender`. The collapsed lists look identical until the deferred pass runs.
     this.scheduleRender();
@@ -650,6 +778,8 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
     // React immediately when the user flips the form-level "CodBi aktiviert" checkbox (no save needed).
     this.registerCodBiEnableListener();
     this.syncCodBiEnabledVisibility();
+    this.syncLoaderSwitchState();
+    this.syncLoaderCssState();
   }
 
   /** See {@link Editors.BaseEditor }'s **getElement**. */
@@ -672,6 +802,8 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
     this.scheduleRender();
     // Re-check the form-level "CodBi aktiviert" checkbox: the panel is hidden while CodBi is disabled.
     this.syncCodBiEnabledVisibility();
+    this.syncLoaderSwitchState();
+    this.syncLoaderCssState();
   }
 
   /** See {@link Editors.BaseEditor }'s **getValue**. */
@@ -834,6 +966,99 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
     }
     const result = { className: item.className ?? undefined, properties };
     return result;
+  }
+
+  /**
+   * Writes OR removes the per-element loader-disable attribute (`data-cb-LOADER="none"`) on the
+   * SELECTED element. Called from the loader section's switch. Since the runtime's `loaderDisabledFor`
+   * treats `=== "none"` as "skip the spinner", switching the toggle ON persists the attribute and OFF
+   * removes it (case-resolved, so no `cbLOADER`/`data-cb-LOADER` duplicate is ever created).
+   */
+  private writeLoaderAttribute(disabled: boolean): void {
+    const item = this.targetElement();
+    if (!item) {
+      // No element selected - cannot persist; reflect that by resetting the switch to OFF.
+      this.loaderSwitchInput.checked = false;
+      return;
+    }
+    const resolved = this.resolveAttributeCase(item, LOADER_DISABLE_ATTRIBUTE);
+    if (disabled) {
+      setItemAttributeValueQuiet(item as never, resolved, LOADER_DISABLE_VALUE);
+    } else {
+      removeFuncAttributeQuiet(item as never, resolved);
+    }
+    this.writeFuncAttribute(item, this.selected.join(","));
+  }
+
+  /**
+   * Syncs the loader-disable switch to the CURRENT value of `data-cb-LOADER` on the selected element,
+   * so the switch reflects the true per-element state whenever the editor (re)opens.
+   */
+  private syncLoaderSwitchState(): void {
+    const item = this.targetElement();
+    const value = this.resolveAttributeCaseValue(item, LOADER_DISABLE_ATTRIBUTE);
+    this.loaderSwitchInput.checked = value.trim().toLocaleLowerCase() === LOADER_DISABLE_VALUE.toLocaleLowerCase();
+  }
+
+  /**
+   * The (encoded) designer-only stylesheet currently stored on the SELECTED element's persist
+   * `properties` bag under `ELEMENT_DESIGNER_CSS_PROPERTY` (`codbi_mirror_designer_css`). Mirrors
+   * reflecting this element read the very same property server-side to stamp the CSS onto their
+   * designer-only preview (see `XMirror.renderItemPreview`).
+   *
+   * @returns The stored value, or `""` when absent (also when no element is selected).
+   */
+  private currentDesignerCssValue(): string {
+    try {
+      const persisted = this.targetElement()?.getPersist?.()?.properties;
+      const raw: unknown = persisted?.[ELEMENT_DESIGNER_CSS_PROPERTY];
+      return raw == null ? "" : String(raw);
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * Writes `value` into the SELECTED element's persist `properties` bag as the designer-only
+   * stylesheet (`codbi_mirror_designer_css`). An empty value REMOVES the property so no stale CSS is
+   * shipped to mirrors. Uses the fast property-bag write (the same quiet path the parameter table and
+   * the loader switch use) so the panel stays responsive on the SELECTED master item; it writes into
+   * every writable property bag and nudges the persist differ, which is all that is needed to persist.
+   */
+  private applyDesignerCssValue(value: string): void {
+    const item = this.targetElement();
+    if (!item) {
+      return;
+    }
+    const applied = String(value ?? "");
+    if (applied === "") {
+      // Remove the key entirely (writing `""` would leave the mirror reading an empty-but-present CSS).
+      try {
+        const persisted = item.getPersist?.()?.properties;
+        if (persisted && ELEMENT_DESIGNER_CSS_PROPERTY in persisted) {
+          delete persisted[ELEMENT_DESIGNER_CSS_PROPERTY];
+        }
+      } catch {
+        // ignore
+      }
+    } else {
+      setItemPropertyValueQuiet(item as never, ELEMENT_DESIGNER_CSS_PROPERTY, applied);
+    }
+    this.syncLoaderCssState();
+  }
+
+  /** Repaints the designer-CSS launcher button to the selected element's CURRENT stored value. */
+  private syncLoaderCssState(): void {
+    this.renderDesignerCssButton(this.currentDesignerCssValue());
+  }
+
+  /** Reflects whether a stylesheet value is currently stored (green fill vs. orange outline). */
+  private renderDesignerCssButton(value: string): void {
+    const hasValue = value.trim().length > 0;
+    this.loaderCssButton.classList.toggle("codbi-element-css-button--has-value", hasValue);
+    this.loaderCssButton.textContent = hasValue
+      ? `✎ ${kI18n("designer.element.property.designerCss.edit")}`
+      : `✎ ${kI18n("designer.element.property.designerCss.add")}`;
   }
 
   /**
@@ -1215,6 +1440,8 @@ export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof 
     this.stdSection.style.display = contentHidden;
     this.funcSection.style.display = contentHidden;
     this.paramSection.style.display = contentHidden;
+    this.loaderSection.style.display = contentHidden;
+    this.loaderRuler.style.display = contentHidden;
     this.codBiDisabledHint.style.display = enabled ? "none" : "";
     // FOLD the panel while CodBi is inactive: without the padding/gap/watermark the editor shrinks to
     // the single collapsed summary row instead of looking like a full settings panel.
@@ -2791,13 +3018,24 @@ export function registerElementFunctionalityProperties(): void {
 
     registerLocalizableProperty(ELEMENT_FUNCS_PROPERTY);
     registerLocalizableProperty(ELEMENT_FUNCS_NAME_PROPERTY);
+    registerLocalizableProperty(ELEMENT_DESIGNER_CSS_PROPERTY);
 
     try {
       registerCustomEditor(ElementFunctionalityConfigType, ElementFunctionalityConfigEditor);
     } catch (x) {
       console.error("[CodBi] Failed to register the element functionality config editor", x);
     }
+    try {
+      ensureElementDesignerCssEditorStyle();
+    } catch (x) {
+      console.error("[CodBi] Failed to install the element designer-CSS editor style", x);
+    }
 
+    // The designer-only stylesheet has NO standalone property row: its launcher button lives INSIDE
+    // the composite panel's "Elementeinstellungen" section (see the loader section in the editor's
+    // constructor), where it is written straight onto the selected element's persist `properties` bag
+    // under `ELEMENT_DESIGNER_CSS_PROPERTY`. Mirrors reflecting this element apply it in the designer
+    // (see `XMirror.renderItemPreview`); it is never applied to the published form.
     registerCustomProperty({
       editor: ElementFunctionalityConfigType,
       cat: ELEMENT_FUNCTIONALITY_CATEGORY_ID,

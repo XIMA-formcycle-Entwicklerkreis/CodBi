@@ -640,6 +640,20 @@
   border-radius: 6px;
 }
 
+/* Disabled state applied to the "Feld-Statistiken" switch group when Matomo is not configured:
+   mute the whole group (switch + caption) and stop cursor interactions, mirroring the disabled
+   quick-link button so both controls look and behave consistently. */
+.codbi-switch-group.codbi-quick-action--disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.codbi-switch-group.codbi-quick-action--disabled .codbi-switch {
+  cursor: not-allowed;
+}
+.codbi-switch-group.codbi-quick-action--disabled .codbi-switch__caption {
+  color: darkorange;
+}
+
 /* The "Feld-Statistiken" switch sits next to the "Matomo statistics" button in the same row. */
 .codbi-fieldstats-switch {
   margin-left: 6px;
@@ -1365,6 +1379,63 @@
 }
 /* The blank "not set" entry stays visibly distinct from a real option. */
 .codbi-func-config__value.codbi-func-config__select option[value=""] {
+  color: #6b7280;
+}
+
+/* The CodBi form-config dropdowns (see `CodbiSelect`, used for the Guardian AUTO/ON/OFF switch and
+   the configuration-template select in the CodBi panel): like the element-functionality dropdowns, the
+   browser's stock widget is replaced with a translucent white surface, a `darkorange` border and a
+   `darkorange` chevron. The translucent background lets the CodBi watermark show through (the element-
+   functionality selects use solid white, but the form panel sits over the watermark so a translucent
+   fill keeps the CodBi look consistent there). `appearance: none` strips the native widget — the chevron
+   is a `darkorange` inline SVG background. */
+.codbi-form-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  background-color: rgba(255, 255, 255, 0.55);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ff8c00' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  padding: 3px 22px 3px 6px;
+  border: 1px solid darkorange;
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+  box-sizing: border-box;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.codbi-form-select:hover {
+  background-color: rgba(255, 243, 230, 0.75);
+  box-shadow: 0 0 0 2px rgba(255, 140, 0, 0.2);
+}
+/* Fully transparent variant (the Guardian widget-corner dropdown): keeps the `darkorange` border and
+   chevron but drops the translucent white fill, so it reads as a pure outline control matching the
+   other Guardian-Auspassung override buttons. */
+.codbi-form-select--transparent {
+  background-color: transparent;
+}
+.codbi-form-select--transparent:hover {
+  background-color: rgba(255, 243, 230, 0.35);
+}
+/* Keep the rounded pill on focus: the generic value-field rule enlarges the bottom border to 3px,
+   which looks wrong on a dropdown. */
+.codbi-form-select:focus {
+  border-bottom-width: 1px;
+  box-shadow: 0 0 0 2px rgba(255, 140, 0, 0.3);
+  outline: none;
+}
+/* The popup list: same warm selection echo as the other CodBi dropdowns (Chromium honours it). */
+.codbi-form-select option {
+  background: #fff;
+  color: inherit;
+}
+.codbi-form-select option:checked {
+  background: #fff1e0;
+}
+.codbi-form-select option[value=""] {
   color: #6b7280;
 }
 

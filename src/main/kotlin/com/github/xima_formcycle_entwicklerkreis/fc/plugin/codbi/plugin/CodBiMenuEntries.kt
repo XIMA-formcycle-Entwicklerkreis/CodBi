@@ -1,0 +1,186 @@
+package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
+
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianConfigServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianHoneypotServletAction
+import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeData
+import de.xima.fc.interfaces.plugin.param.backend.IPluginMenuEntriesParams
+import de.xima.fc.interfaces.plugin.retval.backend.IPluginMenuEntry
+import de.xima.fc.interfaces.plugin.retval.backend.IPluginMenuEntry.EPluginMenuTargetType
+import de.xima.fc.plugin.interfaces.backend.IPluginMenuEntries
+import de.xima.fc.plugin.interfaces.portal.IPluginPortal
+import java.util.Locale
+import org.slf4j.LoggerFactory
+
+/**
+ * Adds the **CodBi → Guardian → Friendly Captcha** menu tree to the mandant's backend left-hand
+ * navigation panel (the panel that also contains "Start", "Meine Formulare", "Statistik", ...).
+ *
+ * Formcycle auto-discovers this SPI because it implements [IPluginMenuEntries]. Because CodBi is a
+ * **system** plugin the entries are evaluated for every mandant; per-mandant behaviour is achieved
+ * by resolving the row of [CodbiGuardianSettings] for the active client (`IPluginMenuEntriesParams
+ * .getClient()`) inside the servlet action this menu points to.
+ *
+ * Menu structure:
+ *
+ * ```
+ * CodBi            (folder, target type PARENT, Font-Awesome cube + label "CodBi")
+ * └── Guardian     (folder, target type PARENT, Font-Awesome shield + label "Guardian")
+ *     └── Friendly Captcha   (leaf → opens the protected portal XHTML page)
+ * ```
+ *
+ * **The leaf targets a portal XHTML page, not a raw servlet response.** FORMCYCLE resolves
+ * `EPluginMenuTargetType.PORTAL` to `/ui/portal/<contextName>/<targetURL>` and then renders that view
+ * inside the backend layout (sidebar + top bar). The page is
+ * `protected/guardian-config.xhtml` in the plugin jar and is served by the portal context declared
+ * by this class ([getContextName]).
+ * A raw servlet target (`plugin?name=...`) would replace the whole backend page and hide all
+ * FORMCYCLE menus/toolbars, which is exactly the bug this setup fixes.
+ *
+ * **Icons** use real Font-Awesome glyph classes (`fa-cube` / `fa-shield-alt` / `fa-gear`), because the
+ * backend menu `IPluginMenuEntry.getIcon()` only renders icon-**font** classes — it emits
+ * `<i class="fa <icon>">` for `fa-*` strings and drops every other string verbatim into
+ * `<i class="material-icons">` (ligature text). SVG asset URLs therefore render as literal text and
+ * cannot be used here; the CodBi logo / guardian node SVGs remain in use in the form designer
+ * palette, where a real SVG-inlining mechanism exists.
+ *
+ * - CodBi root    → `fa-cube` (Font Awesome, always renders)           + label "CodBi"
+ * - Guardian      → `fa-shield-alt` (Font Awesome shield, always renders) + label "Guardian"
+ * - Friendly Captcha leaf → `fa-gear` (still a class, no dedicated SVG)   + label "Friendly Captcha"
+ *
+ * @since 1.2.0
+ */
+class CodBiMenuEntries : IPluginMenuEntries, IPluginPortal {
+
+  private val logger = LoggerFactory.getLogger(CodBiMenuEntries::class.java)
+
+  override fun getName(): String = "CodBi_MenuEntries"
+
+  /**
+   * Portal context required by FORMCYCLE for [EPluginMenuTargetType.PORTAL] menu targets.
+   *
+   * Implementing [IPluginPortal] on this same plugin class guarantees the portal is registered for
+   * this plugin runtime before the menu entries are registered, so the target page resolves under
+   * `/ui/portal/codbi/...` and renders inside the backend frame.
+   */
+  override fun getContextName(): String = CONTEXT_NAME
+
+  override fun initialize(data: IPluginInitializeData) {
+    // Diagnostic: confirms that the XHTML the menu leaf points at is actually available to the
+    // portal view resolver (which loads it from this plugin's classloader).
+    val resource = runCatching { javaClass.classLoader.getResource(PAGE_TARGET_RESOURCE) }.getOrNull()
+    logger.info(
+        "[CodBi] Portal context '{}' registered; menu page '{}' resource={}",
+        CONTEXT_NAME,
+        PAGE_TARGET_RESOURCE,
+        resource)
+  }
+
+  override fun getMenuEntries(params: IPluginMenuEntriesParams?): Collection<IPluginMenuEntry> {
+    return listOf(menuRoot())
+  }
+
+  /**
+   * The outermost "CodBi" folder item holding the Guardian sub-tree.
+   *
+   * The tree is intentionally visible in the system settings too: that page edits the system-wide
+   * default row (`mandant_id = 0`). Mandants inherit it until they save their own explicit override.
+   */
+  private fun menuRoot(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.title",
+          icon = "fa-cube",
+          iconOnly = false,
+          targetType = EPluginMenuTargetType.PARENT,
+          targetUrl = "",
+          children = listOf(guardianFolder()))
+
+  /**
+   * The "Guardian" folder item holding the "Friendly Captcha" config leaf.
+   *
+   * It deliberately carries the same [EPluginMenuTargetType.PORTAL] target as the leaf. FORMCYCLE
+   * registers web endpoints only for **top-level entries and their direct children**
+   * (`WebEndpointManager.getPluginMenuEntryEndpoints`), not for grandchildren. Without this, a
+   * request to the third-level leaf URL is not recognised as a web endpoint and is redirected to
+   * `not-found`. Because this entry has children, FORMCYCLE still renders it as an expandable
+   * submenu and ignores its target URL — it only serves to register the endpoint.
+   */
+  private fun guardianFolder(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.guardian",
+          icon = "fa-shield-alt",
+          iconOnly = false,
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = GuardianConfigServletAction.PAGE_TARGET_URL,
+          children = listOf(friendlyCaptchaConfigLeaf(), honeypotConfigLeaf()))
+
+  /** The "Friendly Captcha" leaf that opens the per-mandant configuration page. */
+  private fun friendlyCaptchaConfigLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.guardian.friendlyCaptcha",
+          icon = "fa-gear",
+          // PORTAL resolves against /ui/portal/<CONTEXT_NAME>/ so FORMCYCLE renders the XHTML page
+          // inside the backend frame (sidebar/top bar visible) instead of navigating to a bare
+          // servlet response.
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = GuardianConfigServletAction.PAGE_TARGET_URL)
+
+  /**
+   * The "Honeypot" leaf, listed directly below "Friendly Captcha". It is a sibling module of the same
+   * Guardian suite and has its own configuration page (switch, scope dropdown, dashboard).
+   */
+  private fun honeypotConfigLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.guardian.honeypot",
+          icon = "fa-bug",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = GuardianHoneypotServletAction.PAGE_TARGET_URL)
+
+  /**
+   * Minimal [IPluginMenuEntry] implementation.
+   *
+   * [IPluginMenuEntry] declares only `getText`, `getIcon`, `getTargetURL`, `isOpenNewWindow` and
+   * `getTargetType` as abstract; all other members (children, view, access control) have sensible
+   * defaults that this implementation relies on.
+   *
+   * When [iconOnly] is set, [getText] returns an empty string so the entry renders as just its
+   * centered icon. Both the "CodBi" root and "Guardian" folder currently pass `false` so their
+   * localized labels render next to the icon.
+   */
+  private class MenuEntry(
+      private val textKey: String,
+      private val icon: String,
+      private val iconOnly: Boolean = false,
+      private val targetType: EPluginMenuTargetType,
+      private val targetUrl: String,
+      private val children: List<IPluginMenuEntry> = emptyList(),
+      private val clientScopeOnly: Boolean = false,
+  ) : IPluginMenuEntry {
+
+    override fun getText(locale: Locale?): String =
+        if (iconOnly) "" else localize(textKey, locale ?: Locale.ENGLISH)
+
+    override fun getIcon(): String = icon
+
+    override fun getTargetURL(): String = targetUrl
+
+    override fun isOpenNewWindow(): Boolean = false
+
+    override fun getTargetType(): EPluginMenuTargetType = targetType
+
+    override fun getChildEntries(): Collection<IPluginMenuEntry> = children
+
+    override fun isClientScopeOnly(): Boolean = clientScopeOnly
+  }
+
+  companion object {
+    /**
+     * Portal context used in the backend URL (`/ui/portal/codbi/...`). Must match the XHTML route
+     * under `src/main/resources/protected/`.
+     */
+    const val CONTEXT_NAME: String = "codbi"
+
+    /** XHTML page the menu leaf points at, relative to the plugin jar root. */
+    const val PAGE_TARGET_RESOURCE: String = GuardianConfigServletAction.PAGE_TARGET_URL
+  }
+}

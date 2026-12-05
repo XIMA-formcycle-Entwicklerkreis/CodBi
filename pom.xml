@@ -304,6 +304,16 @@
 			<scope>provided</scope>
 		</dependency>
 
+		<!-- formcycle's own mail stack: the Guardian failure alert is sent through the tenant's
+		     configured SMTP settings (MailService is a CDI bean of the deployment, provided scope
+		     keeps it out of the plugin JAR). -->
+		<dependency>
+			<groupId>de.xima.fc</groupId>
+			<artifactId>fc-mail</artifactId>
+			<version>${xfc.version}</version>
+			<scope>provided</scope>
+		</dependency>
+
 		<!-- Optional HTML sanitization and HTML-to-text conversion -->
 		<dependency>
 			<groupId>com.googlecode.owasp-java-html-sanitizer</groupId>

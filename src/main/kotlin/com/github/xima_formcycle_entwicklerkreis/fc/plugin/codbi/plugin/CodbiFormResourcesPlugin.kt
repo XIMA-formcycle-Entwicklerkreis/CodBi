@@ -5,6 +5,7 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiEnti
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.Resource
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.PromptLoader
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.TinyMCEUpdater
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianConfigProvider
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.MirrorAutoSync
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_RESOURCES_ID
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.RESOURCE_PATH_CODBI_CSS
@@ -206,6 +207,15 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
     }
 
     formResources = dynamicResources
+
+    // Seed the guardian (anti-bot) configuration from the plugin properties. The render callback
+    // has no access to the plugin-level properties, so the resolved credentials are cached here on
+    // every plugin start/hot deploy and consumed by GuardianClientSupport at render time.
+    try {
+      GuardianConfigProvider.apply(initData?.properties ?: Properties())
+    } catch (_: Exception) {
+      // Ignore: an unreadable configuration simply leaves the guardian disabled.
+    }
 
     // #region TinyMCE Auto-Update
     try {

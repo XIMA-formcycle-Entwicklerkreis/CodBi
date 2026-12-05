@@ -30,7 +30,7 @@ class CodbiFormPropertiesExtensionPluginTest {
   @Test
   fun extendFormProperties() {
     val result = plugin.extendFormProperties(null)
-    assertEquals(10, result.additionalProperties.size)
+    assertEquals(15, result.additionalProperties.size)
 
     assertEquals("codbi-prop-enable", result.additionalProperties.get(0).name)
     assertEquals("0", result.additionalProperties.get(0).defaultValue)
@@ -57,11 +57,29 @@ class CodbiFormPropertiesExtensionPluginTest {
     assertEquals("codbi-prop-config-template", result.additionalProperties.get(7).name)
     assertEquals("default", result.additionalProperties.get(7).defaultValue)
 
-    assertEquals("LDAP_URL", result.additionalProperties.get(8).name)
-    assertEquals("", result.additionalProperties.get(8).defaultValue)
+    // Anti-bot "Guardian" 3-way switch (AUTO/ON/OFF), enforced per form.
+    assertEquals("codbi-prop-guard-switch", result.additionalProperties.get(8).name)
+    assertEquals("AUTO", result.additionalProperties.get(8).defaultValue)
 
-    assertEquals("LDAP_URL_BACKEND", result.additionalProperties.get(9).name)
+    // Per-form overrides of the guardian widget presentation (CSS / animation / dark variants).
+    // Each defaults to empty, meaning "inherit the plugin-level Guardian_* default".
+    assertEquals("codbi-prop-guard-widget-css", result.additionalProperties.get(9).name)
     assertEquals("", result.additionalProperties.get(9).defaultValue)
+
+    assertEquals("codbi-prop-guard-widget-animation", result.additionalProperties.get(10).name)
+    assertEquals("", result.additionalProperties.get(10).defaultValue)
+
+    assertEquals("codbi-prop-guard-widget-dark-css", result.additionalProperties.get(11).name)
+    assertEquals("", result.additionalProperties.get(11).defaultValue)
+
+    assertEquals("codbi-prop-guard-widget-dark-animation", result.additionalProperties.get(12).name)
+    assertEquals("", result.additionalProperties.get(12).defaultValue)
+
+    assertEquals("LDAP_URL", result.additionalProperties.get(13).name)
+    assertEquals("", result.additionalProperties.get(13).defaultValue)
+
+    assertEquals("LDAP_URL_BACKEND", result.additionalProperties.get(14).name)
+    assertEquals("", result.additionalProperties.get(14).defaultValue)
   }
 
   @BeforeEach

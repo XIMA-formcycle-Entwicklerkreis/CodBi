@@ -1,5 +1,7 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic
 
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianClientSupport
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianScopeResolver
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin.CodbiFormResourcesPlugin
 import de.xima.fc.interfaces.plugin.param.form.IPluginFormRenderCallbackOnAfterRenderFormParams
 import de.xima.fc.interfaces.plugin.retval.form.IPluginFormRenderCallbackOnAfterRenderFormRetVal
@@ -124,6 +126,26 @@ internal object FormRenderCallback : IFormRenderPluginCallback {
     // hidden-if/readonly-if/required-if conditions on its own. Also needed regardless of the CodBi
     // code library being enabled.
     renderProcessor?.insertMirrorConditionModelScript()
+
+    // Inject the Guardian protection for covered forms (Friendly Captcha widget and/or honeypot
+    // decoys). This is independent of the CodBi code library: a form can be protected even when the
+    // code library is disabled, so the call sits alongside the Mirror scripts and runs for EVERY
+    // rendered form. The module switches and scopes come from the per-mandant Guardian settings; the
+    // published state is resolved inside the injector from the rendered project id.
+    if (renderProcessor != null) {
+      // Pass the per-form WIDGET-PRESENTATION overrides (the foldable "Schutzfunktion" panel
+      // section) down to the guardian injector. Each override wins over the plugin-level default;
+      // a blank value inherits that default (see `GuardianCredentials.withWidgetOverrides`).
+      GuardianClientSupport.apply(
+          renderProcessor,
+          guardSwitch =
+              properties?.guardSwitch ?: GuardianScopeResolver.GuardSwitch.AUTO,
+          widgetCss = properties?.guardWidgetCss.orEmpty(),
+          widgetAnimation = properties?.guardWidgetAnimation.orEmpty(),
+          widgetDarkCss = properties?.guardWidgetDarkCss.orEmpty(),
+          widgetDarkAnimation = properties?.guardWidgetDarkAnimation.orEmpty(),
+          corner = properties?.guardCorner.orEmpty())
+    }
 
     if (renderProcessor != null && properties?.enabled == true) {
       val usedFunctionalities = mutableSetOf<String>()

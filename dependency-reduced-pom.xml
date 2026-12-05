@@ -1096,6 +1096,12 @@
       <scope>provided</scope>
     </dependency>
     <dependency>
+      <groupId>de.xima.fc</groupId>
+      <artifactId>fc-mail</artifactId>
+      <version>8.5.3</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
       <groupId>com.googlecode.owasp-java-html-sanitizer</groupId>
       <artifactId>owasp-java-html-sanitizer</artifactId>
       <version>20260102.1</version>
@@ -1201,10 +1207,6 @@
         </exclusion>
         <exclusion>
           <artifactId>fc-cryptography</artifactId>
-          <groupId>de.xima.fc</groupId>
-        </exclusion>
-        <exclusion>
-          <artifactId>fc-mail</artifactId>
           <groupId>de.xima.fc</groupId>
         </exclusion>
         <exclusion>

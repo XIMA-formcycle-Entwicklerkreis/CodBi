@@ -32,6 +32,11 @@ enum class ECodbiWorkflowElementCategory(
       "fc-element-cat-40-40",
       GuiIcon.valueOf("fa-file-code-o"),
       "workflow.category.xml_import",
+  ),
+  SUB_CODBI_GUARDIAN(
+      "fc-element-cat-40-50",
+      GuiIcon.valueOf("fa-shield"),
+      "workflow.category.guardian",
   );
 
   override fun getName(locale: Locale): String = localize(labelKey, locale, name)

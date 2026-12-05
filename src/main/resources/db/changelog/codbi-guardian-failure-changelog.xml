@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!--
+      NOTE: Formcycle's Liquibase validates this file against a strict schema that only allows the
+      standard changeSet children (comment, createTable, addColumn, rollback, ...). Do NOT add
+      preConditions or validCheckSum elements here — they abort the whole plugin migration.
+
+      The table stores one row per BLOCKED guardian submission (audit trail + alerting counters).
+      It intentionally holds no token, no IP and no user agent.
+    -->
+    <changeSet id="codbi-guardian-failure-1" author="codbi">
+        <comment>
+            Create table storing the audit trail of blocked anti-bot submissions: timestamp,
+            project/form identity, classified outcome (MISSING/FAULTY), mapped vendor error code and
+            the submitted token length.
+        </comment>
+        <createTable tableName="codbi_guardian_failure">
+            <column name="id" type="BIGINT" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="ts" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="project_id" type="BIGINT"/>
+            <column name="form_key" type="VARCHAR(200)"/>
+            <column name="outcome" type="VARCHAR(20)"/>
+            <column name="error_code" type="VARCHAR(20)"/>
+            <column name="token_length" type="INTEGER" defaultValueNumeric="0"/>
+        </createTable>
+        <createIndex tableName="codbi_guardian_failure" indexName="idx_codbi_guardian_failure_ts">
+            <column name="ts"/>
+        </createIndex>
+        <createIndex tableName="codbi_guardian_failure" indexName="idx_codbi_guardian_failure_form">
+            <column name="form_key"/>
+        </createIndex>
+        <rollback>
+            <dropTable tableName="codbi_guardian_failure"/>
+        </rollback>
+    </changeSet>
+
+    <!--
+      Which protection module blocked the submission: `CAPTCHA` (Friendly Captcha proof missing or
+      rejected) or `HONEYPOT` (a decoy field was filled). The dashboard counters group by this value.
+    -->
+    <changeSet id="codbi-guardian-failure-2" author="codbi">
+        <comment>
+            Add the module/source column so blocks can be attributed to Friendly Captcha or the
+            Honeypot module, and an index for the per-module dashboard counters.
+        </comment>
+        <addColumn tableName="codbi_guardian_failure">
+            <column name="source" type="VARCHAR(20)" defaultValue="CAPTCHA">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <createIndex tableName="codbi_guardian_failure" indexName="idx_codbi_guardian_failure_source">
+            <column name="source"/>
+            <column name="ts"/>
+        </createIndex>
+        <rollback>
+            <dropIndex tableName="codbi_guardian_failure" indexName="idx_codbi_guardian_failure_source"/>
+            <dropColumn tableName="codbi_guardian_failure" columnName="source"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

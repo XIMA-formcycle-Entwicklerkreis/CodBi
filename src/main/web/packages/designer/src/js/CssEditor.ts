@@ -173,8 +173,8 @@ const EDITOR_CSS = `
 .codbi-csse-resizer--s{left:0;right:0;bottom:0;height:8px;cursor:ns-resize}
 .codbi-csse-resizer--e{right:0;top:0;bottom:0;width:8px;cursor:ew-resize}
 .codbi-csse-resizer--w{left:0;top:0;bottom:0;width:8px;cursor:ew-resize}
-.codbi-csse-tooltip{position:fixed;z-index:2147483647;background:#1f2a44;color:#e6edf7;border:1px solid ${ACCENT};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.35);padding:6px 8px;font:12px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:520px;max-height:320px;overflow:auto;pointer-events:none}
-.codbi-csse-tooltip pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-word;font:11px/1.35 ui-monospace,Menlo,Consolas,monospace}
+.codbi-csse-tooltip{position:fixed;z-index:2147483647;background:#1f2a44;color:#e6edf7;border:1px solid ${ACCENT};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,.35);padding:8px 10px;font:12px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:560px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;overflow:auto;pointer-events:none}
+.codbi-csse-tooltip pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;font:11px/1.45 ui-monospace,Menlo,Consolas,monospace}
 `;
 // #endregion Stylesheet
 
@@ -530,6 +530,13 @@ export interface ICssEditorOptions {
    */
   previewRoot?: HTMLElement | null;
   /**
+   * Static HTML to render inside the preview IFrame instead of the sample markup. Intended for
+   * editors whose parameter styles a specific self-contained component that is not present on the
+   * designer canvas (e.g. the Guardian protection widget): the preview then shows that component and
+   * nothing else. Ignored when `previewSrc` (live preview) is given.
+   */
+  previewHtml?: string;
+  /**
    * The FORMCYCLE **designer preview URL** (see `designerPreviewUrl()`), i.e. the SAME page the
    * element preview switch loads. When given, the preview uses that real, fully rendered form and
    * injects the edited CSS into it live — far more faithful than any cloned markup.
@@ -646,7 +653,7 @@ export function attachCssValueTooltip(button: HTMLElement, getValue: () => strin
     tooltip.className = "codbi-csse codbi-csse-tooltip";
 
     const head = doc.createElement("div");
-    head.style.cssText = "color:#ffb347;font-weight:700;white-space:nowrap;";
+    head.style.cssText = "color:#ffb347;font-weight:700;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;";
     head.textContent = summary;
     tooltip.appendChild(head);
 
@@ -2663,7 +2670,7 @@ export function openCssEditor(options: ICssEditorOptions): void {
           : "";
     const highlight = form && highlightToggle.checked ? HIGHLIGHT_CSS : "";
 
-    previewFrame.srcdoc = `<!doctype html><html><head><style>${SAMPLE_BASE}</style><style>${highlight}</style><style>${css}</style></head><body>${form?.html ?? SAMPLE_BODY}</body></html>`;
+    previewFrame.srcdoc = `<!doctype html><html><head><style>${SAMPLE_BASE}</style><style>${highlight}</style><style>${css}</style></head><body>${options.previewHtml ?? form?.html ?? SAMPLE_BODY}</body></html>`;
     previewLabel.textContent = form ? `${labels.preview} · ${form.hits} ${labels.matches}` : labels.preview;
   };
 

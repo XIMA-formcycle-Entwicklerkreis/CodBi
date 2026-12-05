@@ -25,7 +25,30 @@ const BANNER_ART =
 const BANNER_ART_STYLE = "color:#4A90D9;font-weight:bold;font-size:14px;font-family:monospace;line-height:1.3;";
 const BANNER_NOTE_STYLE = "color:#8896A7;font-size:11px;font-family:monospace;line-height:1.3;";
 
+/**
+ * The line printed INSIDE the CodBi signature block when the form is protected by the guardian
+ * (anti-bot) widget. It is shown ONLY for protected forms, so a visitor sees that the protection
+ * is actually active.
+ */
+const GUARD_NOTE = "%c   Secured by Friendly Captcha\n\n";
+const GUARD_NOTE_STYLE = "color:#3A9D5D;font-weight:bold;font-size:11px;font-family:monospace;line-height:1.3;";
+
+/** Attribute the render processor writes onto the injected guardian container for protected forms. */
+const GUARD_CONTAINER_ATTR = "data-cb-guard";
+
 export type TBannerPrinter = (message: string, ...styles: string[]) => void;
+export type TGuardDetector = () => boolean;
+
+/**
+ * Default guardian detection: the form is protected exactly when the render processor injected a
+ * container carrying `data-cb-guard="true"` (see FormRenderProcessor.insertGuardianWidget). The
+ * container only exists for protected forms, so this is a reliable "is the guardian active?"
+ * signal and needs no server round-trip.
+ */
+const detectGuardInDocument: TGuardDetector = () => {
+  const container = document.querySelector(`[${GUARD_CONTAINER_ATTR}="true"]`);
+  return !!(container && container.getAttribute(GUARD_CONTAINER_ATTR) === "true");
+};
 
 const printToConsole: TBannerPrinter = (message, ...styles) => {
   console.log(message, ...styles);
@@ -86,9 +109,15 @@ function topWindowOf(target: Window): Window | undefined {
  *
  * @param target - The window that loads the bundle (the document's own window).
  * @param print - The printer to use, injectable for tests.
+ * @param isGuardActive - Detects whether the form is protected by the guardian (anti-bot) widget.
+ *   Injectable for tests; defaults to a DOM query for the injected guardian container.
  * @returns `true` when the banner has been printed by this call.
  */
-export function announceCodbiBanner(target: Window = window, print: TBannerPrinter = printToConsole): boolean {
+export function announceCodbiBanner(
+  target: Window = window,
+  print: TBannerPrinter = printToConsole,
+  isGuardActive: TGuardDetector = detectGuardInDocument,
+): boolean {
   const top = topWindowOf(target);
   const announced = isMarked(top) || isMarked(target);
 
@@ -99,7 +128,44 @@ export function announceCodbiBanner(target: Window = window, print: TBannerPrint
     return false;
   }
 
-  print(BANNER_ART, BANNER_ART_STYLE, BANNER_NOTE_STYLE);
+  // When the form is already protected (guardian active), the "Secured by Friendly Captcha"
+  // notice is printed as a centered line INSIDE the same console.log call as the CodBi signature,
+  // so it reads as part of the logo. When the container is injected later, the guard note is
+  // deferred (see below).
+  const guardActive = isGuardActive();
+
+  if (guardActive) {
+    print(BANNER_ART + GUARD_NOTE, BANNER_ART_STYLE, BANNER_NOTE_STYLE, GUARD_NOTE_STYLE);
+  } else {
+    print(BANNER_ART, BANNER_ART_STYLE, BANNER_NOTE_STYLE);
+  }
+
+  // For protected forms also show the security notice so a visitor can see at a glance that the
+  // anti-bot protection is active on this form.
+  //
+  // The notice is deferred in the common case: the guardian container is injected into the form
+  // markup server-side and can appear AFTER this module evaluates (the module runs before the
+  // injected container is parsed). When the container is not yet present at banner time, keep
+  // re-checking for a short bounded window so the notice still appears once the container shows up.
+  const note = (): boolean => {
+    if (!isGuardActive()) {
+      return false;
+    }
+    print(GUARD_NOTE, GUARD_NOTE_STYLE);
+    return true;
+  };
+
+  if (!guardActive && !note()) {
+    // ~40 tries x 50ms = up to ~2s window for the late-injected guardian container.
+    let tries = 0;
+    const tick = (): void => {
+      if (tries++ >= 40 || note()) {
+        return;
+      }
+      window.setTimeout(tick, 50);
+    };
+    window.setTimeout(tick, 0);
+  }
 
   return true;
 }

@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+  xmlns:h="http://xmlns.jcp.org/jsf/html"
+  xmlns:f="http://xmlns.jcp.org/jsf/core"
+  xmlns:ui="http://xmlns.jcp.org/jsf/facelets"
+  template="portal-layout.xhtml">
+
+  <!--
+    Backend page for the Guardian configuration (Friendly Captcha and Honeypot modules).
+
+    FORMCYCLE registers a plugin menu PORTAL target only for the plugin's top-level entries and their
+    direct children, so exactly ONE portal page per menu folder is routable — here
+    `protected/guardian-config.xhtml`, registered by the "Guardian" folder entry. Both module leaves
+    therefore point at this page and switch between the two configuration servlets with a tab bar
+    (the last used tab is remembered in `localStorage`).
+
+    The forms themselves are served by GuardianConfigServletAction and
+    GuardianHoneypotServletAction and embedded in iframes (`embed=1` = chromeless variant).
+  -->
+  <ui:define name="portal-content">
+    <style>
+      .codbi-module-tabs { display:flex; gap:4px; padding:0 4px; border-bottom:1px solid #d9e2ec; margin-bottom:8px; }
+      .codbi-module-tabs button {
+        border:0; border-bottom:2px solid transparent; background:transparent; cursor:pointer;
+        font:600 14px system-ui,-apple-system,'Segoe UI',sans-serif; color:#52606d; padding:10px 16px;
+      }
+      .codbi-module-tabs button:hover { color:#1976d2; }
+      .codbi-module-tabs button.active { color:#1976d2; border-bottom-color:#1976d2; }
+      .codbi-tab-frame {
+        display:block; width:100%; height:calc(100vh - 152px); min-height:640px;
+        border:0; background:transparent;
+      }
+    </style>
+
+    <div class="codbi-module-tabs" role="tablist">
+      <button type="button" data-tab="captcha" class="active" role="tab">Friendly Captcha</button>
+      <button type="button" data-tab="honeypot" role="tab">Honeypot</button>
+    </div>
+
+    <iframe
+      id="codbiGuardianConfigFrame"
+      class="codbi-tab-frame"
+      data-tab="captcha"
+      src="#{request.contextPath}/plugin?name=CodBi_GuardianConfig&amp;embed=1"
+      title="Friendly Captcha">
+    </iframe>
+
+    <iframe
+      id="codbiHoneypotConfigFrame"
+      class="codbi-tab-frame"
+      data-tab="honeypot"
+      style="display:none;"
+      src="#{request.contextPath}/plugin?name=CodBi_GuardianHoneypotConfig&amp;embed=1"
+      title="Honeypot">
+    </iframe>
+
+    <script type="text/javascript">
+      //<![CDATA[
+      (function () {
+        var storageKey = 'codbi.guardian.tab';
+        var frames = document.querySelectorAll('iframe[data-tab]');
+        var buttons = document.querySelectorAll('.codbi-module-tabs button[data-tab]');
+
+        function show(tab) {
+          for (var i = 0; i < frames.length; i++) {
+            frames[i].style.display =
+              frames[i].getAttribute('data-tab') === tab ? 'block' : 'none';
+          }
+          for (var j = 0; j < buttons.length; j++) {
+            if (buttons[j].getAttribute('data-tab') === tab) {
+              buttons[j].className = 'active';
+            } else {
+              buttons[j].className = '';
+            }
+          }
+          try { window.localStorage.setItem(storageKey, tab); } catch (e) { /* private mode */ }
+        }
+
+        for (var k = 0; k < buttons.length; k++) {
+          buttons[k].onclick = function () { show(this.getAttribute('data-tab')); };
+        }
+
+        var initial = 'captcha';
+        var hash = (window.location.hash || '').replace('#', '');
+        if (hash === 'captcha' || hash === 'honeypot') {
+          initial = hash;
+        } else {
+          try {
+            var saved = window.localStorage.getItem(storageKey);
+            if (saved === 'captcha' || saved === 'honeypot') {
+              initial = saved;
+            }
+          } catch (e) { /* private mode */ }
+        }
+        show(initial);
+      })();
+      //]]>
+    </script>
+  </ui:define>
+
+</ui:composition>

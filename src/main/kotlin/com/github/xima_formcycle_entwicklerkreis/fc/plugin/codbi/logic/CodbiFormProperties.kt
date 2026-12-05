@@ -1,10 +1,23 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic
 
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianScopeResolver
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.CodbiConfigTemplate
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_CONFIG_TEMPLATE
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_CONFIG_TEMPLATE_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_DISABLE_LOADER
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_DISABLE_LOADER_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_CORNER
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_CORNER_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SWITCH
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SWITCH_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_ANIMATION
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_ANIMATION_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_CSS
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_CSS_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_DARK_ANIMATION
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_DARK_ANIMATION_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_DARK_CSS
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_DARK_CSS_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS
@@ -71,6 +84,66 @@ internal class CodbiFormProperties(private val properties: XFormProperties) {
             DESIGNER_PROPERTY_CONFIG_TEMPLATE,
             DESIGNER_PROPERTY_CONFIG_TEMPLATE_DEFAULT,
             { it.value })
+
+  /**
+   * The per-form guardian (anti-bot) 3-way switch: whether this form overrides the plugin-level
+   * protection scope. Defaults to [GuardianScopeResolver.GuardSwitch.AUTO] (inherit the global
+   * scope).
+   */
+  val guardSwitch
+    get(): GuardianScopeResolver.GuardSwitch =
+        enumProperty<GuardianScopeResolver.GuardSwitch>(
+            DESIGNER_PROPERTY_GUARD_SWITCH,
+            DESIGNER_PROPERTY_GUARD_SWITCH_DEFAULT,
+            { it.wireValue })
+
+  /**
+   * The per-form override of the guardian widget's custom **light-mode CSS** stylesheet (encoded with
+   * the CodBi stylesheet dialect, see the shared CSS editor). When empty the plugin-level
+   * `Guardian_WidgetCss` default applies.
+   */
+  val guardWidgetCss
+    get(): String =
+        stringProperty(DESIGNER_PROPERTY_GUARD_WIDGET_CSS, DESIGNER_PROPERTY_GUARD_WIDGET_CSS_DEFAULT)
+
+  /**
+   * The per-form override of the guardian widget's custom **light-mode entrance animation** (a CSS
+   * animation stylesheet containing `@keyframes`). When empty the plugin-level
+   * `Guardian_WidgetAnimation` default applies.
+   */
+  val guardWidgetAnimation
+    get(): String = stringProperty(
+        DESIGNER_PROPERTY_GUARD_WIDGET_ANIMATION, DESIGNER_PROPERTY_GUARD_WIDGET_ANIMATION_DEFAULT)
+
+  /**
+   * The per-form override of the guardian widget's custom **dark-mode CSS** stylesheet. When empty
+   * the plugin-level `Guardian_WidgetDarkCss` default applies.
+   */
+  val guardWidgetDarkCss
+    get(): String =
+        stringProperty(
+            DESIGNER_PROPERTY_GUARD_WIDGET_DARK_CSS, DESIGNER_PROPERTY_GUARD_WIDGET_DARK_CSS_DEFAULT)
+
+  /**
+   * The per-form override of the guardian widget's custom **dark-mode entrance animation** (a CSS
+   * animation stylesheet containing `@keyframes`). When empty the plugin-level
+   * `Guardian_WidgetDarkAnimation` default applies.
+   */
+  val guardWidgetDarkAnimation
+    get(): String = stringProperty(
+        DESIGNER_PROPERTY_GUARD_WIDGET_DARK_ANIMATION,
+        DESIGNER_PROPERTY_GUARD_WIDGET_DARK_ANIMATION_DEFAULT)
+
+  /**
+   * The per-form override of the guardian widget's pinned **screen corner** (see [GuardianCorner]).
+   * The empty string means "no form-level override; inherit the plugin-level `Guardian_Corner`
+   * default". A non-blank value is one of the persisted corner wire values
+   * (`BOTTOM_RIGHT`/`BOTTOM_LEFT`/`TOP_RIGHT`/`TOP_LEFT`) and overrides the plugin default for THIS
+   * form via [GuardianCredentials.withWidgetOverrides].
+   */
+  val guardCorner
+    get(): String =
+        stringProperty(DESIGNER_PROPERTY_GUARD_CORNER, DESIGNER_PROPERTY_GUARD_CORNER_DEFAULT)
 
   /** The standard configurations to use. */
   val standards

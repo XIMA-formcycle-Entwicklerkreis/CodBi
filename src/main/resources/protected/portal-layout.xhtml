@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+  xmlns:h="http://xmlns.jcp.org/jsf/html"
+  xmlns:ui="http://xmlns.jcp.org/jsf/facelets"
+  template="/WEB-INF/xfc/layout/layout.xhtml">
+
+  <!--
+    Portal-plugin copy of FORMCYCLE's /WEB-INF/xfc/layout/portal.xhtml.
+
+    The original portal.xhtml includes /META-INF/resources/WEB-INF/xfc/templates/placeholder.xhtml,
+    which Facelets rejects when rendering a portal-plugin view ("Invalid path"). Everything else in
+    the core layout (top bar, sidebar/menu, content wrapper) resolves correctly, so this copy keeps
+    the chrome and only drops the problematic placeholder include.
+  -->
+  <ui:define name="layout-toolbar">
+    <ui:insert name="portal-toolbar" />
+  </ui:define>
+
+  <ui:define name="layout-sidebar">
+    <ui:include src="/WEB-INF/xfc/templates/menu.xhtml" />
+  </ui:define>
+
+  <ui:define name="layout-content">
+    <h:panelGroup
+      id="content"
+      styleClass="layout-content-wrapper #{contextStyleClass}"
+      layout="block">
+      <ui:insert name="portal-content" />
+    </h:panelGroup>
+  </ui:define>
+
+  <ui:define name="layout-includes">
+    <ui:insert name="portal-includes" />
+    <ui:insert name="portal-dialogs" />
+  </ui:define>
+
+</ui:composition>

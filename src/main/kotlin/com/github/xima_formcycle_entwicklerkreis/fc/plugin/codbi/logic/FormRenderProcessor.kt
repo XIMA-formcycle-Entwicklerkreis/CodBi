@@ -1,5 +1,10 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic
 
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianCredentials
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianEndpoint
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianFormValidation
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianSettings
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianVersion
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.MIRROR_CONDITION_MODEL_CSS_CLASS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.MIRROR_COPIES_CSS_CLASS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_RESOURCES_ID
@@ -7,6 +12,8 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin.CodbiFormResourcesPlugin
 import com.hp.gagawa.java.FertileNode
 import com.hp.gagawa.java.Node
+import com.hp.gagawa.java.elements.Div
+import com.hp.gagawa.java.elements.Input
 import com.hp.gagawa.java.elements.Link
 import com.hp.gagawa.java.elements.Script
 import de.xima.cmn.utils.XPathUtils.joinPath
@@ -16,6 +23,15 @@ import de.xima.fc.interfaces.plugin.param.form.IPluginFormRenderCallbackOnAfterR
 import de.xima.fc.plugin.interfaces.form.IPluginFormRenderCallback
 import de.xima.fc.utils.URLUtils.encodePathSegment
 import org.apache.commons.lang3.StringUtils.splitPreserveAllTokens
+
+/**
+ * Version marker appended to the guardian bootstrap script URL (`cbGuardInit.js?v=…`).
+ *
+ * The plugin resource servlet is cached aggressively by the browser, so without a changing query a
+ * deployed fix would keep being ignored until the visitor clears the cache. Bump this whenever
+ * `cbGuardInit.js` changes.
+ */
+private const val GUARDIAN_SCRIPT_VERSION = "15"
 
 /**
  * Helper class for modifying a rendered formcycle form.
@@ -73,7 +89,7 @@ internal class FormRenderProcessor {
         if (renderConfig.isForceInline) {
           createScriptInline(id, readFormResourcePluginContent(filePath))
         } else {
-          createScriptExternal(id, createFormResourcesPluginUrl(servedName), isModule)
+          createScriptExternal(id, createFormResourcesPluginUrl(servedName) + cacheBust(filePath), isModule)
         }
     if (prepend) {
       prependChild(form, node)
@@ -164,6 +180,122 @@ internal class FormRenderProcessor {
             "return true;}" +
             "if(!merge()){document.addEventListener('DOMContentLoaded',merge);}})();"
     insertInlineScript(id, code)
+  }
+
+  /**
+   * Injects the guardian (anti-bot) client widget into the rendered form.
+   *
+   * This is the client half of the anti-bot protection: it injects a generic challenge container
+   * (`data-cb-guard="true"` + the vendor-neutral `data-*` attributes carrying the resolved [GuardianCredentials]), the
+   * version-appropriate **black-box** challenge SDK, and `cbGuardInit.js` (which blocks the submit
+   * button until a proof token is produced and copies that token into the form field the SDK
+   * populates).
+   *
+   * The SDK URLs are pinned to fixed known-good versions. CodBi treats the SDK strictly as a black
+   * box: no CodBi code depends on its internal API beyond the standard injected element.
+   * `cbGuardInit.js` is loaded via [insertFormResourcePluginScript] (no module, matching a classic
+   * browser script) so it runs after the surrounding HTML and after the SDK.
+   *
+   * @param credentials The resolved deployment credentials. Only called when
+   *   [GuardianCredentials.isConfigured] is true - see [GuardianClientSupport].
+   */
+  fun insertGuardianWidget(credentials: GuardianCredentials) {
+    val container = Div()
+    attr(container, "data-cb-guard", "true")
+    // NOTE: deliberately NO redirect-on-render here. A session marker used to be emitted as
+    // `data-guard-error-page`, which made the NEXT page load of the form jump to an error page even
+    // though the visitor had done nothing (a stale marker from an earlier attempt). A blocked
+    // submission is now simply cancelled by the form-level validation.
+    attr(container, "data-sitekey", credentials.siteKey)
+    attr(container, "data-version", credentials.version.wireValue)
+    attr(container, "data-region", credentials.endpoint.wireValue)
+    attr(container, "data-guard-corner", credentials.corner.wireValue)
+    // The resolved (form-override-wins) widget-presentation values. They travel in the CodBi CSS
+    // dialect the shared CSS editor produces (a leading `^` escapes the CSV-splitter; `<`/`>`/`§`
+    // stand for `{`/`}`/`,`), so they are emitted VERBATIM - `cbGuardInit.js` decodes the dialect
+    // before injecting the real stylesheet.
+    attr(container, "data-guard-css", credentials.widgetCss)
+    attr(container, "data-guard-animation", credentials.widgetAnimation)
+    attr(container, "data-guard-dark-css", credentials.widgetDarkCss)
+    attr(container, "data-guard-dark-animation", credentials.widgetDarkAnimation)
+    appendChild(form, container)
+
+    // The challenge SDK ("black-box") is loaded from the deployment-configured CDN sources
+    // (Guardian_SdkUrlV2 / _V1Module / _V1Legacy, each with an optional Guardian_SdkSri* hash). The
+    // URLs and SRI digests are pinned jsDelivr defaults out of the box (see
+    // [GuardianSdkSource.DEFAULT_*]); an administrator can pin a newer release without a CodBi
+    // update. Each script carries `integrity` (when a hash is configured) + `crossorigin="anonymous"`
+    // so the browser verifies the bytes before executing them. V2 is a single classic script; V1
+    // needs the module/nomodule pair (modern browsers take the module build, legacy take the nomodule
+    // fallback).
+    when (credentials.version) {
+      GuardianVersion.V2 ->
+          appendChild(
+              form,
+              createScriptExternal(
+                  "codbi-guard-sdk",
+                  credentials.sdkV2.url,
+                  isModule = false,
+                  integrity = credentials.sdkV2.hash))
+      GuardianVersion.V1 -> {
+        appendChild(
+            form,
+            createScriptExternal(
+                "codbi-guard-sdk-module",
+                credentials.sdkV1Module.url,
+                isModule = true,
+                integrity = credentials.sdkV1Module.hash))
+        val noModule = Script(null)
+        attr(noModule, "id", "codbi-guard-sdk-nomodule")
+        attr(noModule, "name", "codbi-guard-sdk-nomodule")
+        attr(noModule, "src", credentials.sdkV1Legacy.url)
+        attr(noModule, "nomodule", "")
+        if (credentials.sdkV1Legacy.hash.isNotBlank()) {
+          attr(noModule, "integrity", credentials.sdkV1Legacy.hash)
+        }
+        attr(noModule, "crossorigin", "anonymous")
+        appendChild(form, noModule)
+      }
+    }
+
+    insertFormResourcePluginScript("codbi-guard-init", "cbGuardInit.js", isModule = false)
+  }
+
+  /**
+   * Injects the honeypot decoy fields into the rendered form.
+   *
+   * The decoys are ordinary text inputs placed inside an off-screen wrapper — deliberately **not**
+   * `type="hidden"`, because bots that skip hidden fields would still fill these. They are not
+   * FORMCYCLE form elements, so they carry no label, never appear in the submission data and never
+   * reach the workflow; [com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard
+   * .GuardianFormValidation] only inspects the raw posted request parameters.
+   *
+   * Accessibility: the wrapper is `aria-hidden` and every input is removed from the tab order, so
+   * screen-reader users never encounter them.
+   */
+  fun insertHoneypotFields(count: Int = GuardianFormValidation.DEFAULT_HONEYPOT_FIELDS) {
+    val fieldCount = count.coerceIn(1, GuardianSettings.MAX_HONEYPOT_FIELDS)
+    val wrapper = Div()
+    attr(wrapper, "class", "codbi-hp")
+    attr(wrapper, "aria-hidden", "true")
+    attr(
+        wrapper,
+        "style",
+        "position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden;")
+    // The number of decoys is configurable (fixed or random per render), so the names carry an
+    // index and the server matches them by the shared prefix instead of a fixed name list.
+    for (index in 1..fieldCount) {
+      val field = GuardianFormValidation.HONEYPOT_PREFIX + index
+      val input = Input()
+      attr(input, "type", "text")
+      attr(input, "name", field)
+      attr(input, "id", field)
+      attr(input, "tabindex", "-1")
+      attr(input, "autocomplete", "off")
+      attr(input, "value", "")
+      appendChild(wrapper, input)
+    }
+    appendChild(form, wrapper)
   }
 
   /**
@@ -260,9 +392,18 @@ internal class FormRenderProcessor {
    *
    * @param id The value for the ID and name attributes of the script element.
    * @param url The URL pointing to the JavaScript file.
+   * @param integrity An optional SRI digest (`sha384-…`) emitted as an `integrity` attribute. When
+   *   non-blank the script is loaded with `crossorigin="anonymous"` (a requirement of SRI); when
+   *   blank `integrity` is omitted but `crossorigin="anonymous"` is still set so the attribute stays
+   *   consistent regardless of configuration.
    * @return The newly created script element.
    */
-  private fun createScriptExternal(id: String, url: String, isModule: Boolean = true): Node {
+  private fun createScriptExternal(
+      id: String,
+      url: String,
+      isModule: Boolean = true,
+      integrity: String = "",
+  ): Node {
     val script = Script(null)
     attr(script, "id", id)
     attr(script, "name", id)
@@ -270,6 +411,10 @@ internal class FormRenderProcessor {
     if (isModule) {
       attr(script, "type", "module")
     }
+    if (integrity.isNotBlank()) {
+      attr(script, "integrity", integrity)
+    }
+    attr(script, "crossorigin", "anonymous")
     attr(
         script,
         "onerror",
@@ -326,6 +471,16 @@ internal class FormRenderProcessor {
     val resource = CodbiFormResourcesPlugin.formResources[filePath]?.resource ?: return ""
     return resource.open().use { String(it.readAllBytes(), resource.charset) }
   }
+
+  /**
+   * Cache-busting query for resources that change between plugin builds.
+   *
+   * The plugin resource servlet is cached aggressively by the browser; without a version marker a
+   * deployed fix (e.g. the guardian submit gate) can keep serving the previous script from the local
+   * cache and appear to do nothing. Bump [GUARDIAN_SCRIPT_VERSION] whenever that script changes.
+   */
+  private fun cacheBust(filePath: String): String =
+      if (filePath.contains("cbGuardInit")) "?v=$GUARDIAN_SCRIPT_VERSION" else ""
 
   /**
    * Creates the URL for a resource provided by the [CodbiFormResourcesPlugin].

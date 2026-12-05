@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  CodBi Guardian workflow-node icon (CodeGuardian).
+
+  A verified-shield glyph in the Friendly-Captcha blue identity:
+    - primary  #2563EB (filled shield)
+    - accent   #3B82F6 (outline / inner highlight)
+    - white check mark inside
+
+  Kept in sync with the palette used by `GuardianNodePlugin.kt`
+  (PROTOTYPE_ICON_STYLE_CLASS = "fa fa-shield", theme color r=37,g=99,b=235).
+-->
+<svg
+   width="35"
+   height="38"
+   viewBox="0 0 35 38"
+   version="1.1"
+   xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="grdPrimary" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+
+  <!-- shield outline -->
+  <path
+     d="M17.5 1.8 L30.5 6.2 C30.9 6.4 31 6.9 30.9 7.4 C30.3 11.6 29.3 19.4 27.6 24.2 C26.0 28.7 23.4 31.7 19.0 34.6 C18.1 35.1 16.9 35.1 16.0 34.6 C10.7 31.2 8.0 27.5 6.4 22.5 C4.9 17.7 4.6 9.1 4.1 7.4 C4.0 6.9 4.1 6.4 4.5 6.2 Z"
+     fill="url(#grdPrimary)"
+     stroke="#3B82F6"
+     stroke-width="1.1"
+     stroke-linejoin="round"/>
+
+  <!-- inner rim -->
+  <path
+     d="M17.5 5.6 L28.6 9.3 C28.2 12.2 27.3 17.6 25.9 21.6 C24.5 25.3 22.4 27.9 18.6 30.4 C18.0 30.8 17.0 30.8 16.4 30.4 C12.4 27.8 10.3 24.9 9.0 21.2 C7.7 17.2 6.8 12.0 6.4 9.3 Z"
+     fill="none"
+     stroke="#3B82F6"
+     stroke-width="0.8"
+     stroke-opacity="0.45"
+     stroke-linejoin="round"/>
+
+  <!-- white check mark -->
+  <path
+     d="M11.5 19.0 L15.2 22.6 L23.6 14.4"
+     fill="none"
+     stroke="#FFFFFF"
+     stroke-width="2.4"
+     stroke-linecap="round"
+     stroke-linejoin="round"/>
+</svg>

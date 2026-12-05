@@ -98,4 +98,30 @@ describe("announceCodbiBanner", () => {
     expect(announceCodbiBanner(frame, print)).toBe(false);
     expect(printed).toHaveLength(1);
   });
+
+  it("prints the guardian security notice as part of the logo when the form is protected", () => {
+    const topWindow: Record<string, unknown> = {};
+    const target = frameWith(topWindow);
+    const { print, printed } = recordingPrinter();
+
+    expect(announceCodbiBanner(target, print, () => true)).toBe(true);
+
+    // The notice is printed INSIDE the same banner call as the CodBi signature, so it reads as a
+    // centered part of the logo and no separate console.log is issued.
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toContain("Code Library v1");
+    expect(printed[0]).toContain("Secured by Friendly Captcha");
+  });
+
+  it("does not print the guardian security notice for an unprotected form", () => {
+    const topWindow: Record<string, unknown> = {};
+    const target = frameWith(topWindow);
+    const { print, printed } = recordingPrinter();
+
+    expect(announceCodbiBanner(target, print, () => false)).toBe(true);
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toContain("Code Library v1");
+    expect(printed[0]).not.toContain("Secured by Friendly Captcha");
+  });
 });

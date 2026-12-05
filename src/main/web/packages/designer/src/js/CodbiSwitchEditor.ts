@@ -368,10 +368,13 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
     );
     // The switch sits directly next to the Matomo button and toggles the per-element field-stat
     // badges (usage / dwell / corrections) on the design canvas.
-    matomoGroup.append(matomo, this.buildFieldStatsSwitch());
+    const fieldStats = this.buildFieldStatsSwitch();
+    matomoGroup.append(matomo, fieldStats.group);
     // On mount, ask the backend whether Matomo is configured, then enable the button (and swap its
-    // tooltip to the opening hint) — or keep it disabled with an explanatory tooltip.
-    CodbiSwitchEditor.seedMatomoConfigured(matomo);
+    // tooltip to the opening hint) — or keep it disabled with an explanatory tooltip. The field-stats
+    // switch is disabled under exactly the same condition, because its badges also depend on the
+    // Matomo plugin properties being configured.
+    CodbiSwitchEditor.seedMatomoConfigured(matomo, fieldStats.group, fieldStats.input);
 
     container.append(assistantGroup, historyGroup, matomoGroup);
     return container;
@@ -383,7 +386,7 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
    * `cb-ai-assistant` host, which fetches (or reuses) the current form's Matomo field analytics for
    * the current month and pushes them to the designer overlay for the per-element badges.
    */
-  private buildFieldStatsSwitch(): HTMLElement {
+  private buildFieldStatsSwitch(): { group: HTMLElement; input: HTMLInputElement } {
     const lang = (document.documentElement.lang || navigator.language || "de").toLowerCase();
     const de = lang.startsWith("de");
     const caption = de ? "Feld-Statistiken" : "Field stats";
@@ -417,17 +420,28 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
       property: CodbiSwitchEditor.FIELD_STATS_PROPERTY,
       checked: input.checked,
     });
-    return group;
+    return { group, input };
   }
 
   /**
    * Resolves the backend's Matomo-configured status once and drives the Matomo quick-link button's
-   * enabled state. When the administrator has NOT configured the plugin properties
-   * (`AI_FormAssistant_Matomo_URL` / `AI_FormAssistant_Matomo_APIKey`) the button stays disabled and
-   * shows an explanatory tooltip — the button itself is always present, so users learn about the
-   * feature even before it is configured.
+   * AND the field-stats switch's enabled state. When the administrator has NOT configured the plugin
+   * properties (`AI_FormAssistant_Matomo_URL` / `AI_FormAssistant_Matomo_APIKey`) both stay disabled
+   * and show an explanatory tooltip — the controls themselves are always present, so users learn
+   * about the feature even before it is configured.
+   *
+   * @param button           The "Matomo statistics" quick-link button.
+   * @param fieldStatsGroup  The field-stats switch group (its `span` wrapper) — receives the disabled
+   *                         tooltip/caption so users understand why the switch cannot be toggled.
+   * @param fieldStatsInput  The field-stats switch's hidden checkbox — the actual control to disable.
    */
-  private static seedMatomoConfigured(button: HTMLButtonElement): void {
+  private static seedMatomoConfigured(
+    button: HTMLButtonElement,
+    fieldStatsGroup: HTMLElement,
+    fieldStatsInput: HTMLInputElement,
+  ): void {
+    const translate = i18n as (key: string) => string;
+    const disabledTitle = translate("designer.quicklink.matomo.disabled");
     const baseUrl = `${window.location.href.split("/").slice(0, 4).join("/")}/`;
     getJQuery().ajax({
       url: `${baseUrl}plugin?name=CodBi_AICodBiAssistant`,
@@ -439,11 +453,14 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
         if (!configured) {
           // Leave the button disabled and explain WHY it is disabled (and what it is for).
           button.disabled = true;
-          const translate = i18n as (key: string) => string;
-          const title = translate("designer.quicklink.matomo.disabled");
-          button.title = title;
+          button.title = disabledTitle;
           button.setAttribute("aria-label", translate("designer.quicklink.matomo.label"));
           button.classList.add("codbi-quick-action--disabled");
+          // The field-stats switch needs the same Matomo data source, so it is disabled under the
+          // same condition. Disabling the input prevents toggling; the group tooltip explains why.
+          fieldStatsInput.disabled = true;
+          fieldStatsGroup.classList.add("codbi-quick-action--disabled");
+          fieldStatsGroup.title = disabledTitle;
         }
       },
       error: () => {
@@ -451,6 +468,9 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
         // rather than letting a click open an empty dialog.
         button.disabled = true;
         button.classList.add("codbi-quick-action--disabled");
+        fieldStatsInput.disabled = true;
+        fieldStatsGroup.classList.add("codbi-quick-action--disabled");
+        fieldStatsGroup.title = disabledTitle;
       },
     });
   }

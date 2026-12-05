@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!--
+      NOTE: Formcycle's Liquibase validates this file against a strict schema that only allows the
+      standard changeSet children (comment, createTable, addColumn, rollback, ...). Do NOT add
+      preConditions or validCheckSum elements here — they abort the whole plugin migration.
+
+      The table stores ONE row per mandant/client with the GLOBAL Guardian (Friendly Captcha) alert
+      configuration that previously lived on the CodeGuardian workflow node properties. The node's
+      alert fields were removed; administrators now configure the alert on the mandant backend page
+      Mandant → CodBi → Guardian → Friendly Captcha.
+    -->
+    <changeSet id="codbi-guardian-settings-1" author="codbi">
+        <comment>
+            Create the per-mandant Guardian alert configuration table. Keyed by the numeric formcycle
+            mandant id; holds the failure-alert e-mail settings (enabled, threshold, window,
+            recipients, sender, subject and TinyMCE body) that used to be workflow-node properties.
+        </comment>
+        <createTable tableName="codbi_guardian_settings">
+            <column name="mandant_id" type="BIGINT">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="alert_enabled" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="alert_threshold" type="INTEGER" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="alert_window_minutes" type="INTEGER" defaultValueNumeric="60">
+                <constraints nullable="false"/>
+            </column>
+            <column name="alert_to" type="VARCHAR(1000)"/>
+            <column name="alert_from" type="VARCHAR(500)"/>
+            <column name="alert_subject" type="VARCHAR(1000)"/>
+            <column name="alert_body" type="VARCHAR(4000)"/>
+        </createTable>
+        <rollback>
+            <dropTable tableName="codbi_guardian_settings"/>
+        </rollback>
+    </changeSet>
+
+    <!--
+      The protection scope is now configured on the mandant page instead of the deployment-wide
+      plugin property `Guardian_Scope` / `de.xima.fc.plugin.codbi.guardian.scope`:
+      a master switch per module plus a dropdown (all forms / published only / internal only).
+      `captcha_enabled` defaults to TRUE so existing deployments keep their previous behaviour.
+    -->
+    <changeSet id="codbi-guardian-settings-2" author="codbi">
+        <comment>
+            Add the module switches and scopes for Friendly Captcha and the Honeypot module, so the
+            plugin property is no longer needed to decide which forms are protected.
+        </comment>
+        <addColumn tableName="codbi_guardian_settings">
+            <column name="captcha_enabled" type="BOOLEAN" defaultValueBoolean="true">
+                <constraints nullable="false"/>
+            </column>
+            <column name="captcha_scope" type="VARCHAR(30)" defaultValue="ALL">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_enabled" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_scope" type="VARCHAR(30)" defaultValue="ALL">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_enabled"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_scope"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_enabled"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_scope"/>
+        </rollback>
+    </changeSet>
+
+    <!--
+      How many honeypot decoy fields are injected per form: a fixed count or a random count between
+      a minimum and a maximum. Randomising the number (and therefore the DOM shape) makes the
+      challenge harder to fingerprint.
+    -->
+    <changeSet id="codbi-guardian-settings-3" author="codbi">
+        <comment>
+            Add the honeypot field-count configuration: fixed count, random mode and the random range.
+        </comment>
+        <addColumn tableName="codbi_guardian_settings">
+            <column name="honeypot_field_count" type="INTEGER" defaultValueNumeric="2">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_random" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_min" type="INTEGER" defaultValueNumeric="1">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_max" type="INTEGER" defaultValueNumeric="4">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_field_count"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_random"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_min"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_max"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

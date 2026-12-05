@@ -1,0 +1,268 @@
+﻿/*
+  CodBi Guardian (CodeGuardian) workflow-node designer styling.
+
+  Blue Friendly-Captcha identity (#2563EB / #3B82F6), flat CodBi glyph style.
+  Loaded only inside the workflow designer by GuardianNode.xhtml.
+*/
+
+.codbi-guardian-node {
+  font-size: 1rem;
+}
+
+/* Keep the FORMCYCLE default label size — only alignment/colour are tweaked here. */
+.codbi-guardian-node__label {
+  display: inline-block;
+  vertical-align: middle;
+  min-width: 16em;
+  color: #1f2937;
+  font-size: inherit;
+}
+
+/* Small italic explanatory text below a control (branch/outcome semantics, simulation note). */
+.codbi-guardian-node__description {
+  color: #6b7280;
+  font-size: .8em;
+  font-style: italic;
+  line-height: 1.35;
+  margin: .15em 0 .5em 0;
+}
+
+/* The two text fields read as flat, quiet controls: grey fill, no frame. */
+.codbi-guardian-node__input,
+.codbi-guardian-node__input.ui-inputfield,
+.codbi-guardian-node__input.ui-inputfield.ui-state-focus,
+.codbi-guardian-node__input.ui-inputfield.ui-state-hover {
+  width: 26em;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 0 !important;
+  background: #f3f4f6 !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+  border-radius: 3px !important;
+  padding: .25em .45em !important;
+}
+
+/* Same focus feedback the FORMCYCLE number fields show (the flat inputs suppress the outline). */
+.codbi-guardian-node__input:focus,
+.codbi-guardian-node__input.ui-state-focus,
+.codbi-guardian-node__input.ui-inputfield:focus,
+.codbi-guardian-node__input.ui-inputfield.ui-state-focus {
+  background: #fff !important;
+  box-shadow: 0 0 0 2px rgba(255, 140, 0, 0.55) !important;
+  outline: 0 !important;
+}
+
+/* A little more breathing room below labels that sit above a number field. */
+.codbi-guardian-node__label--spaced {
+  margin-bottom: .35em;
+}
+
+.codbi-guardian-node__options .ui-fieldset-content,
+.codbi-guardian-node__options .fc-fieldset-content {
+  padding-bottom: .25em;
+}
+
+/* One row per boolean option: checkbox and its label stay on the SAME line. The PrimeFaces
+   checkbox wrapper is a block by default, which pushed the label below in the workflow panel. */
+.codbi-guardian-node__check-row {
+  display: flex;
+  align-items: center;
+  gap: .4em;
+  margin: .15em 0 .35em 0;
+}
+
+.codbi-guardian-node__check-row .codbi-guardian-node__label,
+.codbi-guardian-node__check-row .codbi-guardian-node__check-label {
+  min-width: 0;
+  width: auto;
+  margin-left: 0;
+}
+
+/* The PrimeFaces checkbox WRAPPER itself must be invisible (no border/background/padding).
+   The visible frame is drawn by the inner .ui-chkbox-box below. */
+.codbi-guardian-node__check.ui-selectbooleancheckbox,
+.codbi-guardian-node__check.ui-chkbox,
+.codbi-guardian-node__check.ui-widget {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+/* The visible checkbox box draws no frame either — the darkorange accent is only the check mark. */
+.codbi-guardian-node__check .ui-chkbox-box,
+.codbi-guardian-node__check .ui-chkbox .ui-chkbox-box {
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 3px !important;
+  background: #fff;
+}
+
+.codbi-guardian-node__check .ui-chkbox-box.ui-state-active,
+.codbi-guardian-node__check .ui-chkbox-box.ui-state-focus,
+.codbi-guardian-node__check .ui-chkbox-box.ui-state-hover,
+.codbi-guardian-node__check .ui-chkbox-box.ui-state-default {
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+.codbi-guardian-node__check .ui-chkbox-box .ui-icon,
+.codbi-guardian-node__check .ui-chkbox-box .ui-chkbox-icon {
+  color: darkorange !important;
+}
+
+/* Simulation switch: darkorange ring with a perfectly centred darkorange dot.
+   The theme's own dot is suppressed (it is a sprite in some themes and a font glyph in others, so
+   colouring it left it off-centre); the dot is painted as a centred ::after on the box instead. */
+.codbi-guardian-node__radio .ui-radiobutton-box {
+  position: relative !important;
+  border: 1px solid darkorange !important;
+  background: #fff !important;
+  box-shadow: none !important;
+}
+
+.codbi-guardian-node__radio .ui-radiobutton-box.ui-state-active,
+.codbi-guardian-node__radio .ui-radiobutton-box.ui-state-hover,
+.codbi-guardian-node__radio .ui-radiobutton-box.ui-state-focus,
+.codbi-guardian-node__radio .ui-radiobutton-box.ui-state-default {
+  border-color: darkorange !important;
+  background: #fff !important;
+  box-shadow: none !important;
+}
+
+/* Hide the theme dot in every flavour: sprite background, font glyph or ::before content. */
+.codbi-guardian-node__radio .ui-radiobutton-box .ui-radiobutton-icon,
+.codbi-guardian-node__radio .ui-radiobutton-box .ui-icon {
+  background: none !important;
+  color: transparent !important;
+  font-size: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+.codbi-guardian-node__radio .ui-radiobutton-box .ui-radiobutton-icon::before,
+.codbi-guardian-node__radio .ui-radiobutton-box .ui-icon::before {
+  content: none !important;
+  display: none !important;
+}
+
+/* The dot itself — centred on both axes, only for the checked radio button. */
+.codbi-guardian-node__radio .ui-radiobutton-box.ui-state-active::after,
+.codbi-guardian-node__radio .ui-radiobutton.ui-state-active .ui-radiobutton-box::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 52%;
+  height: 52%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: darkorange;
+  display: block;
+  pointer-events: none;
+}
+
+/* Option labels use the compact FORMCYCLE label size. */
+.codbi-guardian-node .ui-outputlabel-label {
+  font-size: .75em;
+}
+
+/* Audit viewer: "Blockierte Einsendungen anzeigen". */
+.codbi-guardian-node__audit {
+  margin-top: .5em;
+}
+
+.codbi-guardian-node__audit-button {
+  border: 1px solid darkorange;
+  color: #8a4b00;
+  background: #fff;
+  border-radius: 3px;
+  padding: .3em .7em;
+  font-size: .85em;
+  cursor: pointer;
+}
+
+.codbi-guardian-node__audit-button:hover {
+  background: #fff7ed;
+}
+
+.codbi-guardian-node__audit-result {
+  margin-top: .5em;
+  max-height: 16em;
+  overflow: auto;
+  font-size: .8em;
+  color: #374151;
+}
+
+.codbi-guardian-audit {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.codbi-guardian-audit th,
+.codbi-guardian-audit td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: .15em .35em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.codbi-guardian-audit th {
+  background: #f9fafb;
+  font-weight: 600;
+}
+
+/* The alert-body label sits above the editor, which then spans the full panel width. */
+.codbi-guardian-node__label--block {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin-bottom: .2em;
+}
+
+.codbi-guardian-node__editor,
+textarea.codbi-guardian-node__editor {
+  display: block;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box;
+}
+
+.codbi-guardian-node__label--block + .tox-tinymce,
+.codbi-guardian-node__editor + .tox-tinymce,
+.codbi-guardian-node .tox-tinymce {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box;
+}
+
+/* Guarantee a comfortable typing area (at least 20em) regardless of how many toolbar rows wrap. */
+.codbi-guardian-node .tox .tox-edit-area,
+.codbi-guardian-node .tox .tox-edit-area__iframe {
+  min-height: 20em;
+}
+
+/* Centered CodBi watermark behind the "simulate a failure" options. */
+.codbi-guardian-node__options {
+  position: relative;
+  z-index: 0;
+}
+
+.codbi-guardian-node__watermark {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  background-repeat: no-repeat;
+  background-position: center center;
+  background-size: 40% auto;
+  opacity: .12;
+  pointer-events: none;
+}

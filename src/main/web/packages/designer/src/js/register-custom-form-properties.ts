@@ -6,7 +6,20 @@ import {
 } from "@de-xima/fc-form-designer";
 import { parseBoolean, recordValues } from "@de-xima/xima-common-js-lang";
 import { CodbiConfigTemplate, Constants } from "codbi-common";
+import { CodbiSelect, CodbiSelectType } from "./CodbiSelect.js";
 import { CodbiSwitchEditor, CodbiSwitchEditorType } from "./CodbiSwitchEditor.js";
+import {
+  CodbiGuardAnimationEditor,
+  CodbiGuardAnimationEditorType,
+  CodbiGuardCssEditor,
+  CodbiGuardCssEditorType,
+  ensureGuardCssEditorStyle,
+} from "./CodbiGuardCssEditor.js";
+import {
+  ensureGuardGroupEditorStyle,
+  GuardCustomizationGroupEditor,
+  GuardCustomizationGroupEditorType,
+} from "./GuardCustomizationGroupEditor.js";
 import { MultiSelectType } from "./MultiSelect.js";
 import { i18n } from "./i18n.js";
 /** Defines whether the CodBi is enabled or not (for usage in {@link registerCustomFormProperties }).*/
@@ -25,6 +38,30 @@ export function registerCustomFormProperties(): void {
   } catch (x) {
     console.error("[CodBi] Failed to register the slider switch editor", x);
   }
+  // The CodBi-styled dropdown editor used by the CodBi panel's selects (the Guardian AUTO/ON/OFF
+  // switch and the configuration-template select), so they get the darkorange border + translucent
+  // background instead of the designer's stock dropdown.
+  try {
+    registerCustomEditor(CodbiSelectType, CodbiSelect);
+  } catch (x) {
+    console.error("[CodBi] Failed to register the CodBi select editor", x);
+  }
+  // The Guardian widget-presentation editors:
+  //  - CodbiGuardCssEditor opens the shared CodBi CSS editor (stylesheet) for the custom CSS /
+  //    dark-CSS overrides.
+  //  - CodbiGuardAnimationEditor is the dedicated CSS-animation editor (same stylesheet editor, but
+  //    pre-fills a ready @keyframes template) for the custom animation / dark-animation overrides.
+  //  - GuardCustomizationGroupEditor renders the folded "Schutzfunktion" section header that toggles
+  //    the visibility of the dropdown + the four override rows below it.
+  try {
+    registerCustomEditor(CodbiGuardCssEditorType, CodbiGuardCssEditor);
+    registerCustomEditor(CodbiGuardAnimationEditorType, CodbiGuardAnimationEditor);
+    registerCustomEditor(GuardCustomizationGroupEditorType, GuardCustomizationGroupEditor);
+  } catch (x) {
+    console.error("[CodBi] Failed to register the Guardian styling editors", x);
+  }
+  ensureGuardCssEditorStyle();
+  ensureGuardGroupEditorStyle();
   // Whether the code library is enabled
   registerCustomFormProperty({
     editor: "CheckboxEditor",
@@ -70,7 +107,7 @@ export function registerCustomFormProperties(): void {
   });
   // Configuration template
   registerCustomFormProperty({
-    editor: "SelectEditor",
+    editor: CodbiSelectType,
     cat: Constants["designer.category.codbi_panel"],
     property: Constants["designer.property.config_template"],
     label: i18n("designer.property.config_template"),
@@ -79,6 +116,92 @@ export function registerCustomFormProperties(): void {
       value: configTemplateName,
     })),
     availableIf: WhenCodBiEnabled,
+  });
+  // Foldable section header for the Guardian widget-presentation overrides. It carries no value; it
+  // only collapses/expands the rows below it: the Schutzfunktion dropdown (guard_switch) and the four
+  // widget-presentation override rows. It must be registered IMMEDIATELY before guard_switch so its
+  // row is the direct sibling above those it folds (see GuardCustomizationGroupEditor).
+  registerCustomFormProperty({
+    editor: GuardCustomizationGroupEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_styling"],
+    label: i18n("designer.property.guard_styling"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // Anti-bot protection (Guardian): 3-way switch (AUTO / ON / OFF) shown in the CodBi panel. The
+  // scope and credentials are configured plugin-wide via system properties; this per-form switch
+  // lets a designer force the form "ON"/"OFF" or fall back to the global scope via "AUTO".
+  registerCustomFormProperty({
+    editor: CodbiSelectType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_switch"],
+    label: i18n("designer.property.guard_switch"),
+    options: [
+      { value: "AUTO", text: i18n("designer.property.guard_switch.auto") },
+      { value: "ON", text: i18n("designer.property.guard_switch.on") },
+      { value: "OFF", text: i18n("designer.property.guard_switch.off") },
+    ],
+    availableIf: WhenCodBiEnabled,
+  });
+  // Guardian widget-presentation overrides (folded by default, see GuardCustomizationGroupEditor).
+  // Each override (non-blank) wins over the plugin-level default and is applied to the published
+  // captcha widget via data-guard-* attributes (see FormRenderProcessor / cbGuardInit.js).
+  // - Widget CSS (light mode stylesheet)
+  registerCustomFormProperty({
+    editor: CodbiGuardCssEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_widget_css"],
+    label: i18n("designer.property.guard_widget_css"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // - Widget animation (CSS @keyframes animation)
+  registerCustomFormProperty({
+    editor: CodbiGuardAnimationEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_widget_animation"],
+    label: i18n("designer.property.guard_widget_animation"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // - Dark-mode widget CSS
+  registerCustomFormProperty({
+    editor: CodbiGuardCssEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_widget_dark_css"],
+    label: i18n("designer.property.guard_widget_dark_css"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // - Dark-mode widget animation
+  registerCustomFormProperty({
+    editor: CodbiGuardAnimationEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_widget_dark_animation"],
+    label: i18n("designer.property.guard_widget_dark_animation"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // - Widget corner (which screen corner the always-visible widget is pinned to). "Inherit default"
+  // keeps the plugin-level Guardian_Corner setting; picking a corner overrides it for THIS form. Uses
+  // the CodBi-styled select (darkorange border, transparent background) like the guard_switch dropdown.
+  registerCustomFormProperty({
+    editor: CodbiSelectType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_corner"],
+    label: i18n("designer.property.guard_corner"),
+    // The Guardian-Auspassung section asks for a darkorange-bordered, transparent-background dropdown.
+    transparent: true,
+    options: [
+      { value: "", text: i18n("designer.property.guard_corner.inherit") },
+      { value: "BOTTOM_RIGHT", text: i18n("designer.property.guard_corner.BOTTOM_RIGHT") },
+      { value: "BOTTOM_LEFT", text: i18n("designer.property.guard_corner.BOTTOM_LEFT") },
+      { value: "TOP_RIGHT", text: i18n("designer.property.guard_corner.TOP_RIGHT") },
+      { value: "TOP_LEFT", text: i18n("designer.property.guard_corner.TOP_LEFT") },
+    ],
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
   });
   // Standard Configurations
   registerCustomFormProperty({

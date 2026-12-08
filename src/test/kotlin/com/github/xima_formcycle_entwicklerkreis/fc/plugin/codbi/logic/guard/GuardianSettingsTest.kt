@@ -144,4 +144,97 @@ class GuardianSettingsTest {
     assertTrue(both.alertConfigured)
     assertTrue(both.honeypotAlertConfigured)
   }
+
+  @Test
+  fun `do not secure forms on master server is on by default`() {
+    val settings = GuardianSettings()
+    assertTrue(settings.captchaSkipMaster)
+    assertTrue(settings.honeypotSkipMaster)
+  }
+
+  @Test
+  fun `the master switch removes both modules on the master only`() {
+    val settings =
+        GuardianSettings(
+            captchaEnabled = true,
+            captchaScope = "PUBLISHED_ONLY",
+            honeypotEnabled = true,
+            honeypotScope = "PUBLISHED_ONLY")
+
+    // On the master: scope resolves to OFF and the module never protects, even when the form forces
+    // it ON and the form is published.
+    assertEquals(
+        CodbiFormProtectionScope.OFF, settings.captchaProtectionScopeOnServer(onMaster = true))
+    assertEquals(
+        CodbiFormProtectionScope.OFF, settings.honeypotProtectionScopeOnServer(onMaster = true))
+    assertFalse(
+        settings.captchaProtectedByModule(
+            GuardianScopeResolver.GuardSwitch.ON, published = true, onMaster = true))
+    assertTrue(settings.captchaSkippedOnMaster(onMaster = true))
+    assertTrue(settings.honeypotSkippedOnMaster(onMaster = true))
+
+    // On a frontend the configured scope and the per-form switch apply unchanged.
+    assertEquals(
+        CodbiFormProtectionScope.PUBLISHED_ONLY,
+        settings.captchaProtectionScopeOnServer(onMaster = false))
+    assertTrue(
+        settings.captchaProtectedByModule(
+            GuardianScopeResolver.GuardSwitch.AUTO, published = true, onMaster = false))
+    assertFalse(settings.captchaSkippedOnMaster(onMaster = false))
+    assertFalse(settings.honeypotSkippedOnMaster(onMaster = false))
+  }
+
+  @Test
+  fun `the master switch also stops the delegation to the public config servlet`() {
+    // Reported live: Friendly Captcha "do not secure forms on master server" ON, honeypot ON with its
+    // own master switch OFF and a PUBLISHED_ONLY scope. The honeypot's publication-dependent scope
+    // alone used to trigger the delegation, and the servlet (which answers from the CONFIGURED captcha
+    // scope) replied "protect" - so a published form opened on the master still mounted a challenge.
+    val settings =
+        GuardianSettings(
+            captchaEnabled = true,
+            captchaScope = "PUBLISHED_ONLY",
+            captchaSkipMaster = true,
+            honeypotEnabled = true,
+            honeypotScope = "PUBLISHED_ONLY",
+            honeypotSkipMaster = false)
+
+    assertFalse(
+        settings.needsPublishedDecision(GuardianScopeResolver.GuardSwitch.AUTO, onMaster = true),
+        "a captcha module skipped on the master must never ask the servlet for permission")
+    // The frontend has no skip: the publication-dependent scope still needs the servlet's answer.
+    assertTrue(
+        settings.needsPublishedDecision(GuardianScopeResolver.GuardSwitch.AUTO, onMaster = false))
+    // A per-form OFF needs no decision either.
+    assertFalse(
+        settings.needsPublishedDecision(GuardianScopeResolver.GuardSwitch.OFF, onMaster = false))
+    // No publication-dependent scope at all: nothing to delegate, on either server.
+    assertFalse(
+        GuardianSettings(captchaScope = "ALL", honeypotScope = "ALL")
+            .needsPublishedDecision(GuardianScopeResolver.GuardSwitch.AUTO, onMaster = false))
+    // With the captcha master switch turned OFF the delegation returns on the master as well.
+    assertTrue(
+        settings
+            .copy(captchaSkipMaster = false)
+            .needsPublishedDecision(GuardianScopeResolver.GuardSwitch.AUTO, onMaster = true))
+  }
+
+  @Test
+  fun `switching the master option off restores the old behaviour on the master`() {
+    val settings =
+        GuardianSettings(
+            captchaEnabled = true,
+            captchaScope = "ALL",
+            captchaSkipMaster = false,
+            honeypotEnabled = true,
+            honeypotScope = "ALL",
+            honeypotSkipMaster = false)
+
+    assertTrue(settings.captchaProtectedByModule(GuardianScopeResolver.GuardSwitch.AUTO, true, true))
+    assertEquals(
+        CodbiFormProtectionScope.ALL_FORMS,
+        settings.honeypotProtectionScopeOnServer(onMaster = true))
+    assertFalse(settings.captchaSkippedOnMaster(onMaster = true))
+    assertFalse(settings.honeypotSkippedOnMaster(onMaster = true))
+  }
 }

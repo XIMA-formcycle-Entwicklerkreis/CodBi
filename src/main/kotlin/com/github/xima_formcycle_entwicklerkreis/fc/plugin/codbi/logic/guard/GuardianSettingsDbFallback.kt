@@ -40,7 +40,8 @@ object GuardianSettingsDbFallback {
    * column addition cannot silently shift the mapping.
    */
   private const val COLUMNS =
-      "captcha_enabled, captcha_scope, honeypot_enabled, honeypot_scope, honeypot_field_count, " +
+      "captcha_enabled, captcha_scope, captcha_skip_master, honeypot_enabled, honeypot_scope, " +
+          "honeypot_skip_master, honeypot_field_count, " +
           "honeypot_random, honeypot_min, honeypot_max, captcha_sitekey, captcha_secret, " +
           "captcha_corner, captcha_widget_animation, captcha_widget_dark_animation, " +
           "captcha_widget_css, captcha_widget_dark_css, honeypot_alert_enabled, " +
@@ -132,37 +133,39 @@ object GuardianSettingsDbFallback {
           is List<*> -> first
           else -> listOf(first)
         }
-    if (values.size < 22) {
+    if (values.size < 24) {
       return null
     }
     return rowToSettings(values)
   }
 
-  /** Maps the 22 selected columns to the immutable value object. */
+  /** Maps the 24 selected columns to the immutable value object. */
   private fun rowToSettings(values: List<Any?>): GuardianSettings =
       GuardianSettings(
           captchaEnabled = boolOf(values[0], default = true),
           captchaScope = stringOf(values[1], "ALL"),
-          honeypotEnabled = boolOf(values[2], default = false),
-          honeypotScope = stringOf(values[3], "ALL"),
-          honeypotFieldCount = intOf(values[4], 2),
-          honeypotRandom = boolOf(values[5], default = false),
-          honeypotMin = intOf(values[6], 1),
-          honeypotMax = intOf(values[7], 4),
-          captchaSitekey = stringOf(values[8], ""),
-          captchaSecret = stringOf(values[9], ""),
-          captchaCorner = stringOf(values[10], "BOTTOM_RIGHT"),
-          captchaWidgetAnimation = stringOf(values[11], ""),
-          captchaWidgetDarkAnimation = stringOf(values[12], ""),
-          captchaWidgetCss = stringOf(values[13], ""),
-          captchaWidgetDarkCss = stringOf(values[14], ""),
-          honeypotAlertEnabled = boolOf(values[15], default = false),
-          honeypotAlertThreshold = intOf(values[16], 0),
-          honeypotAlertWindowMinutes = intOf(values[17], 60),
-          honeypotAlertTo = stringOf(values[18], ""),
-          honeypotAlertFrom = stringOf(values[19], ""),
-          honeypotAlertSubject = stringOf(values[20], ""),
-          honeypotAlertBody = stringOf(values[21], ""))
+          captchaSkipMaster = boolOf(values[2], default = true),
+          honeypotEnabled = boolOf(values[3], default = false),
+          honeypotScope = stringOf(values[4], "ALL"),
+          honeypotSkipMaster = boolOf(values[5], default = true),
+          honeypotFieldCount = intOf(values[6], 2),
+          honeypotRandom = boolOf(values[7], default = false),
+          honeypotMin = intOf(values[8], 1),
+          honeypotMax = intOf(values[9], 4),
+          captchaSitekey = stringOf(values[10], ""),
+          captchaSecret = stringOf(values[11], ""),
+          captchaCorner = stringOf(values[12], "BOTTOM_RIGHT"),
+          captchaWidgetAnimation = stringOf(values[13], ""),
+          captchaWidgetDarkAnimation = stringOf(values[14], ""),
+          captchaWidgetCss = stringOf(values[15], ""),
+          captchaWidgetDarkCss = stringOf(values[16], ""),
+          honeypotAlertEnabled = boolOf(values[17], default = false),
+          honeypotAlertThreshold = intOf(values[18], 0),
+          honeypotAlertWindowMinutes = intOf(values[19], 60),
+          honeypotAlertTo = stringOf(values[20], ""),
+          honeypotAlertFrom = stringOf(values[21], ""),
+          honeypotAlertSubject = stringOf(values[22], ""),
+          honeypotAlertBody = stringOf(values[23], ""))
 
   private fun stringOf(value: Any?, default: String): String =
       (value as? String)?.trim()?.ifBlank { default } ?: default

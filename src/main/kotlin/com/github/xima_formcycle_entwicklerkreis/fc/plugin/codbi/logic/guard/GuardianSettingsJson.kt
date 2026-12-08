@@ -15,6 +15,7 @@ object GuardianSettingsJson {
         // Friendly Captcha module.
         addProperty("captchaEnabled", settings.captchaEnabled)
         addProperty("captchaScope", settings.captchaScope)
+        addProperty("captchaSkipMaster", settings.captchaSkipMaster)
         addProperty("captchaSitekey", settings.captchaSitekey)
         addProperty("captchaSecret", settings.captchaSecret)
         addProperty("captchaCorner", settings.captchaCorner)
@@ -25,6 +26,7 @@ object GuardianSettingsJson {
         // Honeypot module.
         addProperty("honeypotEnabled", settings.honeypotEnabled)
         addProperty("honeypotScope", settings.honeypotScope)
+        addProperty("honeypotSkipMaster", settings.honeypotSkipMaster)
         addProperty("honeypotFieldCount", settings.honeypotFieldCount)
         addProperty("honeypotRandom", settings.honeypotRandom)
         addProperty("honeypotMin", settings.honeypotMin)
@@ -43,6 +45,7 @@ object GuardianSettingsJson {
       GuardianSettings(
           captchaEnabled = json.bool("captchaEnabled", true),
           captchaScope = json.str("captchaScope", "ALL"),
+          captchaSkipMaster = json.bool("captchaSkipMaster", true),
           captchaSitekey = json.str("captchaSitekey"),
           captchaSecret = json.str("captchaSecret"),
           captchaCorner = json.str("captchaCorner", "BOTTOM_RIGHT"),
@@ -52,6 +55,7 @@ object GuardianSettingsJson {
           captchaWidgetDarkCss = json.str("captchaWidgetDarkCss"),
           honeypotEnabled = json.bool("honeypotEnabled", false),
           honeypotScope = json.str("honeypotScope", "ALL"),
+          honeypotSkipMaster = json.bool("honeypotSkipMaster", true),
           honeypotFieldCount = json.int("honeypotFieldCount", 2),
           honeypotRandom = json.bool("honeypotRandom", false),
           honeypotMin = json.int("honeypotMin", 1),

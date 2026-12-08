@@ -25,6 +25,14 @@ class GuardianHoneypotServerSideTest {
 
   private val validation = GuardianFormValidation { _, _ -> GuardianVerdict.accepted() }
 
+  /**
+   * Runs the check as a **frontend** server. The "do not secure forms on master server" switch is ON
+   * by default (and applies whenever no settings row can be resolved), so the enforcement path only
+   * exists on the public side.
+   */
+  private fun checkOnFrontend(probe: Probe): GuardianFormValidation.SubmissionCheck =
+      GuardianServerRole.withRole(isMaster = false) { validation.check(probe.params) }
+
   /** A mocked pre-process call whose raw request data is [posted]. */
   private class Probe(
       val params: IPluginFormPreProcessParams,
@@ -60,7 +68,7 @@ class GuardianHoneypotServerSideTest {
   fun `filled decoy next to a valid manifest blocks the submission`() {
     val probe = probe(decoyPost("bot-0"))
 
-    val result = validation.check(probe.params)
+    val result = checkOnFrontend(probe)
 
     assertFalse(result.continueProcessing, "a filled decoy must abort the submission")
     verify { probe.context.setContinueProcessing(false) }
@@ -70,7 +78,7 @@ class GuardianHoneypotServerSideTest {
   fun `empty decoys continue`() {
     val probe = probe(decoyPost(""))
 
-    assertTrue(validation.check(probe.params).continueProcessing)
+    assertTrue(checkOnFrontend(probe).continueProcessing)
   }
 
   @Test
@@ -79,7 +87,7 @@ class GuardianHoneypotServerSideTest {
     // manifest; those must keep working (cache/CDN, in-flight pages after an upgrade).
     val probe = probe(mapOf("codbi-hp-1" to listOf("bot")))
 
-    assertFalse(validation.check(probe.params).continueProcessing)
+    assertFalse(checkOnFrontend(probe).continueProcessing)
   }
 
   @Test
@@ -91,6 +99,15 @@ class GuardianHoneypotServerSideTest {
             "email" to listOf("visitor@example.org"),
             HoneypotDecoys.manifestFieldName() to listOf(tampered)))
 
-    assertTrue(validation.check(probe.params).continueProcessing)
+    assertTrue(checkOnFrontend(probe).continueProcessing)
+  }
+
+  @Test
+  fun `on the master server the decoy is not enforced while the switch is on`() {
+    val probe = probe(decoyPost("bot-0"))
+
+    val result = GuardianServerRole.withRole(isMaster = true) { validation.check(probe.params) }
+
+    assertTrue(result.continueProcessing, "'do not secure forms on master server' must skip it")
   }
 }

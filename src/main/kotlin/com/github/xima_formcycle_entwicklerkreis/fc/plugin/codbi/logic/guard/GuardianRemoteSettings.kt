@@ -206,6 +206,7 @@ object GuardianRemoteSettings {
       GuardianSettings(
           captchaEnabled = json.bool("captchaEnabled", true),
           captchaScope = json.str("captchaScope", "ALL"),
+          captchaSkipMaster = json.bool("captchaSkipMaster", true),
           captchaSitekey = json.str("captchaSitekey"),
           captchaSecret = json.str("captchaSecret"),
           captchaCorner = json.str("captchaCorner", "BOTTOM_RIGHT"),
@@ -215,6 +216,7 @@ object GuardianRemoteSettings {
           captchaWidgetDarkCss = json.str("captchaWidgetDarkCss"),
           honeypotEnabled = json.bool("honeypotEnabled", false),
           honeypotScope = json.str("honeypotScope", "ALL"),
+          honeypotSkipMaster = json.bool("honeypotSkipMaster", true),
           honeypotFieldCount = json.int("honeypotFieldCount", 2),
           honeypotRandom = json.bool("honeypotRandom", false),
           honeypotMin = json.int("honeypotMin", 1),

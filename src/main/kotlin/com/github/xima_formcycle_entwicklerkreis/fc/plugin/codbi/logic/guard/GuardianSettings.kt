@@ -23,10 +23,18 @@ data class GuardianSettings(
     val captchaEnabled: Boolean = true,
     /** Which forms Friendly Captcha applies to (`ALL`, `PUBLISHED_ONLY`, `INTERNAL_ONLY`). */
     val captchaScope: String = "ALL",
+    /**
+     * "Do not secure forms on master server" (config page switch, default on): forms opened on the
+     * **master** are not secured by the Friendly Captcha module — even when they are published and
+     * the scope would protect them. Public (frontend) requests are unaffected.
+     */
+    val captchaSkipMaster: Boolean = true,
     /** Whether the honeypot module is active for the mandant. */
     val honeypotEnabled: Boolean = false,
     /** Which forms the honeypot module applies to (`ALL`, `PUBLISHED_ONLY`, `INTERNAL_ONLY`). */
     val honeypotScope: String = "ALL",
+    /** "Do not secure forms on master server" for the honeypot module, see [captchaSkipMaster]. */
+    val honeypotSkipMaster: Boolean = true,
     /** Number of decoy fields injected per form when [honeypotRandom] is off. */
     val honeypotFieldCount: Int = 2,
     /** When true a random count between [honeypotMin] and [honeypotMax] is injected. */
@@ -84,6 +92,9 @@ data class GuardianSettings(
   /**
    * Effective protection scope of the Friendly Captcha module. A switched-off module yields
    * [CodbiFormProtectionScope.OFF], so no form is protected even when the stored scope says `ALL`.
+   *
+   * This is the **configured** value (what the configuration page shows). At request time use
+   * [captchaProtectionScopeOnServer], which also applies "do not secure forms on master server".
    */
   val captchaProtectionScope: CodbiFormProtectionScope
     get() =
@@ -92,12 +103,36 @@ data class GuardianSettings(
 
   /**
    * Effective protection scope of the honeypot module. A switched-off module yields
-   * [CodbiFormProtectionScope.OFF].
+   * [CodbiFormProtectionScope.OFF]. Configured value — see [honeypotProtectionScopeOnServer].
    */
   val honeypotProtectionScope: CodbiFormProtectionScope
     get() =
         if (honeypotEnabled) CodbiFormProtectionScope.fromWire(honeypotScope)
         else CodbiFormProtectionScope.OFF
+
+  /**
+   * Friendly Captcha scope as it applies to the server serving the current request.
+   *
+   * With "do not secure forms on master server" switched on (the default) the module is inert on the
+   * **master**, whatever the configured scope says: a form opened there — published or not — is not
+   * secured. Frontend servers (`onMaster = false`) are unaffected.
+   */
+  fun captchaProtectionScopeOnServer(onMaster: Boolean): CodbiFormProtectionScope =
+      if (captchaSkipMaster && onMaster) CodbiFormProtectionScope.OFF else captchaProtectionScope
+
+  /** Honeypot scope as it applies to the server serving the current request, see above. */
+  fun honeypotProtectionScopeOnServer(onMaster: Boolean): CodbiFormProtectionScope =
+      if (honeypotSkipMaster && onMaster) CodbiFormProtectionScope.OFF else honeypotProtectionScope
+
+  /**
+   * Whether "do not secure forms on master server" removes the Friendly Captcha module on this
+   * server. Unlike the scope this also overrides a per-form `ON` switch: the administrator asked for
+   * master-side forms to stay untouched, so a forced form must not re-enable it there.
+   */
+  fun captchaSkippedOnMaster(onMaster: Boolean): Boolean = onMaster && captchaSkipMaster
+
+  /** Honeypot counterpart of [captchaSkippedOnMaster]. */
+  fun honeypotSkippedOnMaster(onMaster: Boolean): Boolean = onMaster && honeypotSkipMaster
 
   /**
    * Whether the Friendly Captcha module protects this form, evaluated from this settings layer.
@@ -111,9 +146,48 @@ data class GuardianSettings(
   fun captchaProtectedByModule(
       guardSwitch: GuardianScopeResolver.GuardSwitch,
       published: Boolean,
-  ): Boolean =
-      captchaEnabled &&
-          GuardianScopeResolver().isProtected(guardSwitch, captchaProtectionScope, published)
+      onMaster: Boolean = false,
+  ): Boolean {
+    if (captchaSkippedOnMaster(onMaster)) {
+      return false
+    }
+    return captchaEnabled &&
+        GuardianScopeResolver()
+            .isProtected(guardSwitch, captchaProtectionScopeOnServer(onMaster), published)
+  }
+
+  /**
+   * Whether the **widget decision** for this form has to be delegated to the DB-backed servlet
+   * (`CodBi_GuardianPublicConfig`), because it depends on the form's published state, which no render
+   * callback can resolve.
+   *
+   * The answer is `false` in three cases where there is nothing to ask:
+   *
+   * 1. no module uses a publication-dependent scope (`PUBLISHED_ONLY` / `INTERNAL_ONLY`),
+   * 2. the form forces the module `OFF`, or
+   * 3. the **captcha module is removed on this server** by "do not secure forms on master server".
+   *
+   * Case 3 is the important one: the servlet runs where the database lives and answers from the
+   * **configured** scope, so it would reply "yes, protect" for a master-side page — and the honeypot's
+   * own `PUBLISHED_ONLY` scope (which is *not* skipped) is enough to trigger the delegation. That
+   * produced a container on the master whose challenge was solved on submit although the captcha
+   * switch explicitly excluded master-side forms.
+   */
+  fun needsPublishedDecision(
+      guardSwitch: GuardianScopeResolver.GuardSwitch,
+      onMaster: Boolean = false,
+  ): Boolean {
+    if (guardSwitch == GuardianScopeResolver.GuardSwitch.OFF) {
+      return false
+    }
+    if (captchaSkippedOnMaster(onMaster)) {
+      return false
+    }
+    return listOf(captchaProtectionScopeOnServer(onMaster), honeypotProtectionScopeOnServer(onMaster))
+        .any {
+          it == CodbiFormProtectionScope.PUBLISHED_ONLY || it == CodbiFormProtectionScope.INTERNAL_ONLY
+        }
+  }
 
   /**
    * Number of decoy fields to inject for the current render: the fixed count, or a random value in
@@ -255,8 +329,11 @@ object GuardianSettingsResolver {
           alertBody = alertBody.orEmpty(),
           captchaEnabled = captchaEnabled,
           captchaScope = captchaScope.orEmpty().ifBlank { "ALL" },
+          // Nullable column (added by a later migration) -> apply the column default: ON.
+          captchaSkipMaster = captchaSkipMaster ?: true,
           honeypotEnabled = honeypotEnabled,
           honeypotScope = honeypotScope.orEmpty().ifBlank { "ALL" },
+          honeypotSkipMaster = honeypotSkipMaster ?: true,
           honeypotFieldCount = honeypotFieldCount,
           honeypotRandom = honeypotRandom,
           honeypotMin = honeypotMin,

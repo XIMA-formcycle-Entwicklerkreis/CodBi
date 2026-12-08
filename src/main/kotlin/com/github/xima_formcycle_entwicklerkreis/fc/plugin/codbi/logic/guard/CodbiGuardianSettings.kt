@@ -56,10 +56,24 @@ class CodbiGuardianSettings(
     @Column(name = "captcha_enabled") var captchaEnabled: Boolean = true,
     /** Which forms the Friendly Captcha module applies to (`ALL`, `PUBLISHED_ONLY`, `INTERNAL_ONLY`). */
     @Column(name = "captcha_scope", length = 30) var captchaScope: String = "ALL",
+    /**
+     * "Do not secure forms on master server" for the Friendly Captcha module (default on): forms
+     * opened on the master (editing/test/vorschau) are not secured, even when they are published and
+     * the scope would protect them. Public (frontend) requests are unaffected.
+     *
+     * Nullable for the same reason as the honeypot alert columns: the column was added by a later
+     * migration and an existing row may carry `NULL`.
+     */
+    @Column(name = "captcha_skip_master") var captchaSkipMaster: Boolean? = true,
     /** Whether the honeypot module is active for this mandant. */
     @Column(name = "honeypot_enabled") var honeypotEnabled: Boolean = false,
     /** Which forms the honeypot module applies to (`ALL`, `PUBLISHED_ONLY`, `INTERNAL_ONLY`). */
     @Column(name = "honeypot_scope", length = 30) var honeypotScope: String = "ALL",
+    /**
+     * "Do not secure forms on master server" for the honeypot module (default on), see
+     * [captchaSkipMaster].
+     */
+    @Column(name = "honeypot_skip_master") var honeypotSkipMaster: Boolean? = true,
     /** Number of decoy fields injected per form when [honeypotRandom] is off. */
     @Column(name = "honeypot_field_count") var honeypotFieldCount: Int = 2,
     /** When true a random count between [honeypotMin] and [honeypotMax] is injected. */
@@ -139,8 +153,10 @@ class CodbiGuardianSettings(
           alertBody = alertBody,
           captchaEnabled = captchaEnabled,
           captchaScope = captchaScope,
+          captchaSkipMaster = captchaSkipMaster,
           honeypotEnabled = honeypotEnabled,
           honeypotScope = honeypotScope,
+          honeypotSkipMaster = honeypotSkipMaster,
           honeypotFieldCount = honeypotFieldCount,
           honeypotRandom = honeypotRandom,
           honeypotMin = honeypotMin,

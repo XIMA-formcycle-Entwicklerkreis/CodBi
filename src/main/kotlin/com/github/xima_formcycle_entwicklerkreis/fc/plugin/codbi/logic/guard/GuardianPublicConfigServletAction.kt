@@ -70,15 +70,24 @@ class GuardianPublicConfigServletAction : IPluginServletAction {
     // THE published decision: read from FORMCYCLE's data on this (database) instance — active
     // version + release status + online. Fail-safe *published* when it cannot be determined.
     val published = if (needsPublished) GuardianPublication.isPublished(projectId) else false
+    // The module switch, the scope AND the "do not secure forms on master server" flag are applied by
+    // the value object, so this servlet can never disagree with the render about what the module may
+    // do. `onMaster = false` is deliberate: this endpoint runs on the instance that owns the database
+    // (usually the master) but answers for the page that asked, and a page rendered by the master with
+    // the skip switched ON never asks at all — `GuardianSettings.needsPublishedDecision` refuses to
+    // delegate there. Applying the skip to the servlet's own server role would instead switch the
+    // protection off for the real frontend visitors.
     val active =
-        GuardianScopeResolver().isProtected(guardSwitch, scope, published) &&
+        settings.captchaProtectedByModule(guardSwitch, published, onMaster = false) &&
             settings.captchaSitekey.isNotBlank() &&
             settings.captchaSecret.isNotBlank()
 
     // The honeypot module's own protection decision for this form, resolved with the per-form switch
-    // and the DB-resolved honeypot scope. The browser needs it to mirror the master's lazy-vs-eager
-    // widget mounting on frontend servers (where settings are null at render and only reachable via
-    // this servlet's DB access): honeypot active → the challenge is only solved on first submit.
+    // and the DB-resolved honeypot scope (`honeypotProtectionScope` is already OFF when the module
+    // switch is off). The browser needs it to mirror the master's lazy-vs-eager widget mounting on
+    // frontend servers (where settings are null at render and only reachable via this servlet's DB
+    // access): honeypot active → the challenge is only solved on first submit. Same reasoning as
+    // above: the asking page is a frontend (a skipped master never delegates).
     val honeypotActive =
         GuardianScopeResolver().isProtected(honeypotSwitch, settings.honeypotProtectionScope, published)
 

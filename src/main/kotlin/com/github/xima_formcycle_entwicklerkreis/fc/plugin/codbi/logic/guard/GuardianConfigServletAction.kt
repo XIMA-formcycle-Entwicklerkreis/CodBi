@@ -88,6 +88,9 @@ class GuardianConfigServletAction : IPluginServletAction {
         posted("captchaSection") || posted("captchaEnabled") || posted("alertEnabled")
     if (captchaSectionPosted) {
       row.captchaEnabled = param("captchaEnabled") == "on"
+      // "Do not secure forms on master server" — an unchecked box must persist as OFF, hence the
+      // section marker check above.
+      row.captchaSkipMaster = param("captchaSkipMaster") == "on"
     }
     param("captchaScope")?.trim()?.takeIf { it.isNotBlank() }?.let { row.captchaScope = it }
     // Credentials: an empty posted value clears the override, so the system row / plugin property
@@ -366,6 +369,23 @@ class GuardianConfigServletAction : IPluginServletAction {
       appendCornerSelect(settings.captchaCorner, scopeDisabled, locale)
       append("</div>")
       append("</div>")
+
+      // 2b) "Do not secure forms on master server" - directly below the scope dropdown. Default ON:
+      // forms opened on the master (editing/test/vorschau) are not secured, even when they are
+      // published and the scope above would protect them. Frontend requests are unaffected.
+      append("<div class=\"check anim-row\" style=\"--i:2\">")
+      // Deliberately NOT disabled with the module switch: the control must always be posted, so
+      // unchecking it can persist as OFF (a disabled checkbox would silently re-enable it on save).
+      append("<input type=\"checkbox\" id=\"captchaSkipMaster\" name=\"captchaSkipMaster\"")
+      append(if (settings.captchaSkipMaster ?: true) " checked" else "")
+      append("> ")
+      append("<label for=\"captchaSkipMaster\">")
+          .append(escapeHtml(localize("codbi.config.skipMaster", locale)))
+          .append("</label>")
+      append("</div>")
+      append("<p class=\"hint anim-row\" style=\"--i:2\">")
+          .append(escapeHtml(localize("codbi.config.skipMaster.hint", locale)))
+          .append("</p>")
 
       // 3) Friendly Captcha credentials. Both fields are optional: an empty value inherits the
       // system-wide row, which in turn inherits the deployment plugin property.

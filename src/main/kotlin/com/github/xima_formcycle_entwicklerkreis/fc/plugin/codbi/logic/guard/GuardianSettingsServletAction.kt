@@ -58,6 +58,7 @@ class GuardianSettingsServletAction : IPluginServletAction {
             // Friendly Captcha module.
             addProperty("captchaEnabled", row.captchaEnabled)
             addProperty("captchaScope", row.captchaScope)
+            addProperty("captchaSkipMaster", row.captchaSkipMaster ?: true)
             addProperty("captchaSitekey", row.captchaSitekey)
             addProperty("captchaSecret", row.captchaSecret)
             addProperty("captchaCorner", row.captchaCorner)
@@ -68,6 +69,7 @@ class GuardianSettingsServletAction : IPluginServletAction {
             // Honeypot module.
             addProperty("honeypotEnabled", row.honeypotEnabled)
             addProperty("honeypotScope", row.honeypotScope)
+            addProperty("honeypotSkipMaster", row.honeypotSkipMaster ?: true)
             addProperty("honeypotFieldCount", row.honeypotFieldCount)
             addProperty("honeypotRandom", row.honeypotRandom)
             addProperty("honeypotMin", row.honeypotMin)

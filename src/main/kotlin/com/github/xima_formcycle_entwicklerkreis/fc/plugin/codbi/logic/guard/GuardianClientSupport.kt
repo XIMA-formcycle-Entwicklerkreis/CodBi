@@ -98,8 +98,14 @@ object GuardianClientSupport {
             // Form-level credentials win over every configuration layer.
             .withFormCredentials(siteKey = siteKey, secret = secret)
 
-    val captchaScope = settings?.captchaProtectionScope ?: credentials.scope
-    val honeypotScope = settings?.honeypotProtectionScope ?: CodbiFormProtectionScope.OFF
+    // "Do not secure forms on master server" (default on): on the master the module scopes resolve
+    // to OFF, so a form opened there is never secured - whatever its scope/publication state says.
+    val onMaster = GuardianServerRole.isMaster
+    val captchaScope = settings?.captchaProtectionScopeOnServer(onMaster) ?: credentials.scope
+    val honeypotScope = settings?.honeypotProtectionScopeOnServer(onMaster) ?: CodbiFormProtectionScope.OFF
+    // Known BEFORE the delegation decision on purpose: a module removed on this server must never ask
+    // the servlet for permission (see `delegateToServlet`).
+    val captchaSkipped = settings?.captchaSkippedOnMaster(onMaster) ?: onMaster
     // A scope that depends on the publication state CANNOT be decided here:
     //  - the render callback has no usable user context, so the `PROJEKT`/`FORMVERSION` API returns
     //    nothing (hence the previous fail-safe "published"),
@@ -113,7 +119,18 @@ object GuardianClientSupport {
         listOf(captchaScope, honeypotScope).any {
           it == CodbiFormProtectionScope.PUBLISHED_ONLY || it == CodbiFormProtectionScope.INTERNAL_ONLY
         }
-    val delegateToServlet = needsPublished && guardSwitch != GuardianScopeResolver.GuardSwitch.OFF
+    // Deliberately requested through the value object: it also refuses to delegate when the captcha
+    // module is REMOVED on this server. The servlet answers from the **configured** scope (it runs next
+    // to the database and cannot know which page asked), so a master-side page whose honeypot keeps a
+    // publication-dependent scope would otherwise receive "protect this form" and mount a challenge -
+    // although "do not secure forms on master server" is switched on for the captcha. See
+    // `GuardianSettings.needsPublishedDecision`.
+    val delegateToServlet =
+        if (settings != null) {
+          settings.needsPublishedDecision(guardSwitch, onMaster)
+        } else {
+          needsPublished && guardSwitch != GuardianScopeResolver.GuardSwitch.OFF && !captchaSkipped
+        }
     // Unknown on this server by definition; only used on the non-delegating path below.
     val published = false
 
@@ -125,18 +142,25 @@ object GuardianClientSupport {
     // the captcha widget in LAZY mode, so a challenge is only solved once the visitor actually submits
     // the form. A page view that never submits - and a bot that only renders the page or fills the
     // decoys - therefore consumes no Friendly-Captcha quota. See cbGuardInit.js.
+    // "Do not secure forms on master server": on the master the module is removed entirely, including
+    // a per-form `ON` (the administrator asked for master-side forms to stay untouched).
+    val honeypotSkipped = settings?.honeypotSkippedOnMaster(onMaster) ?: onMaster
     val honeypotActive =
-        when (honeypotSwitch) {
-          GuardianScopeResolver.GuardSwitch.ON -> true
-          GuardianScopeResolver.GuardSwitch.OFF -> false
-          GuardianScopeResolver.GuardSwitch.AUTO ->
-              if (needsPublished) {
-                // Publication state unknown here: render the decoys, let the submit check enforce
-                // them only when the DB confirms the form is public.
-                true
-              } else {
-                GuardianScopeResolver().isProtected(guardSwitch, honeypotScope, published)
-              }
+        if (honeypotSkipped) {
+          false
+        } else {
+          when (honeypotSwitch) {
+            GuardianScopeResolver.GuardSwitch.ON -> true
+            GuardianScopeResolver.GuardSwitch.OFF -> false
+            GuardianScopeResolver.GuardSwitch.AUTO ->
+                if (needsPublished) {
+                  // Publication state unknown here: render the decoys, let the submit check enforce
+                  // them only when the DB confirms the form is public.
+                  true
+                } else {
+                  GuardianScopeResolver().isProtected(guardSwitch, honeypotScope, published)
+                }
+          }
         }
 
     // Friendly Captcha module. The per-mandant module switch is an absolute kill switch (see
@@ -145,11 +169,11 @@ object GuardianClientSupport {
     // the legacy scope decision apply.
     val captchaProtected =
         !delegateToServlet &&
-            (settings?.captchaProtectedByModule(guardSwitch, published)
+            !captchaSkipped &&
+            (settings?.captchaProtectedByModule(guardSwitch, published, onMaster)
                 ?: GuardianScopeResolver().isProtected(guardSwitch, captchaScope, published)) &&
             credentials.isConfigured
-    val isFrontend =
-        runCatching { de.xima.fc.api.APIProvider.SETTINGS.isFrontendServer() }.getOrDefault(false)
+    val isFrontend = !onMaster
     // Always-on (INFO) decision summary: shows every input that can suppress the widget, on BOTH
     // servers. Compare the master (widget shows) with the frontend (it does not) - the difference is
     // in one of these values (e.g. `settingsFound=false`, `captchaEnabled=false`,
@@ -158,7 +182,7 @@ object GuardianClientSupport {
         "[Guardian][diag] decision (guardSwitch={}, settingsFound={}, captchaEnabled={}, " +
             "captchaScope={}, published={}, credentialsConfigured={}, captchaProtected={}, " +
             "honeypotActive={}, emfPresent={}, pluginCredsConfigured={}, isFrontend={}, " +
-            "needsPublished={}, delegateToServlet={})",
+            "skipMasterCaptcha={}, skipMasterHoneypot={}, needsPublished={}, delegateToServlet={})",
         guardSwitch,
         settings != null,
         settings?.captchaEnabled,
@@ -170,6 +194,8 @@ object GuardianClientSupport {
         CodbiEntities.entityManagerFactory != null,
         GuardianConfigProvider.current.isConfigured,
         isFrontend,
+        settings?.captchaSkipMaster,
+        settings?.honeypotSkipMaster,
         needsPublished,
         delegateToServlet)
     if (delegateToServlet) {

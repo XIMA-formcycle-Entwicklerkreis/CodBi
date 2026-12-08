@@ -74,6 +74,8 @@ class GuardianHoneypotServletAction : IPluginServletAction {
     if (honeypotSectionPosted) {
       row.honeypotEnabled = param("honeypotEnabled") == "on"
       row.honeypotRandom = param("honeypotRandom") == "on"
+      // "Do not secure forms on master server" - same checkbox semantics as the module switch.
+      row.honeypotSkipMaster = param("honeypotSkipMaster") == "on"
       // The honeypot's own alert switch shares the checkbox semantics of the module switch: the
       // hidden `honeypotSection` marker makes "unchecked" persist as off.
       row.honeypotAlertEnabled = param("honeypotAlertEnabled") == "on"
@@ -235,6 +237,23 @@ class GuardianHoneypotServletAction : IPluginServletAction {
           .append(escapeHtml(localize("codbi.honeypot.scope.hint", locale)))
           .append("</p>")
       append("</div>")
+
+      // "Do not secure forms on master server" - directly below the scope dropdown. Default ON: a
+      // form opened on the master (editing/test/vorschau) gets no decoys and is not blocked, even
+      // when it is published and the scope above would protect it.
+      append("<div class=\"check\" style=\"margin-top:14px;\">")
+      // Not disabled with the module switch on purpose: the control must always be posted, so
+      // unchecking it can persist as OFF instead of being re-enabled by the next save.
+      append("<input type=\"checkbox\" id=\"honeypotSkipMaster\" name=\"honeypotSkipMaster\"")
+      append(if (settings.honeypotSkipMaster ?: true) " checked" else "")
+      append("> ")
+      append("<label for=\"honeypotSkipMaster\">")
+          .append(escapeHtml(localize("codbi.config.skipMaster", locale)))
+          .append("</label>")
+      append("</div>")
+      append("<p class=\"hint\">")
+          .append(escapeHtml(localize("codbi.config.skipMaster.hint", locale)))
+          .append("</p>")
 
       // Number of decoy fields: fixed count or a random count between min and max.
       append("<div class=\"anim-row count-block\" style=\"--i:3\">")

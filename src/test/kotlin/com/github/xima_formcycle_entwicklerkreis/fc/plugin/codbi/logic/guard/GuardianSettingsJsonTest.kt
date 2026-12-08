@@ -67,4 +67,19 @@ class GuardianSettingsJsonTest {
     assertFalse(parsed.honeypotAlertEnabled)
     assertFalse(parsed.honeypotAlertConfigured)
   }
+
+  @Test
+  fun `the do not secure forms on master switch survives the transport`() {
+    val settings = GuardianSettings(captchaSkipMaster = false, honeypotSkipMaster = false)
+
+    val parsed = GuardianSettingsJson.parse(GuardianSettingsJson.toJson(settings))
+
+    assertFalse(parsed.captchaSkipMaster)
+    assertFalse(parsed.honeypotSkipMaster)
+
+    // A payload that predates the field keeps the default: ON.
+    val legacy = GuardianSettingsJson.parse(JsonObject())
+    assertTrue(legacy.captchaSkipMaster)
+    assertTrue(legacy.honeypotSkipMaster)
+  }
 }

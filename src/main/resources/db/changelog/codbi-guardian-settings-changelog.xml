@@ -214,4 +214,30 @@
             <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_body"/>
         </rollback>
     </changeSet>
+
+    <!--
+      "Do not secure forms on master server" — one switch per module, directly below the scope
+      dropdown on the respective Guardian configuration page.
+      Default TRUE: a form that is opened on the MASTER (admin/test/vorschau) is not secured by the
+      module, even when the scope says PUBLISHED_ONLY and the form is published. This keeps the
+      editor's own test submissions free of a captcha and lets an administrator fill in a published
+      form without solving a challenge; the public (frontend) path is unaffected.
+    -->
+    <changeSet id="codbi-guardian-settings-8" author="codbi">
+        <comment>
+            Add the per-module "do not secure forms on the master server" switch (default on).
+        </comment>
+        <addColumn tableName="codbi_guardian_settings">
+            <column name="captcha_skip_master" type="BOOLEAN" defaultValueBoolean="true">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_skip_master" type="BOOLEAN" defaultValueBoolean="true">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_skip_master"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_skip_master"/>
+        </rollback>
+    </changeSet>
 </databaseChangeLog>

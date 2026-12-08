@@ -135,10 +135,15 @@ class GuardianFormValidation(
     // `GuardianSettings.captchaProtectedByModule`): a switched-off module must not block submissions
     // either, even when the form forces `ON`. Only when no settings row is resolvable does the
     // deployment-wide plugin-property scope apply.
-    val captchaScope = settings?.captchaProtectionScope ?: credentials.scope
+    // "Do not secure forms on master server" (default on) resolves the scope to OFF on the master, so
+    // an editor's submission there is never blocked - matching the widget decision at render time.
+    val onMaster = GuardianServerRole.isMaster
+    val captchaScope = settings?.captchaProtectionScopeOnServer(onMaster) ?: credentials.scope
+    val captchaSkipped = settings?.captchaSkippedOnMaster(onMaster) ?: onMaster
     val protected =
-        settings?.captchaProtectedByModule(guardSwitch, published)
-            ?: GuardianScopeResolver().isProtected(guardSwitch, captchaScope, published)
+        !captchaSkipped &&
+            (settings?.captchaProtectedByModule(guardSwitch, published, onMaster)
+                ?: GuardianScopeResolver().isProtected(guardSwitch, captchaScope, published))
 
     val localNodePresent =
         if (protected && credentials.isConfigured) {
@@ -288,8 +293,7 @@ class GuardianFormValidation(
   }
 
   /** `true` on a FORMCYCLE frontend (REMOTE) server; `false` for the master and in unit tests. */
-  private fun isFrontendServer(): Boolean =
-      runCatching { de.xima.fc.api.APIProvider.SETTINGS.isFrontendServer() }.getOrDefault(false)
+  private fun isFrontendServer(): Boolean = !GuardianServerRole.isMaster
 
   /**
    * The single decision point of the captcha check.
@@ -400,8 +404,9 @@ class GuardianFormValidation(
   /**
    * Whether the honeypot module applies to this submission **and** a decoy field arrived filled.
    *
-   * The module is only consulted when the resolved scope covers the form; a switched-off module
-   * resolves to [CodbiFormProtectionScope.OFF] and therefore never triggers.
+   * The module is only consulted when the resolved scope covers the form; a switched-off module (or
+   * "do not secure forms on master server" on the master) resolves to
+   * [CodbiFormProtectionScope.OFF] and therefore never triggers.
    */
   private fun honeypotTriggered(
       params: IPluginFormPreProcessParams,
@@ -419,6 +424,11 @@ class GuardianFormValidation(
       // The form explicitly opted out; the decoys can only be leftovers of an older render.
       return false
     }
+    // "Do not secure forms on master server": no enforcement on the master, even for a form that
+    // forces the honeypot ON there.
+    if (settings?.honeypotSkippedOnMaster(GuardianServerRole.isMaster) ?: GuardianServerRole.isMaster) {
+      return false
+    }
     val filled = honeypotFieldsFilled(params, context)
     if (filled.isEmpty()) {
       return false
@@ -433,7 +443,7 @@ class GuardianFormValidation(
     // transient database problem) the filled decoy alone blocks the submission. Only a *resolved*
     // settings row may narrow the decision (e.g. the admin switched the module off in between),
     // and the form's ON switch overrides even that.
-    val resolvedScope = settings?.honeypotProtectionScope
+    val resolvedScope = settings?.honeypotProtectionScopeOnServer(GuardianServerRole.isMaster)
     if (honeypotSwitch != GuardianScopeResolver.GuardSwitch.ON &&
         resolvedScope != null &&
         !GuardianScopeResolver().isProtected(guardSwitch, resolvedScope, published)) {
@@ -628,7 +638,7 @@ class GuardianFormValidation(
           codbiKeys(userKeys),
           manifestDecoys,
           honeypotFieldsFilled(params, context),
-          settings?.honeypotProtectionScope,
+          settings?.honeypotProtectionScopeOnServer(GuardianServerRole.isMaster),
           guardSwitch,
           settings != null)
     }

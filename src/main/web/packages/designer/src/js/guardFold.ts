@@ -27,11 +27,20 @@ const BODY_COLLAPSED_MARKER = "data-codbi-guard-styling-collapsed";
 const STORAGE_COLLAPSED_KEY = "codbi-guard-styling-collapsed";
 
 /**
- * The number of override properties managed by the section header. The launcher editors do NOT need
- * to know this count — each only toggles its own row; the counter is used purely for robustness when
- * hiding (best-effort sibling traversal beyond the registered rows).
+ * The number of property rows the Guardian section header folds below itself, in registration order
+ * (see `register-custom-form-properties.ts`):
+ *
+ * 1 `guard_switch` · 2 `guard_sitekey` · 3 `guard_secret` ·
+ * 4–7 the four widget overrides (css/animation, light/dark) · 8 `guard_corner` ·
+ * 9 `guard_honeypot_section` (ruler) · 10 `guard_honeypot_switch` · 11 `guard_honeypot_count` ·
+ * 12 `guard_honeypot_random` · 13 `guard_honeypot_min` · 14 `guard_honeypot_max`
+ *
+ * Every row in this range receives the `.codbi-guard-group-row` class while the section is expanded,
+ * which is what tints its FORMCYCLE property LABEL shield-blue; a row that is NOT in the range keeps
+ * the default (black) label. Adding or removing a Guardian property therefore requires updating this
+ * number.
  */
-export const GUARD_OVERRIDE_COUNT = 5;
+export const GUARD_SECTION_ROW_COUNT = 14;
 
 /**
  * Reads the Guardian styling section's collapsed state.
@@ -171,8 +180,14 @@ export function findGuardRow(element: HTMLElement | undefined): HTMLElement {
  * @param origin    - The element rendered by the section-header editor (its button).
  * @param count     - How many following rows to fold (the dropdown + the four overrides -> 5).
  * @param collapsed - `true` to hide them, `false` to show them.
+ * @returns How many following rows were actually reached. Fewer than `count` means the remaining
+ *   rows were not mounted yet (FORMCYCLE renders them after the header); callers retry then.
  */
-export function setFollowingRowsCollapsed(origin: HTMLElement | undefined, count: number, collapsed: boolean): void {
+export function setFollowingRowsCollapsed(
+  origin: HTMLElement | undefined,
+  count: number,
+  collapsed: boolean,
+): number {
   try {
     const ownRow = findGuardRow(origin);
     // Collapsing: the rows disappear, so drop the `.codbi-guard-group-row` class we applied on a
@@ -183,22 +198,24 @@ export function setFollowingRowsCollapsed(origin: HTMLElement | undefined, count
       }
     }
     let row: HTMLElement | null = ownRow.nextElementSibling as HTMLElement | null;
-    let hidden = 0;
+    let touched = 0;
     // Skip empty/padding wrappers (e.g. a zero-height spacer) while hiding real rows, bounded by a
     // generous walk so we never drift into unrelated sections.
     let guard = 0;
-    while (row && hidden < count && guard < count * 3) {
+    while (row && touched < count && guard < count * 3) {
       guard += 1;
       const text = (row.textContent || "").trim();
       const hasControls = row.querySelector("input, button, select, textarea, label, a") !== null;
       if (hasControls || text.length > 0) {
         row.style.display = collapsed ? "none" : "";
         row.classList.toggle("codbi-guard-group-row", !collapsed);
-        hidden += 1;
+        touched += 1;
       }
       row = row.nextElementSibling as HTMLElement | null;
     }
+    return touched;
   } catch (x) {
     console.error("[CodBi] Failed to fold the Guardian styling section rows", x);
+    return 0;
   }
 }

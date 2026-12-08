@@ -6,7 +6,8 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard
  * The widget container is always rendered `position: fixed` so it stays visible no matter where the
  * user scrolls; this enum selects the corner that fixed position sits in. It is carried onto the
  * container as `data-guard-corner` (see [FormRenderProcessor.insertGuardianWidget]) and consumed by
- * the Guardian CSS block in `codbi.css`.
+ * `guardian-widget.css`, which [FormRenderProcessor.insertGuardianWidget] injects together with the
+ * container (deliberately not part of the code-library bundle `codbi.css`).
  *
  * Names stay vendor-neutral so the CodBi source does not reveal the underlying proof vendor.
  *

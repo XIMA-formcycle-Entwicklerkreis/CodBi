@@ -2,26 +2,28 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.MirrorFormAccess
 import java.util.concurrent.ConcurrentHashMap
+import org.slf4j.LoggerFactory
 
 /**
- * Answers the "is this form made public?" question the protection scopes need
- * ([CodbiFormProtectionScope.PUBLISHED_ONLY] / [CodbiFormProtectionScope.INTERNAL_ONLY]).
+ * Caching front-end of [GuardianPublicationService] for the **servlet** and **submit** paths.
  *
- * FORMCYCLE considers a form published once it has an **active** form version
- * (`FormVersion.isActiveVersion()`); a form that was never published has none. Two entry points exist
- * because the two call sites see different data:
+ * The publication state is answered by FORMCYCLE's own data — active version **and** its release
+ * status **and** the project's online state ([MirrorFormAccess.PublicationState]) — never by the
+ * render mode: `IXFormRenderConfig.isPublish()` only says *how the page was requested*, and an active
+ * version exists for drafts as well. See [GuardianPublicationService] for the full reasoning.
  *
- * - **Submission** — the request context exposes the rendered `FormVersion` entity, so the flag can be
- *   read directly ([isPublished] with an entity argument).
- * - **Render** — only the numeric project id is available, so the active version is looked up through
- *   [MirrorFormAccess.formVersions] and cached briefly (rendering happens per page view).
+ * A failure to determine the state is treated as *published* (fail-safe: a public form must never
+ * silently lose its protection). The render callback cannot answer the question at all — it has no
+ * usable user context — so it delegates to [GuardianPublicConfigServletAction], which calls this class
+ * on the instance that owns the database.
  *
- * Both paths are defensive: any reflection/API problem is treated as *published*, which means the
- * conservative choice for public forms (protect rather than skip).
+ * @since 1.1.0
  */
 object GuardianPublication {
 
-  /** How long a project's published state is cached while rendering. */
+  private val log = LoggerFactory.getLogger(GuardianPublication::class.java)
+
+  /** How long a project's published state is cached while serving/validating. */
   private const val CACHE_TTL_MS: Long = 30_000L
 
   private val projectCache = ConcurrentHashMap<Long, CachedState>()
@@ -29,23 +31,10 @@ object GuardianPublication {
   private data class CachedState(val checkedAt: Long, val published: Boolean)
 
   /**
-   * Reads `FormVersion.isActiveVersion()` reflectively. Returns `true` when the value cannot be read,
-   * so an unexpected API change cannot silently unprotect public forms.
-   */
-  fun isPublished(formVersion: Any?): Boolean {
-    if (formVersion == null) return true
-    return runCatching {
-          formVersion.javaClass.getMethod("isActiveVersion").invoke(formVersion) as? Boolean
-        }
-        .getOrNull()
-        ?: true
-  }
-
-  /**
-   * Whether the project with [projectId] currently has an active (published) form version.
+   * Whether the project with [projectId] is published (active version + released + online).
    *
-   * The lookup is cached for [CACHE_TTL_MS]; a failure (no database, deleted form, API problem) is
-   * cached as `false` only for the same short interval.
+   * Uses [GuardianPublicationService]; a failure of the lookup is fail-safe *published*. The result is
+   * cached for [CACHE_TTL_MS] and every change is logged with all inputs of the decision.
    */
   fun isPublished(projectId: Long?): Boolean {
     if (projectId == null || projectId <= 0L) return false
@@ -55,14 +44,27 @@ object GuardianPublication {
         return cached.published
       }
     }
-    val published =
-        runCatching {
-              MirrorFormAccess.formVersions(
-                  MirrorFormAccess.systemContext(), MirrorFormAccess.formKey(projectId))
-                  .any { it.active }
-            }
-            .getOrDefault(false)
-    projectCache[projectId] = CachedState(now, published)
+    val state = GuardianPublicationService.resolve(projectId)
+    val published = state?.published ?: true
+    val previous = projectCache.put(projectId, CachedState(now, published))?.published
+    if (previous == null || previous != published) {
+      if (state != null) {
+        log.info(
+            "[Guardian][diag] published state for project {} = {} " +
+                "(activeVersion={}, freigabeStatus={}, online={}, assignedToActiveFrontend={})",
+            projectId,
+            published,
+            state.hasActiveVersion,
+            state.freigabeStatus.ifBlank { "-" },
+            state.online,
+            state.assignedToActiveFrontendServer)
+      } else {
+        log.info(
+            "[Guardian][diag] published state for project {} = true " +
+                "(project/FORMVERSION lookup unavailable -> fail-safe: published)",
+            projectId)
+      }
+    }
     return published
   }
 }

@@ -8,6 +8,20 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_DISABLE_LOADER_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_CORNER
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_CORNER_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SECRET
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SECRET_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SITEKEY
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SITEKEY_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SWITCH
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SWITCH_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_ANIMATION
@@ -133,6 +147,65 @@ internal class CodbiFormProperties(private val properties: XFormProperties) {
     get(): String = stringProperty(
         DESIGNER_PROPERTY_GUARD_WIDGET_DARK_ANIMATION,
         DESIGNER_PROPERTY_GUARD_WIDGET_DARK_ANIMATION_DEFAULT)
+
+  /**
+   * The per-form **Friendly Captcha sitekey**. Non-blank values win over the mandant configuration
+   * page, the system-wide configuration and the deployment plugin property; an empty value inherits
+   * the next layer.
+   */
+  val guardSitekey
+    get(): String =
+        stringProperty(DESIGNER_PROPERTY_GUARD_SITEKEY, DESIGNER_PROPERTY_GUARD_SITEKEY_DEFAULT)
+
+  /**
+   * The per-form **Friendly Captcha secret** (server-only). Same precedence as [guardSitekey]: a
+   * non-blank value wins over the mandant and system configuration and the plugin property.
+   */
+  val guardSecret
+    get(): String =
+        stringProperty(DESIGNER_PROPERTY_GUARD_SECRET, DESIGNER_PROPERTY_GUARD_SECRET_DEFAULT)
+
+  /**
+   * Per-form 3-way switch of the **honeypot** module ([GuardianScopeResolver.GuardSwitch]):
+   * `AUTO` inherits the configured scope, `ON` injects decoys for this form regardless of it, `OFF`
+   * disables the decoys for this form.
+   */
+  val guardHoneypotSwitch
+    get(): GuardianScopeResolver.GuardSwitch =
+        enumProperty<GuardianScopeResolver.GuardSwitch>(
+            DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH,
+            DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH_DEFAULT,
+            { it.wireValue })
+
+  /** Per-form decoy count override; `null` = inherit the configured count. */
+  val guardHoneypotCount
+    get(): Int? =
+        stringProperty(DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT, DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT_DEFAULT)
+            .trim()
+            .toIntOrNull()
+            ?.takeIf { it > 0 }
+
+  /** Whether the per-form decoy count is randomised between [guardHoneypotMin] and [guardHoneypotMax]. */
+  val guardHoneypotRandom
+    get(): Boolean =
+        booleanProperty(
+            DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM, DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM_DEFAULT)
+
+  /** Lower bound of the per-form random range; `null` = inherit the configured bound. */
+  val guardHoneypotMin
+    get(): Int? =
+        stringProperty(DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN, DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN_DEFAULT)
+            .trim()
+            .toIntOrNull()
+            ?.takeIf { it > 0 }
+
+  /** Upper bound of the per-form random range; `null` = inherit the configured bound. */
+  val guardHoneypotMax
+    get(): Int? =
+        stringProperty(DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX, DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX_DEFAULT)
+            .trim()
+            .toIntOrNull()
+            ?.takeIf { it > 0 }
 
   /**
    * The per-form override of the guardian widget's pinned **screen corner** (see [GuardianCorner]).

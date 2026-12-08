@@ -16,6 +16,21 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_DARK_CSS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_DARK_CSS_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_SECTION
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SECRET
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SECRET_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SITEKEY
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SITEKEY_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS_DEFAULT
@@ -80,6 +95,24 @@ class CodbiFormPropertiesExtensionPlugin : IPluginFormPropertiesExtension, IFCRe
           XItemPropertyDesc(
               DESIGNER_PROPERTY_CONFIG_TEMPLATE, DESIGNER_PROPERTY_CONFIG_TEMPLATE_DEFAULT),
           XItemPropertyDesc(DESIGNER_PROPERTY_GUARD_SWITCH, DESIGNER_PROPERTY_GUARD_SWITCH_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GUARD_SITEKEY, DESIGNER_PROPERTY_GUARD_SITEKEY_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GUARD_SECRET, DESIGNER_PROPERTY_GUARD_SECRET_DEFAULT),
+          // Honeypot block (separated from the captcha block by the divider row in the panel).
+          XItemPropertyDesc(DESIGNER_PROPERTY_GUARD_HONEYPOT_SECTION, ""),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH,
+              DESIGNER_PROPERTY_GUARD_HONEYPOT_SWITCH_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT, DESIGNER_PROPERTY_GUARD_HONEYPOT_COUNT_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM,
+              DESIGNER_PROPERTY_GUARD_HONEYPOT_RANDOM_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN, DESIGNER_PROPERTY_GUARD_HONEYPOT_MIN_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX, DESIGNER_PROPERTY_GUARD_HONEYPOT_MAX_DEFAULT),
           XItemPropertyDesc(
               DESIGNER_PROPERTY_GUARD_WIDGET_CSS, DESIGNER_PROPERTY_GUARD_WIDGET_CSS_DEFAULT),
           XItemPropertyDesc(

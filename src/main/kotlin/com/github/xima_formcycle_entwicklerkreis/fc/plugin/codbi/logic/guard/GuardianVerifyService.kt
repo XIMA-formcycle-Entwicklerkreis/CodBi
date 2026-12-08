@@ -79,8 +79,14 @@ class GuardianVerifyService(
             }
           }
 
-      private const val CONNECT_TIMEOUT_MS: Int = 10_000
-      private const val READ_TIMEOUT_MS: Int = 10_000
+      /**
+       * Deliberately short: a verification happens **inside the form request**, so these timeouts are
+       * the worst case a visitor waits (and a master serving a frontend over Simon is blocked for).
+       * The vendor normally answers in well under a second; 10 s + 10 s made one broken route look
+       * like a hanging form ("loads very long, then a white page") and starved concurrent Simon calls.
+       */
+      private const val CONNECT_TIMEOUT_MS: Int = 4_000
+      private const val READ_TIMEOUT_MS: Int = 6_000
       private const val MAX_LOG_BODY_CHARS: Int = 500
       private val log = LoggerFactory.getLogger(GuardianVerifyService::class.java)
     }

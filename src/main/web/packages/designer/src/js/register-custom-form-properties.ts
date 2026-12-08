@@ -20,6 +20,11 @@ import {
   GuardCustomizationGroupEditor,
   GuardCustomizationGroupEditorType,
 } from "./GuardCustomizationGroupEditor.js";
+import {
+  ensureGuardSectionDividerStyle,
+  GuardSectionDividerEditor,
+  GuardSectionDividerEditorType,
+} from "./GuardSectionDividerEditor.js";
 import { MultiSelectType } from "./MultiSelect.js";
 import { i18n } from "./i18n.js";
 /** Defines whether the CodBi is enabled or not (for usage in {@link registerCustomFormProperties }).*/
@@ -57,11 +62,14 @@ export function registerCustomFormProperties(): void {
     registerCustomEditor(CodbiGuardCssEditorType, CodbiGuardCssEditor);
     registerCustomEditor(CodbiGuardAnimationEditorType, CodbiGuardAnimationEditor);
     registerCustomEditor(GuardCustomizationGroupEditorType, GuardCustomizationGroupEditor);
+    // Ruler row that separates the Friendly-Captcha block from the honeypot block.
+    registerCustomEditor(GuardSectionDividerEditorType, GuardSectionDividerEditor);
   } catch (x) {
     console.error("[CodBi] Failed to register the Guardian styling editors", x);
   }
   ensureGuardCssEditorStyle();
   ensureGuardGroupEditorStyle();
+  ensureGuardSectionDividerStyle();
   // Whether the code library is enabled
   registerCustomFormProperty({
     editor: "CheckboxEditor",
@@ -144,6 +152,28 @@ export function registerCustomFormProperties(): void {
     ],
     availableIf: WhenCodBiEnabled,
   });
+  // Form-level Friendly Captcha CREDENTIALS. Highest precedence layer: a non-blank value here wins
+  // over the mandant configuration page, the system-wide configuration and the deployment plugin
+  // property (see GuardianCredentials.withFormCredentials). Both are plain text editors; an empty
+  // value means "inherit the configured credentials".
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_sitekey"],
+    label: i18n("designer.property.guard_sitekey"),
+    title: i18n("designer.property.guard_sitekey.tooltip"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_secret"],
+    label: i18n("designer.property.guard_secret"),
+    title: i18n("designer.property.guard_secret.tooltip"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
   // Guardian widget-presentation overrides (folded by default, see GuardCustomizationGroupEditor).
   // Each override (non-blank) wins over the plugin-level default and is applied to the published
   // captcha widget via data-guard-* attributes (see FormRenderProcessor / cbGuardInit.js).
@@ -200,6 +230,67 @@ export function registerCustomFormProperties(): void {
       { value: "TOP_RIGHT", text: i18n("designer.property.guard_corner.TOP_RIGHT") },
       { value: "TOP_LEFT", text: i18n("designer.property.guard_corner.TOP_LEFT") },
     ],
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // --- Honeypot block, separated from the captcha block by a darkorange RULER -------------------
+  registerCustomFormProperty({
+    editor: GuardSectionDividerEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_honeypot_section"],
+    label: i18n("designer.property.guard_honeypot_section"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // Per-form honeypot switch: inherit the configured scope / force off / force on.
+  registerCustomFormProperty({
+    editor: CodbiSelectType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_honeypot_switch"],
+    label: i18n("designer.property.guard_honeypot_switch"),
+    title: i18n("designer.property.guard_honeypot_switch.tooltip"),
+    transparent: true,
+    options: [
+      { value: "AUTO", text: i18n("designer.property.guard_honeypot_switch.inherit") },
+      { value: "ON", text: i18n("designer.property.guard_honeypot_switch.on") },
+      { value: "OFF", text: i18n("designer.property.guard_honeypot_switch.off") },
+    ],
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // Number of decoy fields (empty = inherit the configured count).
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_honeypot_count"],
+    label: i18n("designer.property.guard_honeypot_count"),
+    title: i18n("designer.property.guard_honeypot_count.tooltip"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // Randomise the count between min and max per render.
+  registerCustomFormProperty({
+    editor: CodbiSwitchEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_honeypot_random"],
+    label: i18n("designer.property.guard_honeypot_random"),
+    title: i18n("designer.property.guard_honeypot_random.tooltip"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_honeypot_min"],
+    label: i18n("designer.property.guard_honeypot_min"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.guard_honeypot_max"],
+    label: i18n("designer.property.guard_honeypot_max"),
     availableIf: WhenCodBiEnabled,
     showCompanion: false,
   });

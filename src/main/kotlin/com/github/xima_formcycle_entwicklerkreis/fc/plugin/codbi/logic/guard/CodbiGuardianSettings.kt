@@ -68,6 +68,57 @@ class CodbiGuardianSettings(
     @Column(name = "honeypot_min") var honeypotMin: Int = 1,
     /** Upper bound of the random decoy count. */
     @Column(name = "honeypot_max") var honeypotMax: Int = 4,
+    /**
+     * Whether the **honeypot's own** failure-alert e-mail is active. Independent of the Friendly
+     * Captcha alert ([alertEnabled]): each channel has its own switch, threshold and recipients.
+     *
+     * All N honeypot-alert fields below are deliberately **nullable** (`X? = default`): the columns
+     * were added by a later migration, and a pre-existing row can carry `NULL` in them — e.g. on
+     * Oracle, where Liquibase's `defaultValue=""` backfill is stored as `NULL`, or when the column
+     * was created by schema-update before the changeSet ran. JPA hydrates such a row through field
+     * access, so the value reaches [copyForMandant] as `null`; with a non-null Kotlin parameter that
+     * crashed the whole settings page with "Parameter specified as non-null is null". The nullable
+     * type makes hydration safe; every consumer applies the same default as the column (see
+     * `GuardianSettingsResolver.toGuardianSettings`).
+     */
+    @Column(name = "honeypot_alert_enabled") var honeypotAlertEnabled: Boolean? = false,
+    /** Number of blocked honeypot submissions that triggers the honeypot alert within a window. */
+    @Column(name = "honeypot_alert_threshold") var honeypotAlertThreshold: Int? = 0,
+    /** Honeypot alert window in minutes. */
+    @Column(name = "honeypot_alert_window_minutes") var honeypotAlertWindowMinutes: Int? = 60,
+    /** Comma-/semicolon-separated honeypot alert recipients. */
+    @Column(name = "honeypot_alert_to", length = 1000) var honeypotAlertTo: String? = "",
+    /** Sender address used for the honeypot alert. */
+    @Column(name = "honeypot_alert_from", length = 500) var honeypotAlertFrom: String? = "",
+    /** Honeypot alert e-mail subject (supports the Guardian placeholders). */
+    @Column(name = "honeypot_alert_subject", length = 1000)
+    var honeypotAlertSubject: String? = "",
+    /** Honeypot alert e-mail body (TinyMCE HTML, supports the Guardian placeholders). */
+    @Column(name = "honeypot_alert_body", length = 4000) var honeypotAlertBody: String? = "",
+    /**
+     * Friendly Captcha sitekey (public, rendered into the form). Empty = inherit from the next layer
+     * (system row, then the deployment plugin property).
+     */
+    @Column(name = "captcha_sitekey", length = 500) var captchaSitekey: String = "",
+    /**
+     * Friendly Captcha secret (server-only, used for `siteverify`). Empty = inherit from the next layer
+     * (system row, then the deployment plugin property).
+     */
+    @Column(name = "captcha_secret", length = 500) var captchaSecret: String = "",
+    /** Corner the Friendly Captcha widget is pinned to (`TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`). */
+    @Column(name = "captcha_corner", length = 30) var captchaCorner: String = "BOTTOM_RIGHT",
+    /** Entrance animation (CSS keyframe list) for the widget in light mode. */
+    @Column(name = "captcha_widget_animation", length = 4000) var captchaWidgetAnimation: String = "",
+    /** Entrance animation for the widget in dark mode. */
+    @Column(name = "captcha_widget_dark_animation", length = 4000) var captchaWidgetDarkAnimation: String = "",
+    /**
+     * Custom stylesheet applied to the widget container in light mode. Stored in the CodBi CSS
+     * dialect (leading `^`, `{`/`}`/`,` written as `<`/`>`/`§`) because the value is emitted verbatim
+     * into a data attribute and decoded by `cbGuardInit.js`.
+     */
+    @Column(name = "captcha_widget_css", length = 4000) var captchaWidgetCss: String = "",
+    /** Custom stylesheet applied to the widget container in dark mode (same dialect as [captchaWidgetCss]). */
+    @Column(name = "captcha_widget_dark_css", length = 4000) var captchaWidgetDarkCss: String = "",
 ) {
 
   /**
@@ -94,5 +145,19 @@ class CodbiGuardianSettings(
           honeypotRandom = honeypotRandom,
           honeypotMin = honeypotMin,
           honeypotMax = honeypotMax,
+          honeypotAlertEnabled = honeypotAlertEnabled,
+          honeypotAlertThreshold = honeypotAlertThreshold,
+          honeypotAlertWindowMinutes = honeypotAlertWindowMinutes,
+          honeypotAlertTo = honeypotAlertTo,
+          honeypotAlertFrom = honeypotAlertFrom,
+          honeypotAlertSubject = honeypotAlertSubject,
+          honeypotAlertBody = honeypotAlertBody,
+          captchaSitekey = captchaSitekey,
+          captchaSecret = captchaSecret,
+          captchaCorner = captchaCorner,
+          captchaWidgetAnimation = captchaWidgetAnimation,
+          captchaWidgetDarkAnimation = captchaWidgetDarkAnimation,
+          captchaWidgetCss = captchaWidgetCss,
+          captchaWidgetDarkCss = captchaWidgetDarkCss,
       )
 }

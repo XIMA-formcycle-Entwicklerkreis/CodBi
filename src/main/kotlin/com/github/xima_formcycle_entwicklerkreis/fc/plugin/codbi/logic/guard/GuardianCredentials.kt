@@ -46,6 +46,13 @@ data class GuardianCredentials(
     val sdkV2: GuardianSdkSource = GuardianSdkSource.DEFAULT_V2,
     val sdkV1Module: GuardianSdkSource = GuardianSdkSource.DEFAULT_V1_MODULE,
     val sdkV1Legacy: GuardianSdkSource = GuardianSdkSource.DEFAULT_V1_LEGACY,
+    /**
+     * Master base URL a frontend server uses to fetch the resolved Guardian settings when it cannot
+     * read the shared database itself (see [GuardianRemoteSettings]). Empty = remote fetch disabled.
+     */
+    val masterUrl: String = "",
+    /** Shared token authenticating that fetch; must be identical on master and frontend. */
+    val syncToken: String = "",
 ) {
   /**
    * Whether the deployment is fully configured (a non-blank sitekey AND secret are present). The
@@ -73,6 +80,45 @@ data class GuardianCredentials(
    * @param widgetDarkAnimation Form-level dark-mode animation override (blank = keep the plugin default).
    * @param corner Form-level widget-corner override (blank = keep the plugin default).
    */
+  /**
+   * Produces a copy whose **credentials** are taken from the per-mandant/per-system Guardian
+   * configuration when they are configured there, falling back to this instance (the deployment
+   * plugin properties) otherwise.
+   *
+   * Precedence per field: mandant row > system-wide row > plugin property. The system row is already
+   * folded into [settingsSiteKey]/[settingsSecret] by the resolver, so this method only has to prefer
+   * a non-blank configured value.
+   *
+   * @param settingsSiteKey Sitekey resolved from the Guardian settings (blank = keep the plugin
+   *   property value).
+   * @param settingsSecret Secret resolved from the Guardian settings (blank = keep the plugin
+   *   property value).
+   */
+  fun withSettingsCredentials(
+      settingsSiteKey: String = "",
+      settingsSecret: String = "",
+  ): GuardianCredentials =
+      copy(
+          siteKey = settingsSiteKey.ifBlank { this.siteKey },
+          secret = settingsSecret.ifBlank { this.secret },
+      )
+
+  /**
+   * Produces a copy whose credentials come from the **form's own CodBi panel**, which is the highest
+   * precedence layer (form > mandant configuration > system configuration > plugin property).
+   *
+   * @param siteKey Sitekey entered in the form's Guardian properties (blank = keep the current one).
+   * @param secret Secret entered in the form's Guardian properties (blank = keep the current one).
+   */
+  fun withFormCredentials(
+      siteKey: String = "",
+      secret: String = "",
+  ): GuardianCredentials =
+      copy(
+          siteKey = siteKey.ifBlank { this.siteKey },
+          secret = secret.ifBlank { this.secret },
+      )
+
   fun withWidgetOverrides(
       widgetCss: String = "",
       widgetAnimation: String = "",

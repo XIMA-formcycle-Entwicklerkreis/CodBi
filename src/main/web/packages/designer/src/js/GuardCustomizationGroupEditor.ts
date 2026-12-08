@@ -2,7 +2,7 @@
 import { $, Editors, type IPropertyDescriptor, type TEditorCfg } from "@de-xima/fc-form-designer";
 import {
   findGuardRow,
-  GUARD_OVERRIDE_COUNT,
+  GUARD_SECTION_ROW_COUNT,
   onGuardStylingFold,
   readGuardStylingCollapsed,
   setFollowingRowsCollapsed,
@@ -175,6 +175,8 @@ export class GuardCustomizationGroupEditor extends Editors.BaseEditor<typeof Gua
   private readonly chevron: HTMLSpanElement;
   private _collapsed = true;
   private unsubscribeFold: (() => void) | null = null;
+  /** Cancels retry chains that belong to a superseded fold state (user toggled in between). */
+  private foldGeneration = 0;
 
   constructor(config: TEditorCfg<IGuardCustomizationGroupEditorDescriptor>) {
     super(config, "", "text");
@@ -217,14 +219,38 @@ export class GuardCustomizationGroupEditor extends Editors.BaseEditor<typeof Gua
     setGuardStylingCollapsed(this._collapsed);
   }
 
-  /** The number of rows this header folds below itself: `guard_switch` + the four overrides. */
+  /**
+   * The number of rows this header folds below itself — every Guardian property row, including the
+   * credentials, the four widget overrides, the corner and the whole honeypot block. Also the range
+   * that gets the shield-blue label tint while expanded (see [GUARD_SECTION_ROW_COUNT]).
+   */
   private get rowCount(): number {
-    return GUARD_OVERRIDE_COUNT + 1;
+    return GUARD_SECTION_ROW_COUNT;
   }
 
   /** Folds/expands the DOM rows that follow this header's row. */
   private applyRows(collapsed: boolean): void {
-    setFollowingRowsCollapsed(this.button, this.rowCount, collapsed);
+    const generation = ++this.foldGeneration;
+    this.applyRowsWithRetry(collapsed, generation, 0);
+  }
+
+  /**
+   * Applies the fold state and retries while the following rows are still mounting.
+   *
+   * FORMCYCLE renders the property rows AFTER this header's editor. On a page load whose persisted
+   * state is **expanded** (`localStorage` = `"0"`), the constructor runs before those rows exist, so
+   * the first pass reaches none of them and no row receives `.codbi-guard-group-row` — the labels
+   * stayed black until the section was folded and unfolded once. Each retry is idempotent; the chain
+   * stops as soon as every row was reached (or after ~2 s) and is cancelled by a newer fold state.
+   */
+  private applyRowsWithRetry(collapsed: boolean, generation: number, attempt: number): void {
+    if (generation !== this.foldGeneration) {
+      return;
+    }
+    const touched = setFollowingRowsCollapsed(this.button, this.rowCount, collapsed);
+    if (touched < this.rowCount && attempt < 40) {
+      setTimeout(() => this.applyRowsWithRetry(collapsed, generation, attempt + 1), 50);
+    }
   }
 
   /** Applies the given collapsed state locally (rows + chevron). */

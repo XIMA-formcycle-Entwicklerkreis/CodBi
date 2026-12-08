@@ -79,6 +79,8 @@ class GuardianCredentialResolver(private val lookup: (String) -> String?) {
     const val PROP_SDK_SRI_V1_MODULE: String = "$PROPERTY_PREFIX.sdk_sri_v1_module"
     const val PROP_SDK_URL_V1_LEGACY: String = "$PROPERTY_PREFIX.sdk_url_v1_legacy"
     const val PROP_SDK_SRI_V1_LEGACY: String = "$PROPERTY_PREFIX.sdk_sri_v1_legacy"
+    const val PROP_MASTER_URL: String = "$PROPERTY_PREFIX.master_url"
+    const val PROP_SYNC_TOKEN: String = "$PROPERTY_PREFIX.sync_token"
 
     // ---- Flat CodBi plugin-config keys (set via the Formcycle customization / plugin-config
     // form). These are the keys an administrator enters in the deployment configuration UI; each
@@ -100,6 +102,8 @@ class GuardianCredentialResolver(private val lookup: (String) -> String?) {
     const val PROP_SDK_SRI_V1_MODULE_CODBI: String = "Guardian_SdkSriV1Module"
     const val PROP_SDK_URL_V1_LEGACY_CODBI: String = "Guardian_SdkUrlV1Legacy"
     const val PROP_SDK_SRI_V1_LEGACY_CODBI: String = "Guardian_SdkSriV1Legacy"
+    const val PROP_MASTER_URL_CODBI: String = "Guardian_MasterUrl"
+    const val PROP_SYNC_TOKEN_CODBI: String = "Guardian_SyncToken"
 
     /**
      * Builds a resolver backed by a [Properties] source (e.g. the plugin's `configData.properties`).
@@ -164,6 +168,8 @@ class GuardianCredentialResolver(private val lookup: (String) -> String?) {
                   hash = valueOf(PROP_SDK_SRI_V1_LEGACY, PROP_SDK_SRI_V1_LEGACY_CODBI)
                       ?: GuardianSdkSource.DEFAULT_V1_LEGACY.hash,
               ),
+          masterUrl = valueOf(PROP_MASTER_URL, PROP_MASTER_URL_CODBI).nullIfBlank() ?: "",
+          syncToken = valueOf(PROP_SYNC_TOKEN, PROP_SYNC_TOKEN_CODBI).nullIfBlank() ?: "",
       )
 
   /**

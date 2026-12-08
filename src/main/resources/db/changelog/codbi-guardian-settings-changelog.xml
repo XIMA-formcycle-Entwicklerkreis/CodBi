@@ -110,4 +110,108 @@
             <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_max"/>
         </rollback>
     </changeSet>
+
+    <!--
+      Placement and entrance animation of the Friendly Captcha widget, editable on the mandant page
+      instead of only via deployment properties. Per-form designer values still win; these are the
+      per-mandant defaults.
+    -->
+    <changeSet id="codbi-guardian-settings-4" author="codbi">
+        <comment>
+            Add the widget corner and the light/dark entrance animation defaults for Friendly Captcha.
+        </comment>
+        <addColumn tableName="codbi_guardian_settings">
+            <column name="captcha_corner" type="VARCHAR(30)" defaultValue="BOTTOM_RIGHT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="captcha_widget_animation" type="VARCHAR(4000)" defaultValue=""/>
+            <column name="captcha_widget_dark_animation" type="VARCHAR(4000)" defaultValue=""/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_corner"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_widget_animation"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_widget_dark_animation"/>
+        </rollback>
+    </changeSet>
+
+    <!--
+      The widget CSS overrides (light and dark) complete the four presentation settings that the
+      form-level CodBi panel already offers. They are stored in the CodBi CSS dialect (leading `^`,
+      `{`/`}`/`,` written as `<`/`>`/`§`) because the value is emitted verbatim into a data attribute
+      and decoded by `cbGuardInit.js` before it becomes a stylesheet.
+    -->
+    <changeSet id="codbi-guardian-settings-5" author="codbi">
+        <comment>
+            Add the light/dark custom widget CSS defaults for Friendly Captcha (the animation columns
+            were added by `codbi-guardian-settings-4`).
+        </comment>
+        <addColumn tableName="codbi_guardian_settings">
+            <column name="captcha_widget_css" type="VARCHAR(4000)" defaultValue=""/>
+            <column name="captcha_widget_dark_css" type="VARCHAR(4000)" defaultValue=""/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_widget_css"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_widget_dark_css"/>
+        </rollback>
+    </changeSet>
+
+    <!--
+      Friendly Captcha credentials per row. Precedence at request time is
+      mandant row > system-wide row (mandant_id = 0) > deployment plugin property, resolved per
+      FIELD: an empty value in the more specific row inherits the next one. Both columns are plain
+      strings; the secret is never rendered to a form visitor.
+    -->
+    <changeSet id="codbi-guardian-settings-6" author="codbi">
+        <comment>
+            Add the Friendly Captcha sitekey and secret so they can be configured on the Guardian
+            configuration page instead of only via deployment properties.
+        </comment>
+        <addColumn tableName="codbi_guardian_settings">
+            <column name="captcha_sitekey" type="VARCHAR(500)" defaultValue=""/>
+            <column name="captcha_secret" type="VARCHAR(500)" defaultValue=""/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_sitekey"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="captcha_secret"/>
+        </rollback>
+    </changeSet>
+
+    <!--
+      The honeypot module gets its OWN, independent failure-alert configuration. Previously the only
+      alert settings (alert_*) were driven by Friendly Captcha blocks; the honeypot now alerts on its
+      own switch, threshold, window, recipients, sender, subject and body. Both channels count only
+      their own `source` in codbi_guardian_failure, so they cannot mask each other.
+      All columns default to "off / empty", so an existing row changes behaviour only after the
+      operator enables the honeypot alert on the Guardian → Honeypot page.
+    -->
+    <changeSet id="codbi-guardian-settings-7" author="codbi">
+        <comment>
+            Add an independent honeypot e-mail alert configuration (switch, threshold, window,
+            recipients, sender, subject, TinyMCE body) next to the Friendly Captcha alert.
+        </comment>
+        <addColumn tableName="codbi_guardian_settings">
+            <column name="honeypot_alert_enabled" type="BOOLEAN" defaultValueBoolean="false">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_alert_threshold" type="INTEGER" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_alert_window_minutes" type="INTEGER" defaultValueNumeric="60">
+                <constraints nullable="false"/>
+            </column>
+            <column name="honeypot_alert_to" type="VARCHAR(1000)" defaultValue=""/>
+            <column name="honeypot_alert_from" type="VARCHAR(500)" defaultValue=""/>
+            <column name="honeypot_alert_subject" type="VARCHAR(1000)" defaultValue=""/>
+            <column name="honeypot_alert_body" type="VARCHAR(4000)" defaultValue=""/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_enabled"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_threshold"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_window_minutes"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_to"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_from"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_subject"/>
+            <dropColumn tableName="codbi_guardian_settings" columnName="honeypot_alert_body"/>
+        </rollback>
+    </changeSet>
 </databaseChangeLog>

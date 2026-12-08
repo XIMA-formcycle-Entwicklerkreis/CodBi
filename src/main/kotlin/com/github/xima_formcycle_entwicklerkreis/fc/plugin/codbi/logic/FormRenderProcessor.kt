@@ -5,6 +5,7 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.Gua
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianFormValidation
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianSettings
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianVersion
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.HoneypotDecoys
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.MIRROR_CONDITION_MODEL_CSS_CLASS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.MIRROR_COPIES_CSS_CLASS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_RESOURCES_ID
@@ -23,6 +24,7 @@ import de.xima.fc.interfaces.plugin.param.form.IPluginFormRenderCallbackOnAfterR
 import de.xima.fc.plugin.interfaces.form.IPluginFormRenderCallback
 import de.xima.fc.utils.URLUtils.encodePathSegment
 import org.apache.commons.lang3.StringUtils.splitPreserveAllTokens
+import org.slf4j.LoggerFactory
 
 /**
  * Version marker appended to the guardian bootstrap script URL (`cbGuardInit.js?v=…`).
@@ -31,7 +33,7 @@ import org.apache.commons.lang3.StringUtils.splitPreserveAllTokens
  * deployed fix would keep being ignored until the visitor clears the cache. Bump this whenever
  * `cbGuardInit.js` changes.
  */
-private const val GUARDIAN_SCRIPT_VERSION = "15"
+private const val GUARDIAN_SCRIPT_VERSION = "21"
 
 /**
  * Helper class for modifying a rendered formcycle form.
@@ -42,6 +44,11 @@ internal class FormRenderProcessor {
   private val form: Node
   private val html: Node?
   val renderConfig: IXFormRenderConfig
+
+  /** Whether the Guardian container stylesheet was already emitted for this render. */
+  private var guardStyleInserted = false
+
+  private val log = LoggerFactory.getLogger(FormRenderProcessor::class.java)
 
   /**
    * Constructs a new instance with a certain renderConfig, `<html>` and `<form>` element. Used
@@ -108,6 +115,21 @@ internal class FormRenderProcessor {
   fun insertNncHandlerScript(id: String, elementName: String) {
     val script = createScriptInline(id, "window.codbi.nncHandler('$elementName');")
     appendChild(form, script)
+  }
+
+  /**
+   * Escapes a value into a single-quoted JavaScript string literal (used for the injected honeypot
+   * report URL and form key). `</` is escaped as well so a value can never terminate the script tag.
+   */
+  private fun jsLiteral(value: String): String {
+    val escaped =
+        value
+            .replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\r", "")
+            .replace("\n", "\\n")
+            .replace("</", "<\\/")
+    return "'$escaped'"
   }
 
   /**
@@ -198,10 +220,54 @@ internal class FormRenderProcessor {
    *
    * @param credentials The resolved deployment credentials. Only called when
    *   [GuardianCredentials.isConfigured] is true - see [GuardianClientSupport].
+   * @param lazy When true the container is marked `data-guard-lazy="1"`: `cbGuardInit.js` then defers
+   *   creating (and therefore solving) the challenge until the first submit attempt, so page views
+   *   that never submit consume no challenge quota. Set only when the honeypot module is active on the
+   *   form (see [GuardianClientSupport.apply]).
    */
-  fun insertGuardianWidget(credentials: GuardianCredentials) {
+  fun insertGuardianWidget(
+      credentials: GuardianCredentials,
+      lazy: Boolean = false,
+      configUrl: String = "",
+      captchaHitReportUrl: String = "",
+      projectId: Long? = null,
+      formKey: String = "",
+  ) {
+    // The container's chrome, corner pinning and entrance animation ship WITH the widget
+    // (`guardian-widget.css`), NOT with the code library. `codbi.css` is only injected when the
+    // form's CodBi switch is ON (see FormRenderCallback.processCodeLib), while the Guardian is
+    // deliberately independent of it - without this stylesheet the container stayed unstyled in
+    // the normal document flow and the widget looked "missing" on forms with CodBi switched off.
+    if (!guardStyleInserted) {
+      guardStyleInserted = true
+      runCatching { insertFormResourcePluginStyle("codbi-guard-style", "guardian-widget.css") }
+          .onFailure { log.warn("[Guardian] could not inject guardian-widget.css: {}", it.message) }
+    }
     val container = Div()
     attr(container, "data-cb-guard", "true")
+    // Lazy mode: the client bootstrap defers the challenge solve until the form is actually submitted.
+    if (lazy) {
+      attr(container, "data-guard-lazy", "1")
+    }
+    // Remote-config mode: this server could not resolve the settings (frontend without DB access), so
+    // the browser fetches the public widget configuration from the plugin servlet, which runs where
+    // the database lives. The sitekey below stays empty until that answer arrives.
+    if (configUrl.isNotBlank()) {
+      attr(container, "data-guard-config", configUrl)
+    }
+    // Client-side block reporting (identical in spirit to the honeypot bridge's report beacon): each
+    // time the submit gate intercepts a submission (`preventDefault`), the browser posts a lightweight
+    // hit to [GuardianCaptchaHitServletAction] so the captcha dashboard counter and the captcha alert
+    // mail can react to waves of browser-side blocks that never reach the server-side `check()`.
+    if (captchaHitReportUrl.isNotBlank()) {
+      attr(container, "data-guard-chreport", captchaHitReportUrl)
+    }
+    if (projectId != null && projectId > 0L) {
+      attr(container, "data-guard-project", projectId.toString())
+    }
+    if (formKey.isNotBlank()) {
+      attr(container, "data-guard-form", formKey)
+    }
     // NOTE: deliberately NO redirect-on-render here. A session marker used to be emitted as
     // `data-guard-error-page`, which made the NEXT page load of the form jump to an error page even
     // though the visitor had done nothing (a stale marker from an earlier attempt). A blocked
@@ -264,38 +330,178 @@ internal class FormRenderProcessor {
   /**
    * Injects the honeypot decoy fields into the rendered form.
    *
-   * The decoys are ordinary text inputs placed inside an off-screen wrapper — deliberately **not**
-   * `type="hidden"`, because bots that skip hidden fields would still fill these. They are not
-   * FORMCYCLE form elements, so they carry no label, never appear in the submission data and never
-   * reach the workflow; [com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard
-   * .GuardianFormValidation] only inspects the raw posted request parameters.
+   * The decoys are ordinary text inputs inside an off-screen wrapper, deliberately **not**
+   * `type="hidden"`, `display:none` or `visibility:hidden`: naive bots skip anything that is hidden,
+   * and the whole point is that a filler *does* find them. Being positioned outside the viewport
+   * (`left:-10000px`, 1x1 px, clipped) keeps them technically visible/fillable while a human never
+   * sees them, which is the accepted honeypot pattern.
    *
-   * Accessibility: the wrapper is `aria-hidden` and every input is removed from the tab order, so
-   * screen-reader users never encounter them.
+   * Accessibility/hardening: the wrapper is `aria-hidden` and `inert` (no tab stop, no pointer
+   * events, not exposed to assistive technology), every input additionally carries
+   * `tabindex="-1"` and `aria-hidden="true"`, and `autocomplete="new-password"` plus the
+   * `data-lpignore` / `data-1p-ignore` / `data-form-type="other"` markers stop browser and password
+   * manager autofill from filling a decoy (which would block a real visitor). `autocomplete="off"`
+   * is ignored by Chrome/Firefox heuristics and is therefore not used.
+   *
+   * They are not FORMCYCLE form elements, so they carry no label, never appear in the submission
+   * data built by the XForm renderer and never reach the workflow;
+   * [com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianFormValidation]
+   * only inspects the raw posted request parameters.
    */
-  fun insertHoneypotFields(count: Int = GuardianFormValidation.DEFAULT_HONEYPOT_FIELDS) {
+  fun insertHoneypotFields(
+      count: Int = GuardianFormValidation.DEFAULT_HONEYPOT_FIELDS,
+      reportUrl: String = "",
+      projectId: Long? = null,
+      formKey: String = "",
+  ) {
     val fieldCount = count.coerceIn(1, GuardianSettings.MAX_HONEYPOT_FIELDS)
+    // Random names per render instead of `codbi-hp-1..N`: a bot cannot hard-code a prefix and skip
+    // the trap. The signed manifest below is what lets the server recognise the names again.
+    val decoyNames = HoneypotDecoys.generateNames(fieldCount)
+    val manifestName = HoneypotDecoys.manifestFieldName()
+    val manifestValue = HoneypotDecoys.manifestFor(decoyNames)
+    // No class and no id on the wrapper: after the decoy names became random, a stable local name
+    // such as `codbi-hp` was the only remaining string a bot vendor could hard-code. The bridge does
+    // not need it either — it addresses the fields by the generated names it embeds. (Structural
+    // detection by position/size/aria stays possible by design; that is what makes the trap catch
+    // fillers without hurting humans.)
     val wrapper = Div()
-    attr(wrapper, "class", "codbi-hp")
+    // `aria-hidden` + `inert`: never announced, never tabbable, no pointer events — but the fields
+    // stay in the DOM (and fillable), which is exactly what the trap needs.
     attr(wrapper, "aria-hidden", "true")
+    attr(wrapper, "inert", "inert")
+    attr(wrapper, "role", "presentation")
     attr(
         wrapper,
         "style",
         "position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden;")
-    // The number of decoys is configurable (fixed or random per render), so the names carry an
-    // index and the server matches them by the shared prefix instead of a fixed name list.
-    for (index in 1..fieldCount) {
-      val field = GuardianFormValidation.HONEYPOT_PREFIX + index
+    for (field in decoyNames) {
       val input = Input()
       attr(input, "type", "text")
       attr(input, "name", field)
       attr(input, "id", field)
       attr(input, "tabindex", "-1")
-      attr(input, "autocomplete", "off")
+      attr(input, "aria-hidden", "true")
+      // Only `new-password` reliably disables autofill (`off` is ignored by Chrome/Firefox
+      // heuristics); the data-* markers cover the common password managers, so a human's autofill
+      // can never fill a decoy and trigger a false block.
+      attr(input, "autocomplete", "new-password")
+      attr(input, "autocapitalize", "off")
+      attr(input, "autocorrect", "off")
+      attr(input, "spellcheck", "false")
+      attr(input, "data-lpignore", "true")
+      attr(input, "data-1p-ignore", "true")
+      attr(input, "data-form-type", "other")
       attr(input, "value", "")
       appendChild(wrapper, input)
     }
+    // Signed list of the generated names. Unlike the decoys this field is genuinely hidden: it is not
+    // a trap but the only way the server can attribute a randomised name after the submission. Its
+    // own name is random too, so there is nothing to pattern-match (the server finds it by validating
+    // the value). A bot cannot forge it to have genuine fields treated as decoys.
+    val manifest = Input()
+    attr(manifest, "type", "hidden")
+    attr(manifest, "name", manifestName)
+    attr(manifest, "id", manifestName)
+    attr(manifest, "autocomplete", "off")
+    attr(manifest, "value", manifestValue)
+    appendChild(wrapper, manifest)
     appendChild(form, wrapper)
+    insertHoneypotSubmitBridge(reportUrl, projectId, formKey, decoyNames, manifestName, manifestValue)
+  }
+
+  /**
+   * Client-side half of the honeypot, injected together with the decoys.
+   *
+   * The decoys are plain `<input>`s that are **not** FORMCYCLE form elements. The XForm renderer
+   * serialises the submission from its own element model, so those inputs may never reach the
+   * server — the server-side check in
+   * [com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianFormValidation]
+   * alone is not sufficient. This bridge therefore does two things:
+   *
+   * 1. **Blocks the submission in the browser** as soon as a decoy carries a value. Both the `submit`
+   *    event and submit-button clicks are intercepted in the *capture* phase, so the guard runs before
+   *    FORMCYCLE's own handlers (which are attached to the form/button and would otherwise already
+   *    have started the request).
+   * 2. **Appends the filled decoys (and the signed manifest naming them) to outgoing payloads**
+   *    (`FormData` / `URLSearchParams` via `append`, urlencoded strings via `&name=value`; JSON, Blob
+   *    and `null` bodies stay untouched) so a submission that happens anyway still carries the
+   *    evidence the server-side check needs.
+   *
+   * The decoy names are random per render ([HoneypotDecoys]), so they are embedded as a literal list
+   * here rather than looked up through a name prefix.
+   *
+   * Nothing happens while all decoys are empty, so a human visitor sees no difference at all. A bot
+   * that posts without JavaScript still sends the inputs natively, which the server reads directly.
+   */
+  private fun insertHoneypotSubmitBridge(
+      reportUrl: String,
+      projectId: Long?,
+      formKey: String,
+      decoyNames: List<String>,
+      manifestName: String,
+      manifestValue: String,
+  ) {
+    val code =
+        "(function(){" +
+            // Comma-separated on purpose: a comma can never occur inside a generated name.
+            "var N='" +
+            decoyNames.joinToString(",") +
+            "'.split(',');" +
+            // Field name and value of the signed manifest, appended next to the decoys.
+            "var MN=" +
+            jsLiteral(manifestName) +
+            ";var MV=" +
+            jsLiteral(manifestValue) +
+            ";" +
+            // Server endpoint that records a CLIENT-side block in the audit trail (dashboard).
+            "var REPORT=" +
+            jsLiteral(reportUrl) +
+            ";var PID='project-" +
+            (projectId ?: 0L) +
+            "';var FK=" +
+            jsLiteral(formKey) +
+            ";var reported=false,active=false,activeTimer=null;" +
+            // A genuine form submission is in progress only until the timer fires. The decoys (and
+            // their signed manifest) must ride along on THAT submission's payload and on nothing else:
+            // appending them to every XHR/fetch body corrupted a deeper workflow stage's request on the
+            // master server (rejected -> Fehler Abschlussseite) while the server-side check still saw an
+            // empty `filled` set because those requests never run the honeypot check.
+            "function begin(){active=true;if(activeTimer){window.clearTimeout(activeTimer);}activeTimer=window.setTimeout(function(){active=false;},1500);}" +
+            "function el(n){var a=document.getElementsByName(n);return a.length?a[0]:null;}" +
+            "function filled(){var o=[];for(var i=0;i<N.length;i++){var e=el(N[i]);if(e&&e.value){o.push([N[i],e.value]);}}return o;}" +
+            // Reports the block once per page view so client-side blocks show up in the dashboard.
+            "function report(){if(reported||!REPORT){return;}reported=true;try{" +
+            "var body='action=hit&project='+encodeURIComponent(PID)+'&form='+encodeURIComponent(FK)" +
+            "+'&fields='+filled().length;" +
+            "if(navigator.sendBeacon){navigator.sendBeacon(REPORT,new Blob([body]," +
+            "{type:'application/x-www-form-urlencoded'}));return;}" +
+            "var x=new XMLHttpRequest();x.open('POST',REPORT,true);" +
+            "x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');x.send(body);}catch(e){}}" +
+            // 1) Block the submission in the browser while a decoy is filled.
+            "function block(e){if(filled().length){try{e.preventDefault();}catch(x){}" +
+            "try{e.stopImmediatePropagation();}catch(x){}try{e.stopPropagation();}catch(x){}report();}}" +
+            // Only a real submit (form submit event, or a submit-button click) opens the injection window.
+            "document.addEventListener('submit',function(e){begin();block(e);},true);" +
+            "document.addEventListener('click',function(e){var t=e.target;" +
+            "while(t&&t!==document){var g=(t.tagName||'').toLowerCase();" +
+            "if(g==='button'||g==='input'){var y=(t.getAttribute('type')||'').toLowerCase();" +
+            "if(y==='submit'||(g==='button'&&!y)){begin();block(e);}break;}t=t.parentNode;}},true);" +
+            // 2) Attach the decoys and their manifest to the request that a genuine submit then sends.
+            "function add(body){var v=filled();if(!v.length||!active){return body;}try{" +
+            "if(typeof FormData!=='undefined'&&body instanceof FormData){for(var a=0;a<v.length;a++){body.append(v[a][0],v[a][1]);}body.append(MN,MV);return body;}" +
+            "if(typeof URLSearchParams!=='undefined'&&body instanceof URLSearchParams){for(var b=0;b<v.length;b++){body.append(v[b][0],v[b][1]);}body.append(MN,MV);return body;}" +
+            "if(typeof body==='string'&&body.charAt(0)!=='{'){var x='';for(var c=0;c<v.length;c++){x+='&'+encodeURIComponent(v[c][0])+'='+encodeURIComponent(v[c][1]);}return body+x+'&'+encodeURIComponent(MN)+'='+encodeURIComponent(MV);}" +
+            "}catch(e){}return body;}" +
+            "try{var p=window.XMLHttpRequest&&window.XMLHttpRequest.prototype;" +
+            "if(p&&p.send&&!p.__codbiHp){var s=p.send;p.send=function(b){return s.call(this,add(b));};p.__codbiHp=true;}}catch(e){}" +
+            "try{if(typeof window.fetch==='function'&&!window.__codbiHpFetch){var f=window.fetch;" +
+            "window.fetch=function(i,init){try{if(init&&init.body){var c={};for(var k in init){c[k]=init[k];}c.body=add(init.body);init=c;}}catch(e){}" +
+            "return f.call(window,i,init);};window.__codbiHpFetch=true;}}catch(e){}" +
+            "})();"
+    // Random id as well: a fixed `codbi-hp-bridge` id was one of the last strings a bot could match to
+    // locate the trap. Nothing references this id.
+    appendChild(form, createScriptInline(HoneypotDecoys.randomIdentifier(), code))
   }
 
   /**
@@ -415,10 +621,17 @@ internal class FormRenderProcessor {
       attr(script, "integrity", integrity)
     }
     attr(script, "crossorigin", "anonymous")
+    // Null-safe on purpose: `window.codbi` is only defined by `codbi.js`, which is NOT injected
+    // when the form's CodBi switch is OFF. An unconditional call made the onerror handler itself
+    // throw for the Guardian SDK script (the one external CodBi script that also loads on
+    // CodBi-disabled forms), so a blocked/failed CDN load produced a second, unrelated error
+    // instead of the intended DB-based fallback.
     attr(
         script,
         "onerror",
-        "window.codbi.nncHandler('${url.substring(url.lastIndexOf('/')+1).replace(".js","")}');")
+        "if(window.codbi&&window.codbi.nncHandler){" +
+            "window.codbi.nncHandler('${url.substring(url.lastIndexOf('/')+1).replace(".js","")}');" +
+            "}")
 
     return script
   }

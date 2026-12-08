@@ -2,11 +2,11 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianFormValidation
-import java.io.Serializable
 import de.xima.fc.interfaces.plugin.param.form.IFormLifecycleShouldExecuteParams
 import de.xima.fc.interfaces.plugin.param.form.IPluginFormPreProcessParams
 import de.xima.fc.interfaces.plugin.retval.form.IPluginFormPreProcessRetVal
 import de.xima.fc.plugin.interfaces.form.IPluginFormPreProcess
+import de.xima.fc.plugin.models.retval.form.PluginGenericFormProcessingRetVal
 import java.util.Locale
 
 /**
@@ -39,15 +39,28 @@ class CodbiGuardianValidationPlugin : IPluginFormPreProcess {
 
   override fun shouldExecute(params: IFormLifecycleShouldExecuteParams?): Boolean = true
 
-  override fun execute(params: IPluginFormPreProcessParams): IPluginFormPreProcessRetVal {
-    val check = GuardianFormValidation.default.check(params)
-    return object : IPluginFormPreProcessRetVal {
-      override fun getContinueProcessing(): Boolean = check.continueProcessing
-
-      /** No session attributes: this plugin only decides whether processing continues. */
-      override fun getSessionAttributeMap(): Map<String, Serializable> = emptyMap()
-    }
-  }
+  /**
+   * Runs the always-on guard check and returns **FORMCYCLE's own** result object.
+   *
+   * The returned value is stored in the `FormProcessData` that a frontend server receives from the
+   * master over Simon (plain Java serialization). Two hard requirements follow from that, each of
+   * which produced a blank page after EVERY frontend submission:
+   *
+   * 1. **Nothing unserializable may be captured.** An anonymous `object : IPluginFormPreProcessRetVal`
+   *    that captured the `GuardianFormValidation.SubmissionCheck` result failed with
+   *    `NotSerializableException: GuardianFormValidation$SubmissionCheck`.
+   * 2. **Every class in the stream must be loadable by the FRONTEND's webapp classloader.** Plugin
+   *    classes live in the plugin classloader there, so even a serializable plugin class (e.g.
+   *    `CodbiGuardianValidationPlugin$execute$1`) failed with
+   *    `ClassNotFoundException: …CodbiGuardianValidationPlugin$execute$1`
+   *    while deserializing `FormProcessData`.
+   *
+   * Returning [`PluginGenericFormProcessingRetVal`] — a FORMCYCLE class that is already on the
+   * frontend's classpath — satisfies both: the stream contains only FORMCYCLE and JDK types.
+   */
+  override fun execute(params: IPluginFormPreProcessParams): IPluginFormPreProcessRetVal =
+      PluginGenericFormProcessingRetVal(
+          GuardianFormValidation.default.check(params).continueProcessing)
 
   private companion object {
     /** Stable plugin id (must never change once deployed). */

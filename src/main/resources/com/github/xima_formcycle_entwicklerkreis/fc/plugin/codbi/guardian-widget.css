@@ -1,0 +1,145 @@
+/* CodBi Guardian - styling of the injected anti-bot widget container.
+ *
+ * Loaded by `FormRenderProcessor.insertGuardianWidget` TOGETHER WITH the container
+ * (`[data-cb-guard="true"]`), i.e. only on forms the Guardian actually protects.
+ *
+ * IMPORTANT: this used to live in the code-library bundle (`code-library.css` ->
+ * `codbi.css`), which is injected only when the form's CodBi switch is ON. The Guardian
+ * protection is deliberately independent of that switch - but its presentation was not:
+ * with CodBi OFF the container was rendered with NO stylesheet at all, so it stayed
+ * unstyled in the normal document flow (no fixed corner, no entrance animation) instead
+ * of appearing as the pinned, always-visible widget. Shipping the styles with the widget
+ * (not with the code library) makes the widget look identical whether CodBi is enabled
+ * on the form or not.
+ *
+ * The challenge widget is mounted inside the container as light DOM: the `.frc-i-widget`
+ * <iframe> carries the actual challenge (NOT host-styleable), while the placeholder
+ * (`.frc-widget-placeholder`), the footer banner (`.frc-banner`) and our lock/busy state
+ * live beside it and CAN be themed from here. Everything is scoped under the container so
+ * the overrides never leak out. `!important` is required because the SDK writes these
+ * declarations inline; the pixel bounds of the iframe are intentionally left untouched so
+ * the challenge still renders correctly. */
+[data-cb-guard="true"] {
+  /* CodBi container chrome: soft orange outline + subtle inset so the widget reads as part
+   * of the form family rather than an isolated third-party box. */
+  border: 1px solid darkorange;
+  border-radius: 6px;
+  background: #fffdf8;
+  padding: 2px;
+}
+
+/* Loading placeholder - tint the SDK's white/`#ddd` box with the CodBi warm look. The SDK
+ * sets color/background/border-color inline, so we override with !important. */
+[data-cb-guard="true"] .frc-widget-placeholder {
+  color: #8a4b00 !important;
+  background-color: #fff3e0 !important;
+  border-color: #ffc98a !important;
+  font-weight: 500;
+}
+
+/* Footer banner ("Secured by ...") - CodBi accent text on a warm background. */
+[data-cb-guard="true"] .frc-banner {
+  color: #8a4b00 !important;
+  border-top-color: #ffc98a !important;
+  font-weight: 600;
+}
+
+/* Lock / busy state we own (see cbGuardInit.js): draw attention while the proof token is pending. */
+[data-cb-guard="true"][data-cb-busy="true"] {
+  border-color: #ff9f40;
+  box-shadow: 0 0 0 3px rgba(255, 140, 0, 0.18);
+}
+
+/* Lazy mode (`data-guard-lazy="1"`, set when the honeypot module also protects this form): the
+ * challenge is only created on the first submit attempt, so the container must not paint an empty
+ * widget frame before that. `cbGuardInit.js` marks the container with `data-cb-live="1"` as soon as
+ * it actually mounts the challenge. */
+[data-cb-guard="true"][data-guard-lazy="1"]:not([data-cb-live="1"]) {
+  display: none !important;
+}
+
+/* Always-visible pinned widget: the container is fixed to a window corner so the challenge
+ * stays reachable no matter where the user scrolls. position:fixed is viewport-relative and
+ * is what actually delivers "always visible no matter where the user scrolls" -
+ * position:absolute would only track an ancestor. The default corner is lower-right; the
+ * server renders which corner via the data-guard-corner attribute (Guardian_Corner plugin
+ * property, default BOTTOM_RIGHT). The 1em margin is expressed through the
+ * right/bottom/top/left offsets. z-index sits above the accessor preview-card layer used
+ * elsewhere in the plugin.
+ *
+ * NOTE on !important: the SDK writes position/geometry INLINE onto this very container when
+ * it mounts the challenge (e.g. position:relative), and inline styles beat an external
+ * stylesheet. We must therefore mark every offset property !important so our corner rule
+ * actually wins; without it the SDK's inline position:relative would keep the widget in the
+ * document flow. */
+[data-cb-guard="true"] {
+  position: fixed !important;
+  right: 1em !important;
+  bottom: 1em !important;
+  z-index: 10050 !important;
+  /* Soft lift so the floating widget reads as chrome over the page rather than a flat box.
+   * The shadow is plain CodBi darkorange so the floating captcha widget matches the rest of
+   * the Guardian chrome (darkorange border, warm background). */
+  box-shadow: 0 0 5em darkorange;
+  /* Entrance: fade in while scaling 0 -> 1.1 -> 1 over one second, with the scale pivoting
+   * around the widget's own center (so the pop is symmetric regardless of which corner it
+   * sits in). The same animation also flips the widget twice around its vertical axis
+   * (rotateY 0 -> 720deg). */
+  animation: codbi-guard-pop 1s ease-out both;
+  transform-origin: center center;
+}
+[data-cb-guard="true"][data-guard-corner="BOTTOM_LEFT"] {
+  right: auto !important;
+  left: 1em !important;
+  bottom: 1em !important;
+}
+[data-cb-guard="true"][data-guard-corner="TOP_RIGHT"] {
+  bottom: auto !important;
+  top: 1em !important;
+  right: 1em !important;
+}
+[data-cb-guard="true"][data-guard-corner="TOP_LEFT"] {
+  right: auto !important;
+  left: 1em !important;
+  bottom: auto !important;
+  top: 1em !important;
+}
+
+/* Entrance keyframes for the pinned widget. Over the one second the widget fades in
+ * (opacity 0 -> 1), scales 0 -> 1.1 -> 1 (settling to final size by 90%), and flips twice
+ * around its vertical axis (rotateY 0 -> 720deg, i.e. two full turns). transform-origin is
+ * the widget center, so the scale and flip both pivot around the middle of the container.
+ * `both` fill-mode keeps it hidden pre-start and at final size after.
+ *
+ * The box shadow is part of the animation too: it stays fully retracted (0em, transparent)
+ * while the widget is scaling/flipping in, and only starts to grow once the FIRST skew (the
+ * first vertical-axis flip) completes at 45%. From there it expands 0em -> 5em to meet the
+ * resting box-shadow, so the darkorange glow "pops in" after the flip rather than already
+ * being present on the shrinking widget. */
+@keyframes codbi-guard-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0) rotateY(0deg);
+    box-shadow: 0 0 0em transparent;
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.1) rotateY(360deg);
+    box-shadow: 0 0 0em transparent;
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1) rotateY(360deg);
+    box-shadow: 0 0 0.4em darkorange;
+  }
+  90% {
+    opacity: 1;
+    transform: scale(1.1) rotateY(720deg);
+    box-shadow: 0 0 4.5em darkorange;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotateY(720deg);
+    box-shadow: 0 0 5em darkorange;
+  }
+}

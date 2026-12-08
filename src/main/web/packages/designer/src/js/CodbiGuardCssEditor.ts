@@ -156,16 +156,18 @@ export const GUARD_ANIMATION_TEMPLATE = `@keyframes codbi-guard-custom {
  * Static widget representation rendered inside the CSS/animation editor's preview instead of the
  * generic sample markup. The real challenge is a black-box SDK (an `<iframe>`) that cannot run in the
  * designer, so this faithfully reproduces the mount point the overrides target — a `[data-cb-guard="true"]`
- * container with the placeholder and footer banner — and nothing else. The container carries NO inline
- * styling, so any override rule on `[data-cb-guard="true"]` (border, background, animation, …) is
- * visible; the decorative child boxes use inline styles only so the widget remains recognizable.
+ * container with the placeholder — and nothing else. The container carries NO inline styling, so any
+ * override rule on `[data-cb-guard="true"]` (border, background, animation, …) is visible; the
+ * decorative placeholder box uses inline styles only so the widget remains recognizable.
+ *
+ * There is deliberately no footer/"Secured by CodBi" banner: the real widget has none, and the extra
+ * row only made the preview look unlike the mounted widget.
  */
 const GUARD_WIDGET_PREVIEW_HTML =
   '<div data-cb-guard="true" data-guard-corner="BOTTOM_RIGHT">' +
   '  <div class="frc-widget-placeholder" style="display:flex;align-items:center;justify-content:center;gap:8px;padding:16px 18px;border:1px dashed #c1c7d0;border-radius:4px;background:#fafbfc;font:12px/1.4 system-ui,sans-serif;color:#6b778c;">' +
   '    <span aria-hidden="true">&#9675;</span><span>Guardian</span>' +
   '  </div>' +
-  '  <div class="frc-banner" style="padding:4px 8px;font:11px/1.4 system-ui,sans-serif;color:#8a4b00;border-top:1px solid #f0d3a4;text-align:center;">Secured by CodBi</div>' +
   '</div>';
 
 /** @returns the current property value handed to the editor (empty string when absent). */

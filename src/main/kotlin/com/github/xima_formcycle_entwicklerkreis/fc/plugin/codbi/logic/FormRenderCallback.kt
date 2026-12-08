@@ -7,6 +7,7 @@ import de.xima.fc.interfaces.plugin.param.form.IPluginFormRenderCallbackOnAfterR
 import de.xima.fc.interfaces.plugin.retval.form.IPluginFormRenderCallbackOnAfterRenderFormRetVal
 import de.xima.fc.plugin.form.IFormRenderPluginCallback
 import java.util.Stack
+import org.slf4j.LoggerFactory
 
 /**
  * A form render callback invoked after formcycle finished creating the HTML for a form.
@@ -25,6 +26,9 @@ import java.util.Stack
  * @since 1.0.0
  */
 internal object FormRenderCallback : IFormRenderPluginCallback {
+
+  /** Diagnostic logger; proves whether the render callback is invoked on this server. */
+  private val log = LoggerFactory.getLogger(FormRenderCallback::class.java)
 
   /**
    * Matches a `class` attribute of the rendered markup. The value is captured WITHOUT its quotes:
@@ -113,39 +117,55 @@ internal object FormRenderCallback : IFormRenderPluginCallback {
   override fun onAfterRenderForm(
       params: IPluginFormRenderCallbackOnAfterRenderFormParams?
   ): IPluginFormRenderCallbackOnAfterRenderFormRetVal? {
-    val properties = params?.xForm?.formProperties?.let { CodbiFormProperties(it) }
-    val renderProcessor = params?.let { FormRenderProcessor(it) }
+    log.info("[Guardian][diag] onAfterRenderForm invoked (paramsPresent={})", params != null)
+
+    // Parsing the form properties / building the render processor must never abort the callback: if
+    // either throws, the Guardian injection below would be skipped on that server without a trace.
+    val properties = runCatching { params?.xForm?.formProperties?.let { CodbiFormProperties(it) } }.getOrNull()
+    val renderProcessor = runCatching { params?.let { FormRenderProcessor(it) } }.getOrNull()
+
+    // Inject the Guardian protection FIRST and in its own try/catch. It is independent of both the
+    // code library and the Mirror helper scripts; making it the first, isolated step guarantees the
+    // widget is attempted on every server even if a later step (e.g. a Mirror script against a
+    // frontend-rendered DOM) throws. The module switches/scopes come from the per-mandant Guardian
+    // settings; the published state is resolved inside the injector from the rendered project id.
+    if (renderProcessor != null) {
+      runCatching {
+        // Pass the per-form WIDGET-PRESENTATION overrides (the foldable "Schutzfunktion" panel
+        // section) down to the guardian injector. Each override wins over the plugin-level default;
+        // a blank value inherits that default (see `GuardianCredentials.withWidgetOverrides`).
+        GuardianClientSupport.apply(
+            renderProcessor,
+            guardSwitch =
+                properties?.guardSwitch ?: GuardianScopeResolver.GuardSwitch.AUTO,
+            widgetCss = properties?.guardWidgetCss.orEmpty(),
+            widgetAnimation = properties?.guardWidgetAnimation.orEmpty(),
+            widgetDarkCss = properties?.guardWidgetDarkCss.orEmpty(),
+            widgetDarkAnimation = properties?.guardWidgetDarkAnimation.orEmpty(),
+            corner = properties?.guardCorner.orEmpty(),
+            // Form-level credentials are the highest precedence layer (they even override the
+            // mandant/system configuration).
+            siteKey = properties?.guardSitekey.orEmpty(),
+            secret = properties?.guardSecret.orEmpty(),
+            // Form-level honeypot block (switch + decoy count / random range).
+            honeypotSwitch = properties?.guardHoneypotSwitch ?: GuardianScopeResolver.GuardSwitch.AUTO,
+            honeypotCount = properties?.guardHoneypotCount,
+            honeypotRandom = properties?.guardHoneypotRandom == true,
+            honeypotMin = properties?.guardHoneypotMin,
+            honeypotMax = properties?.guardHoneypotMax)
+      }.onFailure { log.warn("[Guardian][diag] Guardian injection failed: {}", it.message) }
+    }
 
     // Hide the Mirror widget's persisted "registration" copies on the published form: the Mirror
     // renders the referenced source element LIVE instead. This must run for EVERY form (a form may
-    // use the Mirror without the CodBi code library being enabled).
-    renderProcessor?.insertHideMirrorCopiesScript()
+    // use the Mirror without the CodBi code library being enabled). Guarded individually so a failure
+    // here can never abort the form render callback.
+    renderProcessor?.let { runCatching { it.insertHideMirrorCopiesScript() } }
     // Teach FORMCYCLE's client-side condition engine the mirrored elements: their ids are
-    // namespaced
-    // and they are not part of the target form's item loop, so FORMCYCLE never registers their
-    // hidden-if/readonly-if/required-if conditions on its own. Also needed regardless of the CodBi
-    // code library being enabled.
-    renderProcessor?.insertMirrorConditionModelScript()
-
-    // Inject the Guardian protection for covered forms (Friendly Captcha widget and/or honeypot
-    // decoys). This is independent of the CodBi code library: a form can be protected even when the
-    // code library is disabled, so the call sits alongside the Mirror scripts and runs for EVERY
-    // rendered form. The module switches and scopes come from the per-mandant Guardian settings; the
-    // published state is resolved inside the injector from the rendered project id.
-    if (renderProcessor != null) {
-      // Pass the per-form WIDGET-PRESENTATION overrides (the foldable "Schutzfunktion" panel
-      // section) down to the guardian injector. Each override wins over the plugin-level default;
-      // a blank value inherits that default (see `GuardianCredentials.withWidgetOverrides`).
-      GuardianClientSupport.apply(
-          renderProcessor,
-          guardSwitch =
-              properties?.guardSwitch ?: GuardianScopeResolver.GuardSwitch.AUTO,
-          widgetCss = properties?.guardWidgetCss.orEmpty(),
-          widgetAnimation = properties?.guardWidgetAnimation.orEmpty(),
-          widgetDarkCss = properties?.guardWidgetDarkCss.orEmpty(),
-          widgetDarkAnimation = properties?.guardWidgetDarkAnimation.orEmpty(),
-          corner = properties?.guardCorner.orEmpty())
-    }
+    // namespaced and they are not part of the target form's item loop, so FORMCYCLE never registers
+    // their hidden-if/readonly-if/required-if conditions on its own. Also needed regardless of the
+    // CodBi code library being enabled. Guarded for the same reason.
+    renderProcessor?.let { runCatching { it.insertMirrorConditionModelScript() } }
 
     if (renderProcessor != null && properties?.enabled == true) {
       val usedFunctionalities = mutableSetOf<String>()
@@ -155,7 +175,7 @@ internal object FormRenderCallback : IFormRenderPluginCallback {
       val renderedMarkup = renderProcessor.renderedFormMarkup()
 
       // (1) The persisted items of the TARGET form.
-      for (child in params.xForm.xItems) {
+      for (child in params?.xForm?.xItems.orEmpty()) {
         for (i in 0 until child.value.attributes.size) { // Iterate through all attributes...
           val currentEntry = child.value.attributes[i]
 

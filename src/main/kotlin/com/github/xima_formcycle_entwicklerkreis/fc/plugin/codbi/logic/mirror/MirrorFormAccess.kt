@@ -1888,6 +1888,180 @@ object MirrorFormAccess {
     }
   }
 
+  /**
+   * Everything that decides whether a form is **publicly reachable** — the licence for a
+   * `PUBLISHED_ONLY` scope. Requirement (agreed with the operator):
+   *
+   * ```
+   * published = hasActiveVersion              // an active form version exists
+   *          && freigabeStatus == FREIGEGEBEN // that version is released
+   *          && online                       // project aktiv + inside its availability window
+   *          && assignedToActiveFrontendServer // published to at least one ACTIVE frontend server
+   * ```
+   *
+   * Each part is reported individually so the decision is explainable from the log.
+   */
+  data class PublicationState(
+      /** An active form version exists (`Projekt.getActiveVersion() != null`). */
+      val hasActiveVersion: Boolean,
+      /** `FormVersion.getFreigabeStatus()` — must be `FREIGEGEBEN` to count as public. */
+      val freigabeStatus: String,
+      /** `Projekt.isOnline()` — `!ProjektUtils.isOffline(projekt)` (aktiv + availability window). */
+      val online: Boolean,
+      /** `Projekt.isActiveOnServer(frontendServer)` for at least one **active** frontend server. */
+      val assignedToActiveFrontendServer: Boolean,
+  ) {
+    val published: Boolean
+      get() =
+          hasActiveVersion &&
+              online &&
+              assignedToActiveFrontendServer &&
+              freigabeStatus.trim().equals(RELEASED_STATUS, ignoreCase = true)
+
+    companion object {
+      /** The only release state that makes a version publicly available. */
+      const val RELEASED_STATUS: String = "FREIGEGEBEN"
+    }
+  }
+
+  /**
+   * Publication lookup for a **loaded** project entity (the submit path has it as
+   * `IFormRequestContext.projekt`).
+   *
+   * The release status is read from the version list returned by `FORMVERSION.getByProjekt` — those
+   * instances are initialized by the API, whereas `project.getActiveVersion()` is often an
+   * uninitialized proxy whose `getFreigabeStatus()` throws and would silently look "released".
+   *
+   * @return the state, or `null` when the project cannot be inspected.
+   */
+  fun publicationState(userContext: Any?, project: Any?): PublicationState? {
+    if (project == null) return null
+    return runCatching {
+          val online = invoke(project, "isOnline") as? Boolean ?: return null
+          val versions =
+              runCatching {
+                    apiCall("FORMVERSION", "getByProjekt", userContext, project) as? List<*>
+                  }
+                  .getOrNull()
+          val active =
+              versions?.filterNotNull()?.firstOrNull {
+                invoke(it, "isActiveVersion") as? Boolean ?: false
+              }
+          val activeVersionEntity = active ?: invoke(project, "getActiveVersion")
+          val status =
+              activeVersionEntity
+                  ?.let { runCatching { invoke(it, "getFreigabeStatus") }.getOrNull() }
+                  ?.toString()
+                  .orEmpty()
+          PublicationState(
+              hasActiveVersion = activeVersionEntity != null,
+              freigabeStatus = status,
+              online = online,
+              assignedToActiveFrontendServer =
+                  assignedToActiveFrontendServer(userContext, project) ?: false)
+        }
+        .getOrNull()
+  }
+
+  /**
+   * Publication lookup by project id (servlet path): loads the project through
+   * `PROJEKT.getInitializedById` and delegates to [publicationState].
+   *
+   * @return the state, or `null` when the project/API cannot be read (the caller then fails safe).
+   */
+  fun projectPublicationState(userContext: Any?, projectId: Long?): PublicationState? {
+    if (userContext == null || projectId == null || projectId <= 0L) return null
+    // `getInitializedById` is the "designer" loader and can answer null for a context without
+    // project rights (which is exactly what a servlet call has). The plain `getById` then still
+    // resolves the row, so try both before giving up.
+    val project =
+        PROJECT_LOADERS.firstNotNullOfOrNull { loader ->
+          runCatching { apiCall("PROJEKT", loader, userContext, projectId) }.getOrNull()
+        } ?: return null
+    return publicationState(userContext, project)
+  }
+
+  /** Project loaders tried in order (see [projectPublicationState]). */
+  private val PROJECT_LOADERS: List<String> = listOf("getInitializedById", "getById")
+
+  /**
+   * The frontend-server **links** through which [project] is provided
+   * (`MANDANT_FRONTEND_SERVER.getByProject`) — this is the entity that carries `isAllowAllForms`, so
+   * it is the only correct source for "published to a frontend": a link with `allowAllForms=true`
+   * serves every form although the project's own restriction list is empty (which made
+   * `isActiveOnServer(FrontendServer)` return false for a genuinely public form).
+   *
+   * @return the links, or `null` when the API is unavailable.
+   */
+  fun mandantFrontendServersOfProject(userContext: Any?, project: Any?): List<Any>? {
+    if (project == null) return null
+    return runCatching {
+          (apiCall("MANDANT_FRONTEND_SERVER", "getByProject", userContext, project) as? List<*>)
+              ?.filterNotNull()
+        }
+        .getOrNull()
+  }
+
+  /**
+   * `true` when at least one **active** frontend-server link provides this project.
+   *
+   * `Projekt.isActiveOnServer(MandantFrontendServer)` already honours `allowAllForms`, so a link that
+   * serves all forms counts even when the project has no explicit entry.
+   *
+   * @return `true`/`false`, or `null` when the links cannot be read.
+   */
+  fun assignedToActiveFrontendServer(userContext: Any?, project: Any?): Boolean? {
+    val links = mandantFrontendServersOfProject(userContext, project) ?: return null
+    return isProvidedByActiveLink(project, links)
+  }
+
+  /** Evaluates "provided by at least one active frontend link" over already loaded [links]. */
+  fun isProvidedByActiveLink(project: Any?, links: Collection<*>): Boolean {
+    if (project == null) return false
+    val method =
+        project.javaClass.methods.firstOrNull {
+          it.name == "isActiveOnServer" &&
+              it.parameterCount == 1 &&
+              it.parameterTypes[0].simpleName == "MandantFrontendServer"
+        } ?: return false
+    return links.filterNotNull().any { link ->
+      val server = invoke(link, "getFrontendserver")
+      val serverActive = invoke(server, "isAktiv") as? Boolean ?: false
+      serverActive &&
+          runCatching { method.invoke(project, link) as? Boolean ?: false }.getOrDefault(false)
+    }
+  }
+
+  /**
+   * Failure-aware "does this form have an active (published) version?" lookup for the *render-time*
+   * protection decision ([com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard
+   * .GuardianPublication]).
+   *
+   * Returning `null` for "could not determine" is the whole point: on a split master/frontend
+   * deployment the frontend instance may be unable to reach the FORMCYCLE `FORMVERSION` (or `PROJEKT`)
+   * API. That must NOT be confused with "the form is unpublished" — which would silently drop the
+   * Guardian protection. The caller treats `null` fail-safe as *published*.
+   *
+   * @return `true` (has an active version), `false` (lookup succeeded, no active version) or `null`
+   *   (lookup could not be performed).
+   */
+  fun hasActiveFormVersion(
+      userContext: Any?,
+      formKey: String?,
+      formName: String? = null
+  ): Boolean? {
+    val resolved = resolveForm(userContext, formKey, formName) ?: return null
+    return try {
+      val versions =
+          apiCall("FORMVERSION", "getByProjekt", userContext, resolved.project) as? List<*>
+              ?: return null
+      versions.filterNotNull().any { invoke(it, "isActiveVersion") as? Boolean ?: false }
+    } catch (x: Exception) {
+      logger.warn("[MirrorFormAccess] hasActiveFormVersion failed for '{}': {}", formKey, x.message)
+      null
+    }
+  }
+
   /** The persist JSON (the `items` document) of one specific form version. */
   fun formJsonForVersion(
       userContext: Any?,

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  CodBi Guardian honeypot icon.
+
+  The bug of the FORMCYCLE menu entry (*CodBi → Guardian → Honeypot*, Font-Awesome `fa-bug`),
+  enclosed by a honey pot:
+
+    - pot body   #FBBF24 → #D97706 (amber gradient), rim and outline #B45309
+    - bug        #3F2A0E (dark brown, so it reads on the amber body)
+
+  Drawn on the same 35 x 38 grid and with the same stroke weights as `guardian-icon.svg`, so the
+  form-designer panel renders both section icons at identical proportions. The amber shadow in
+  `GuardSectionDividerEditor.ts` uses the same accent (#D97706).
+-->
+<svg
+   width="35"
+   height="38"
+   viewBox="0 0 35 38"
+   version="1.1"
+   xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="hpPot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBBF24"/>
+      <stop offset="1" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+
+  <!-- pot body -->
+  <path
+     d="M7 9.4 h21 v4 c0 11.6 -4.7 21 -10.5 21 c-5.8 0 -10.5 -9.4 -10.5 -21 z"
+     fill="url(#hpPot)"
+     stroke="#B45309"
+     stroke-width="1"
+     stroke-linejoin="round"/>
+
+  <!-- sheen inside the pot, behind the bug -->
+  <path
+     d="M9.6 15.6 c-0.3 5.8 0.5 10.6 2.2 14.2"
+     fill="none"
+     stroke="#FFFFFF"
+     stroke-opacity="0.35"
+     stroke-width="1.4"
+     stroke-linecap="round"/>
+
+  <!-- bug: antennae and legs first, so its body covers their roots -->
+  <g stroke="#3F2A0E" stroke-width="1.1" stroke-linecap="round" fill="none">
+    <path d="M16.3 13.8 L13.9 11.9"/>
+    <path d="M18.7 13.8 L21.1 11.9"/>
+    <path d="M14.6 19.6 L10.4 17.0"/>
+    <path d="M20.4 19.6 L24.6 17.0"/>
+    <path d="M14.1 21.8 L9.8 21.6"/>
+    <path d="M20.9 21.8 L25.2 21.6"/>
+    <path d="M14.9 24.6 L11.2 27.0"/>
+    <path d="M20.1 24.6 L23.8 27.0"/>
+  </g>
+
+  <!-- bug: head + body -->
+  <circle cx="17.5" cy="15.4" r="2.1" fill="#3F2A0E"/>
+  <ellipse cx="17.5" cy="21.4" rx="3.4" ry="4.2" fill="#3F2A0E"/>
+
+  <!-- pot rim (in front of the bug's head, like a lid) -->
+  <rect x="4.6" y="4.6" width="25.8" height="4.8" rx="2.4" fill="#B45309"/>
+</svg>

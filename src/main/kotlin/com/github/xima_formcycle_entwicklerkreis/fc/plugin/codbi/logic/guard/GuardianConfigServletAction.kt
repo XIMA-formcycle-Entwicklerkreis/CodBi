@@ -8,6 +8,7 @@ import de.xima.fc.mdl.response.ServletResponse
 import de.xima.fc.plugin.interfaces.servlet.IPluginServletAction
 import de.xima.fc.plugin.models.retval.servlet.PluginServletActionRetVal
 import java.nio.charset.StandardCharsets
+import java.time.LocalDateTime
 import java.util.Locale
 
 /**
@@ -80,12 +81,27 @@ class GuardianConfigServletAction : IPluginServletAction {
     fun posted(name: String): Boolean = requestParams.containsKey(name)
 
     // Only overwrite values the page actually posted: the honeypot page shares this row and does not
-    // render the captcha/alert fields, while a disabled field is never submitted by the browser.
-    if (posted("captchaEnabled")) {
+    // render the captcha/alert fields. A browser never submits an UNCHECKED checkbox, so "parameter
+    // absent" alone cannot mean "off" — the hidden `captchaSection` marker proves this page rendered
+    // these fields, which is what makes unchecking + save actually disable the module.
+    val captchaSectionPosted =
+        posted("captchaSection") || posted("captchaEnabled") || posted("alertEnabled")
+    if (captchaSectionPosted) {
       row.captchaEnabled = param("captchaEnabled") == "on"
     }
     param("captchaScope")?.trim()?.takeIf { it.isNotBlank() }?.let { row.captchaScope = it }
-    if (posted("alertEnabled")) {
+    // Credentials: an empty posted value clears the override, so the system row / plugin property
+    // applies again (per-field inheritance).
+    param("captchaSitekey")?.let { row.captchaSitekey = it.trim() }
+    param("captchaSecret")?.let { row.captchaSecret = it.trim() }
+    param("captchaCorner")?.trim()?.takeIf { it.isNotBlank() }?.let { row.captchaCorner = it }
+    // The four style overrides arrive from the hidden inputs the CSS editor writes into. They are
+    // stored verbatim (CodBi CSS dialect) because `cbGuardInit.js` decodes them at render time.
+    param("captchaWidgetCss")?.let { row.captchaWidgetCss = it.trim() }
+    param("captchaWidgetAnimation")?.let { row.captchaWidgetAnimation = it.trim() }
+    param("captchaWidgetDarkCss")?.let { row.captchaWidgetDarkCss = it.trim() }
+    param("captchaWidgetDarkAnimation")?.let { row.captchaWidgetDarkAnimation = it.trim() }
+    if (captchaSectionPosted) {
       row.alertEnabled = param("alertEnabled") == "on"
     }
     param("alertThreshold")?.trim()?.toIntOrNull()?.let { row.alertThreshold = it }
@@ -96,6 +112,8 @@ class GuardianConfigServletAction : IPluginServletAction {
     param("alertBody")?.let { row.alertBody = it }
 
     GuardianSettingsStore.persist(row)
+    // Drop the short-lived DB read cache so the change is visible on the next form render.
+    GuardianSettingsDbFallback.invalidate(row.mandantId)
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -168,6 +186,12 @@ class GuardianConfigServletAction : IPluginServletAction {
     val logoUrl =
         pluginBase +
             urlEncode("/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/Symbol_CodBi.svg")
+    // Standalone build of the shared CodBi CSS editor (`window.CodBiCssEditor`), produced by the
+    // designer package's esbuild run (`codbi-css-editor.js`) and served by the plugin Resource
+    // servlet. Loaded lazily on the first launcher click.
+    val cssEditorUrl =
+        pluginBase +
+            urlEncode("/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/codbi-css-editor.js")
 
     val captchaChecked = if (settings.captchaEnabled) " checked" else ""
     val alertChecked = if (settings.alertEnabled) " checked" else ""
@@ -225,6 +249,33 @@ class GuardianConfigServletAction : IPluginServletAction {
       append(".codbi-config .tox-tinymce.codbi-editor-locked, .codbi-config .tox-tinymce.codbi-editor-locked .tox-edit-area__iframe { pointer-events:none; }")
       append(".codbi-config .row { display:flex; gap:24px; }")
       append(".codbi-config .row > div { flex:1; }")
+      // Two related dropdowns ("apply to" + "widget position") share one row.
+      append(".codbi-config .pair-row { display:flex; flex-wrap:wrap; gap:24px; }")
+      append(".codbi-config .pair-cell { flex:1 1 240px; min-width:200px; }")
+      // The four widget style overrides share one row; each cell holds a launcher button that opens
+      // the CSS editor (same affordance as the form designer's CodBi panel).
+      append(".codbi-config .widget-row { display:flex; flex-wrap:wrap; gap:12px; margin-top:6px; }")
+      append(".codbi-config .widget-cell { flex:1 1 180px; min-width:160px; }")
+      append(".codbi-config .widget-cell label { margin:6px 0 6px; font-size:12px; color:#52606d; text-align:center; }")
+      append(".codbi-config button.css-edit { display:inline-flex; align-items:center; justify-content:center; width:100%; padding:5px 12px; border:1px solid darkorange; border-radius:999px; background:transparent; color:#925400; font-size:12px; font-weight:600; cursor:pointer; box-shadow:0 0 .25em rgba(0,0,0,.25); transition:background-color .15s ease, color .15s ease; }")
+      append(".codbi-config button.css-edit:hover:not(:disabled) { background:rgba(255,140,0,.18); color:#7a4600; }")
+      append(".codbi-config button.css-edit:focus-visible { outline:2px solid #ff8c00; outline-offset:2px; }")
+      append(".codbi-config button.css-edit:disabled { border-color:#d9e2ec; color:#9aa5b1; box-shadow:none; cursor:not-allowed; }")
+      // CSS editor overlay (opened by the launcher buttons above).
+      append(".codbi-css-modal { position:fixed; inset:0; z-index:100000; display:none; align-items:center; justify-content:center; background:rgba(31,41,51,.45); padding:24px; }")
+      append(".codbi-css-modal.open { display:flex; }")
+      append(".codbi-css-modal__dialog { width:min(860px,100%); max-height:100%; display:flex; flex-direction:column; background:#fff; border:2px solid darkorange; border-radius:10px; box-shadow:0 18px 50px rgba(16,24,40,.35); font:13px/1.45 system-ui,-apple-system,'Segoe UI',sans-serif; }")
+      append(".codbi-css-modal__head { padding:14px 18px 8px; border-bottom:1px solid #eef2f6; }")
+      append(".codbi-css-modal__head h3 { margin:0; font-size:15px; }")
+      append(".codbi-css-modal__head p { margin:6px 0 0; font-size:12px; color:#7b8794; }")
+      append(".codbi-css-modal__body { padding:12px 18px; overflow:auto; }")
+      append(".codbi-css-modal__body textarea { width:100%; min-height:280px; box-sizing:border-box; padding:10px 12px; border:2px solid darkorange; border-radius:6px; font:12px/1.5 ui-monospace,Consolas,monospace; resize:vertical; }")
+      append(".codbi-css-modal__foot { display:flex; justify-content:flex-end; gap:10px; padding:10px 18px 16px; }")
+      append(".codbi-css-modal__foot button { border:0; border-radius:6px; padding:8px 18px; font-size:13px; cursor:pointer; }")
+      append(".codbi-css-modal__foot button.primary { background:#1976d2; color:#fff; }")
+      append(".codbi-css-modal__foot button.primary:hover { background:#1565c0; }")
+      append(".codbi-css-modal__foot button.ghost { background:#e4e7eb; color:#3e4c59; }")
+      append(".codbi-css-modal__foot button.ghost:hover { background:#d3d9e0; }")
       append(".codbi-config .hint { font-size:12px; color:#7b8794; margin-top:-4px; }")
       append(".codbi-config .actions { margin-top:24px; }")
       append(".codbi-config .save { background:#1976d2; color:#fff; border:0; border-radius:6px; padding:10px 22px; font-size:14px; cursor:pointer; }")
@@ -253,6 +304,10 @@ class GuardianConfigServletAction : IPluginServletAction {
       append(".codbi-config table.dash th, .codbi-config table.dash td { text-align:left; padding:4px 6px; border-bottom:1px solid #eef2f6; }")
       append(".codbi-config .spark { display:flex; align-items:flex-end; gap:3px; height:56px; margin-top:8px; }")
       append(".codbi-config .spark span { flex:1; background:#bfdbfe; border-radius:2px 2px 0 0; min-height:2px; }")
+      // Hour captions under the bars: same flex/gap as the bars, so every caption sits exactly
+      // beneath its column, centred.
+      append(".codbi-config .spark-hours { display:flex; gap:3px; margin-top:2px; }")
+      append(".codbi-config .spark-hours span { flex:1; text-align:center; font-size:9px; line-height:1.2; color:#6b7280; }")
       append("</style>")
       append("</head>")
       append("<body>")
@@ -276,6 +331,9 @@ class GuardianConfigServletAction : IPluginServletAction {
       append("<form method=\"post\" action=\"").append(escapeHtml(SERVLET_URL)).append("\">")
       // The action parameter drives routing; kept as a hidden field for the form POST.
       append("<input type=\"hidden\" name=\"action\" value=\"save\">")
+      // Marks that THIS page rendered the captcha/alert controls. Without it an unchecked checkbox
+      // cannot be distinguished from a field the (shared-row) honeypot page never rendered.
+      append("<input type=\"hidden\" name=\"captchaSection\" value=\"1\">")
       // Keep the chromeless (portal-embedded) rendering after the PRG redirect.
       if (embedded) {
         append("<input type=\"hidden\" name=\"embed\" value=\"1\">")
@@ -293,16 +351,91 @@ class GuardianConfigServletAction : IPluginServletAction {
           .append(escapeHtml(localize("codbi.config.captchaEnabled.hint", locale)))
           .append("</p>")
 
-      // 2) Scope dropdown (all forms / only public / only non-public).
-      append("<div class=\"anim-row\" style=\"--i:2\">")
+      // 2) "Apply to" and the widget position side by side — both answer "which forms, and where".
+      append("<div class=\"pair-row anim-row\" style=\"--i:2\">")
+      append("<div class=\"pair-cell\">")
       append("<label for=\"captchaScope\">")
           .append(escapeHtml(localize("codbi.config.scopeField", locale)))
           .append("</label>")
       appendScopeSelect("captchaScope", settings.captchaScope, scopeDisabled, locale)
       append("</div>")
+      append("<div class=\"pair-cell\">")
+      append("<label for=\"captchaCorner\">")
+          .append(escapeHtml(localize("codbi.config.captchaCorner", locale)))
+          .append("</label>")
+      appendCornerSelect(settings.captchaCorner, scopeDisabled, locale)
+      append("</div>")
+      append("</div>")
 
-      // 3) Foldable e-mail settings, collapsed by default.
-      append("<details class=\"mail anim-row\" style=\"--i:3\" data-state-on=\"")
+      // 3) Friendly Captcha credentials. Both fields are optional: an empty value inherits the
+      // system-wide row, which in turn inherits the deployment plugin property.
+      append("<div class=\"pair-row anim-row\" style=\"--i:3\">")
+      append("<div class=\"pair-cell\">")
+      append("<label for=\"captchaSitekey\">")
+          .append(escapeHtml(localize("codbi.config.captchaSitekey", locale)))
+          .append("</label>")
+      append("<input class=\"cred-field\" type=\"text\" id=\"captchaSitekey\" name=\"captchaSitekey\"")
+          .append(" autocomplete=\"off\" spellcheck=\"false\"")
+          .append(scopeDisabled)
+          .append(" value=\"").append(escapeHtml(settings.captchaSitekey)).append("\">")
+      append("</div>")
+      append("<div class=\"pair-cell\">")
+      append("<label for=\"captchaSecret\">")
+          .append(escapeHtml(localize("codbi.config.captchaSecret", locale)))
+          .append("</label>")
+      // Same input type and styling as the sitekey field: the shared `.codbi-config input[type=text]`
+      // rule (darkorange border, padding, font) then applies to both, so the two credentials look
+      // identical. `autocomplete`/`spellcheck` stay off; the value is readable for comparison.
+      append("<input class=\"cred-field\" type=\"text\" id=\"captchaSecret\" name=\"captchaSecret\"")
+          .append(" autocomplete=\"off\" spellcheck=\"false\"")
+          .append(scopeDisabled)
+          .append(" value=\"").append(escapeHtml(settings.captchaSecret)).append("\">")
+      append("</div>")
+      append("</div>")
+      append("<p class=\"hint anim-row\" style=\"--i:3\">")
+          .append(escapeHtml(localize("codbi.config.credentials.hint", locale)))
+          .append("</p>")
+
+      // 4) Widget style overrides: custom CSS and entrance animation, each for light and dark mode.
+      // Every override is a launcher button that opens the SAME CodBi CSS editor the form designer's
+      // CodBi panel opens (`window.CodBiCssEditor`, see `standalone-css-editor.ts`); all four launchers
+      // sit in ONE row. The hidden input next to each launcher carries the persisted
+      // (dialect-encoded) value, so the plain form POST stays untouched.
+      append("<div class=\"anim-row\" style=\"--i:4\">")
+      append("<div class=\"widget-row\">")
+      appendWidgetOverride(
+          field = "captchaWidgetCss",
+          labelKey = "codbi.config.captchaCss",
+          value = settings.captchaWidgetCss,
+          animation = false,
+          disabledAttr = scopeDisabled,
+          locale = locale)
+      appendWidgetOverride(
+          field = "captchaWidgetAnimation",
+          labelKey = "codbi.config.captchaAnimation",
+          value = settings.captchaWidgetAnimation,
+          animation = true,
+          disabledAttr = scopeDisabled,
+          locale = locale)
+      appendWidgetOverride(
+          field = "captchaWidgetDarkCss",
+          labelKey = "codbi.config.captchaCssDark",
+          value = settings.captchaWidgetDarkCss,
+          animation = false,
+          disabledAttr = scopeDisabled,
+          locale = locale)
+      appendWidgetOverride(
+          field = "captchaWidgetDarkAnimation",
+          labelKey = "codbi.config.captchaAnimationDark",
+          value = settings.captchaWidgetDarkAnimation,
+          animation = true,
+          disabledAttr = scopeDisabled,
+          locale = locale)
+      append("</div>")
+      append("</div>")
+
+      // 5) Foldable e-mail settings, collapsed by default.
+      append("<details class=\"mail anim-row\" style=\"--i:5\" data-state-on=\"")
           .append(escapeHtml(localize("codbi.config.mailSection.on", locale)))
           .append("\" data-state-off=\"")
           .append(escapeHtml(localize("codbi.config.mailSection.off", locale)))
@@ -382,14 +515,14 @@ class GuardianConfigServletAction : IPluginServletAction {
       append("</div>")
       append("</details>")
 
-      // 4) Dashboard — below the mail settings, read-only. The honeypot card belongs to the
+      // 6) Dashboard — below the mail settings, read-only. The honeypot card belongs to the
       // honeypot dashboard, not to the Friendly Captcha one.
-      append("<div class=\"dashboard anim-row\" style=\"--i:4\">")
+      append("<div class=\"dashboard anim-row\" style=\"--i:6\">")
       renderDashboard(dashboard, locale, showHoneypotCard = false)
       append("</div>")
 
       // Actions
-      append("<div class=\"actions anim-row\" style=\"--i:5\">")
+      append("<div class=\"actions anim-row\" style=\"--i:7\">")
       append("<button type=\"submit\" class=\"save\">").append(escapeHtml(localize("codbi.config.save", locale))).append("</button>")
       append("</div>")
       append("</form>")
@@ -405,6 +538,95 @@ class GuardianConfigServletAction : IPluginServletAction {
       append("var mailDetails = document.querySelector('details.mail');")
       append("var mailState = document.getElementById('mailState');")
       append("var editorArea = document.querySelector('textarea.codbi-guardian-node__editor');")
+
+      // --- Widget style overrides -----------------------------------------------------------------
+      // The launcher buttons open the SAME CodBi CSS editor the form designer's CodBi panel opens
+      // (`window.CodBiCssEditor`, built from `src/js/CssEditor.ts` into `codbi-css-editor.js`). It is
+      // loaded lazily on the first click and hands back the value already encoded in the CodBi CSS
+      // dialect (leading `^`, `{`/`}`/`,` as `<`/`>`/section-sign), exactly like the designer's
+      // property callback, so `cbGuardInit.js` decodes it unchanged.
+      append("var CSS_EDITOR_URL = ").append(jsStringLiteral(cssEditorUrl)).append(";")
+      // Keyframe starter offered by the two animation editors when the override is still empty.
+      append("var CSS_ANIMATION_TEMPLATE = [")
+      append("  '@keyframes codbi-guard-custom {',")
+      append("  '  0%   { opacity: 0; transform: scale(0)   rotateY(0deg); }',")
+      append("  '  60%  { opacity: 1; transform: scale(1.2) rotateY(720deg); }',")
+      append("  '  100% { opacity: 1; transform: scale(1)   rotateY(720deg); }',")
+      append("  '}',")
+      append("  '[data-cb-guard=\"true\"] { animation: codbi-guard-custom 1s ease-out both; }'")
+      append("].join('\\n');")
+      append("var SECTION_SIGN = String.fromCharCode(167);")
+      append("function cssButtonFor(input){ return (input && input.parentNode) ? input.parentNode.querySelector('button.css-edit') : null; }")
+      append("function refreshCssLabel(input){ var btn=cssButtonFor(input); if(!btn){ return; } var has=!!(input.value && String(input.value).length); btn.textContent = has ? btn.getAttribute('data-label-edit') : btn.getAttribute('data-label-add'); }")
+      append("var cssEditorPromise = null;")
+      append("function ensureCssEditor(){")
+      append("  if (window.CodBiCssEditor) { return Promise.resolve(true); }")
+      append("  if (cssEditorPromise) { return cssEditorPromise; }")
+      append("  cssEditorPromise = new Promise(function(resolve){")
+      append("    var s=document.createElement('script'); s.src=CSS_EDITOR_URL; s.async=true;")
+      append("    s.onload=function(){ resolve(!!window.CodBiCssEditor); };")
+      append("    s.onerror=function(){ resolve(false); };")
+      append("    (document.head || document.documentElement).appendChild(s);")
+      append("  });")
+      append("  return cssEditorPromise;")
+      append("}")
+      append("function openCssOverride(input){")
+      append("  if(!input){ return; }")
+      append("  var btn=cssButtonFor(input);")
+      append("  var title=btn ? (btn.getAttribute('data-editor-label') || '') : '';")
+      append("  var language=document.documentElement.lang || 'de';")
+      append("  var initial=input.value || (input.getAttribute('data-animation')==='1' ? CSS_ANIMATION_TEMPLATE : '');")
+      append("  ensureCssEditor().then(function(ok){")
+      append("    if (ok && window.CodBiCssEditor && typeof window.CodBiCssEditor.open === 'function') {")
+      append("      try {")
+      append("        window.CodBiCssEditor.open({ value: initial, title: title, language: language, anchorElement: btn || input, onApply: function(next){ input.value = next || ''; refreshCssLabel(input); } });")
+      append("        return;")
+      append("      } catch(e) { if (window.console) { console.error('[CodBi] CSS editor failed', e); } }")
+      append("    }")
+      append("    openFallbackCssEditor(input, title, initial);")
+      append("  });")
+      append("}")
+      // --- Fallback overlay: only used when codbi-css-editor.js cannot be loaded -------------------
+      append("var cssModal = null, cssTextarea = null, cssTarget = null, cssTitle = null;")
+      append("var CSS_MODAL_HINT = ").append(jsStringLiteral(localize("codbi.config.widgetEditor.hint", locale))).append(";")
+      append("var CSS_APPLY = ").append(jsStringLiteral(localize("codbi.config.widgetEditor.apply", locale))).append(";")
+      append("var CSS_CANCEL = ").append(jsStringLiteral(localize("codbi.config.widgetEditor.cancel", locale))).append(";")
+      append("function decodeCss(raw){ if(raw==null){ return ''; } var s=String(raw); if(s.charAt(0)==='^'){ s=s.slice(1); } return s.replace(/</g,'{').replace(/>/g,'}').split(SECTION_SIGN).join(','); }")
+      append("function encodeCss(css){ var s=(css==null)?'':String(css).replace(/^\\s+|\\s+$/g,''); if(!s){ return ''; } return '^'+s.replace(/\\{/g,'<').replace(/\\}/g,'>').split(',').join(SECTION_SIGN); }")
+      append("function buildCssModal(){")
+      append("  var overlay=document.createElement('div'); overlay.className='codbi-css-modal';")
+      append("  var dialog=document.createElement('div'); dialog.className='codbi-css-modal__dialog';")
+      append("  var head=document.createElement('div'); head.className='codbi-css-modal__head';")
+      append("  var title=document.createElement('h3'); head.appendChild(title);")
+      append("  var hint=document.createElement('p'); hint.textContent=CSS_MODAL_HINT; head.appendChild(hint);")
+      append("  var body=document.createElement('div'); body.className='codbi-css-modal__body';")
+      append("  var area=document.createElement('textarea'); area.spellcheck=false; body.appendChild(area);")
+      append("  var foot=document.createElement('div'); foot.className='codbi-css-modal__foot';")
+      append("  var cancel=document.createElement('button'); cancel.type='button'; cancel.className='ghost'; cancel.textContent=CSS_CANCEL;")
+      append("  var apply=document.createElement('button'); apply.type='button'; apply.className='primary'; apply.textContent=CSS_APPLY;")
+      append("  foot.appendChild(cancel); foot.appendChild(apply);")
+      append("  dialog.appendChild(head); dialog.appendChild(body); dialog.appendChild(foot);")
+      append("  overlay.appendChild(dialog); document.body.appendChild(overlay);")
+      append("  cancel.addEventListener('click', closeCssModal);")
+      append("  overlay.addEventListener('click', function(e){ if(e.target===overlay){ closeCssModal(); } });")
+      append("  apply.addEventListener('click', function(){ if(cssTarget){ cssTarget.value = encodeCss(cssTextarea.value); refreshCssLabel(cssTarget); } closeCssModal(); });")
+      append("  document.addEventListener('keydown', function(e){ if(e.key==='Escape' && overlay.classList.contains('open')){ closeCssModal(); } });")
+      append("  cssModal=overlay; cssTextarea=area; cssTitle=title;")
+      append("}")
+      append("function openFallbackCssEditor(input, title, initial){")
+      append("  if(!cssModal){ buildCssModal(); }")
+      append("  cssTarget=input;")
+      append("  cssTitle.textContent = title || '';")
+      append("  cssTextarea.value = input.value ? decodeCss(input.value) : (initial || '');")
+      append("  cssModal.classList.add('open');")
+      append("  setTimeout(function(){ try{ cssTextarea.focus(); }catch(e){} }, 0);")
+      append("}")
+      append("function closeCssModal(){ if(cssModal){ cssModal.classList.remove('open'); } cssTarget=null; }")
+      append("var cssButtons=document.querySelectorAll('.codbi-config button.css-edit');")
+      append("for (var cb=0; cb<cssButtons.length; cb++){")
+      append("  (function(btn){ btn.addEventListener('click', function(){ openCssOverride(document.getElementById(btn.getAttribute('data-target'))); }); })(cssButtons[cb]);")
+      append("}")
+
       append("function mailEnabled(){ return !!(captchaCheckbox && captchaCheckbox.checked && alertCheckbox && alertCheckbox.checked); }")
       // Locks/unlocks a TinyMCE editor in several defensive layers, so the content area really
       // becomes read-only (mode switch, deprecated setMode, contenteditable, designMode, CSS lock).
@@ -423,6 +645,10 @@ class GuardianConfigServletAction : IPluginServletAction {
       append("  var editorOn = mailEnabled();")
       append("  if (scopeSelect) { scopeSelect.disabled = !captchaOn; }")
       append("  if (alertCheckbox) { alertCheckbox.disabled = !captchaOn; }")
+      append("  var widgetFields = document.querySelectorAll('.codbi-config .widget-field');")
+      append("  for (var w=0;w<widgetFields.length;w++){ widgetFields[w].disabled = !captchaOn; }")
+      append("  var credFields = document.querySelectorAll('.codbi-config .cred-field');")
+      append("  for (var cf=0;cf<credFields.length;cf++){ credFields[cf].disabled = !captchaOn; }")
       append("  var fields = document.querySelectorAll('.codbi-config .mail-field');")
       append("  for (var i=0;i<fields.length;i++){ fields[i].disabled = !editorOn; }")
       append("  if (editorArea) { editorArea.readOnly = !editorOn; }")
@@ -506,6 +732,70 @@ class GuardianConfigServletAction : IPluginServletAction {
     append("</select>")
   }
 
+  /** Renders the widget-corner dropdown (top-left / top-right / bottom-left / bottom-right). */
+  private fun StringBuilder.appendCornerSelect(
+      value: String?,
+      disabledAttr: String,
+      locale: Locale,
+  ) {
+    val selected = GuardianCorner.fromWire(value)
+    append("<select id=\"captchaCorner\" name=\"captchaCorner\" class=\"widget-field\"")
+        .append(disabledAttr)
+        .append(">")
+    for ((wire, key) in CORNER_OPTIONS) {
+      append("<option value=\"").append(wire).append("\"")
+      if (wire == selected.wireValue) append(" selected")
+      append(">").append(escapeHtml(localize(key, locale))).append("</option>")
+    }
+    append("</select>")
+  }
+
+  /**
+   * Renders one widget style override as a launcher button plus the hidden input that carries the
+   * persisted value.
+   *
+   * This mirrors the form designer's CodBi panel ("Schutzfunktion" section): the operator does not
+   * type a one-line value but opens a CSS editor. The value is stored in the CodBi CSS dialect
+   * (leading `^`, `{`/`}`/`,` written as `<`/`>`/`§`) because the renderer emits it verbatim into a
+   * `data-guard-*` attribute and `cbGuardInit.js` decodes it back into a stylesheet.
+   *
+   * @param field Name/id of the hidden input, which is also the POST field name.
+   * @param labelKey i18n key of the cell label (also used as the editor's title).
+   * @param value The stored (already encoded) value.
+   * @param animation `true` for the animation editors, which offer a keyframe template when empty.
+   */
+  private fun StringBuilder.appendWidgetOverride(
+      field: String,
+      labelKey: String,
+      value: String,
+      animation: Boolean,
+      disabledAttr: String,
+      locale: Locale,
+  ) {
+    val label = localize(labelKey, locale)
+    val hasValue = value.isNotBlank()
+    append("<div class=\"widget-cell\">")
+    append("<label for=\"").append(escapeHtml(field)).append("\">")
+        .append(escapeHtml(label))
+        .append("</label>")
+    append("<input type=\"hidden\" id=\"").append(escapeHtml(field)).append("\" name=\"")
+        .append(escapeHtml(field)).append("\" class=\"widget-field\" data-codbi-widget-value=\"true\"")
+        .append(" data-animation=\"").append(if (animation) "1" else "0").append("\"")
+        .append(" value=\"").append(escapeHtml(value)).append("\">")
+    append("<button type=\"button\" class=\"css-edit widget-field\"")
+        .append(disabledAttr)
+        .append(" data-target=\"").append(escapeHtml(field)).append("\"")
+        .append(" data-editor-label=\"").append(escapeHtml(label)).append("\"")
+        .append(" data-label-edit=\"").append(escapeHtml(localize("codbi.config.widgetEdit.edit", locale)))
+        .append("\" data-label-add=\"").append(escapeHtml(localize("codbi.config.widgetEdit.add", locale)))
+        .append("\"")
+        .append(" title=\"").append(escapeHtml(localize("codbi.config.widgetEdit.tooltip", locale)))
+        .append("\">")
+        .append(escapeHtml(localize(if (hasValue) "codbi.config.widgetEdit.edit" else "codbi.config.widgetEdit.add", locale)))
+        .append("</button>")
+    append("</div>")
+  }
+
   /**
    * Renders the read-only dashboard: headline cards, the top blocked forms and an hourly sparkline.
    * All values are aggregates loaded once per page render — no polling, no raw payloads.
@@ -576,6 +866,20 @@ class GuardianConfigServletAction : IPluginServletAction {
     for (count in stats.last12Hours) {
       val height = 2 + (count * 54 / max)
       append("<span title=\"").append(count).append("\" style=\"height:").append(height).append("px\"></span>")
+    }
+    append("</div>")
+    // Hour captions for the columns. Index `last` is the CURRENT hour (see GuardianDashboard), so the
+    // left-most column is 11 hours back; modulo keeps the wrap past midnight correct.
+    val hours = stats.last12Hours.size
+    val currentHour = LocalDateTime.now().hour
+    append("<div class=\"spark-hours\">")
+    for (index in 0 until hours) {
+      val hour = ((currentHour - (hours - 1 - index)) % 24 + 24) % 24
+      append("<span title=\"")
+          .append(String.format(Locale.ROOT, "%02d:00", hour))
+          .append("\">")
+          .append(String.format(Locale.ROOT, "%02d", hour))
+          .append("</span>")
     }
     append("</div>")
   }
@@ -702,5 +1006,13 @@ class GuardianConfigServletAction : IPluginServletAction {
             CodbiFormProtectionScope.ALL_FORMS.wireValue to "codbi.config.scope.all",
             CodbiFormProtectionScope.PUBLISHED_ONLY.wireValue to "codbi.config.scope.published",
             CodbiFormProtectionScope.INTERNAL_ONLY.wireValue to "codbi.config.scope.internal")
+
+    /** Widget-position dropdown options: wire value -> i18n label. */
+    private val CORNER_OPTIONS: List<Pair<String, String>> =
+        listOf(
+            GuardianCorner.TOP_LEFT.wireValue to "codbi.config.corner.topLeft",
+            GuardianCorner.TOP_RIGHT.wireValue to "codbi.config.corner.topRight",
+            GuardianCorner.BOTTOM_LEFT.wireValue to "codbi.config.corner.bottomLeft",
+            GuardianCorner.BOTTOM_RIGHT.wireValue to "codbi.config.corner.bottomRight")
   }
 }

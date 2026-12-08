@@ -240,17 +240,38 @@ class GuardianNodePlugin :
         GuardianProof(
             response = token, siteKey = props.sitekeyOverride?.takeIf { it.isNotBlank() })
 
-    val verdict = GuardianVerifyService().verify(GuardianConfigProvider.credentials(), proof)
+    // Credentials precedence per field: mandant configuration > system configuration > deployment
+    // plugin property — so a form verified by this node uses the very same sitekey/secret the widget
+    // was rendered with.
+    val credentials =
+        GuardianConfigProvider.effectiveForWorkflow(
+            runCatching { params.workflowContext.env() }.getOrNull())
+
+    val verdict = GuardianVerifyService().verify(credentials, proof)
+
+    // A proof that has ALREADY been redeemed or that timed out/expired while the workflow forwarded the
+    // submission is the fingerprint of a legitimate multi-stage workflow re-presenting the same single-use
+    // proof, not of an attack. The vendor only reports replay/timeout AFTER it verified and redeemed the
+    // proof once, so routing it to the OK branch does not reopen a vector: a never-valid or foreign proof
+    // still fails as GUA_2/GUA_3/GUA_7 and takes the error branch (also see GuardianFormValidation#decide).
+    val reuseAccepted =
+        !proof.isEmpty &&
+            (verdict.error == EGuardianErrorCode.GUA_4 || verdict.error == EGuardianErrorCode.GUA_5)
+    val effectiveOk = verdict.ok || reuseAccepted
 
     val outcome =
         when {
-          verdict.ok -> OUTCOME_OK
+          effectiveOk -> OUTCOME_OK
           // No token at all → "missing"; a token that was rejected → "faulty".
           proof.isEmpty -> OUTCOME_MISSING
           else -> OUTCOME_FAULTY
         }
-    val branchIndex = if (verdict.ok) BRANCH_OK else BRANCH_ERROR
-    val branch = if (verdict.ok) branchOk else branchError
+    val branchIndex = if (effectiveOk) BRANCH_OK else BRANCH_ERROR
+    val branch = if (effectiveOk) branchOk else branchError
+    // Report the vendor verdict (ok/fail) but let a reuse-accepted proof record the OK outcome.
+    val view =
+        if (reuseAccepted) GuardianVerdictView.accepted()
+        else GuardianVerdictView.from(verdict, outcome)
 
     return executeBranch(
         params,
@@ -258,7 +279,7 @@ class GuardianNodePlugin :
         branch,
         branchIndex,
         outcome,
-        GuardianVerdictView.from(verdict, outcome))
+        view)
   }
 
   /**

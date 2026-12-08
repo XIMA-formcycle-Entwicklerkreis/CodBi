@@ -17,8 +17,11 @@ import de.xima.fc.interfaces.plugin.lifecycle.IPluginShutdownData
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginValidationData
 import de.xima.fc.interfaces.plugin.param.form.IPluginFormResourcesParams
 import de.xima.fc.interfaces.plugin.retval.form.IPluginFormResourceDescriptor
+import de.xima.fc.plugin.PluginManager
 import de.xima.fc.plugin.interfaces.IFCRemoteSyncPlugin
+import de.xima.fc.plugin.interfaces.form.IPluginFormRenderCallback
 import de.xima.fc.plugin.interfaces.form.IPluginFormResources
+import org.slf4j.LoggerFactory
 import de.xima.fc.plugin.models.retval.form.DefaultPluginFormResourceDescriptor
 import de.xima.fc.workflow.ByteArrayResourceDescriptor
 import de.xima.fc.workflow.UrlResourceDescriptor
@@ -40,6 +43,9 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
   internal companion object {
     @Volatile var formResources: Map<String, IPluginFormResourceDescriptor> = emptyMap()
     private val LOG: Logger = Logger.getLogger(CodbiFormResourcesPlugin::class.java.name)
+    /** Diagnostic logger (slf4j, so it lands in the same CodBi log config as the rest of the plugin). */
+    private val diagLog = LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
+    private val diagDone = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val BASE_RESOURCE_PACKAGE =
         "com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/"
   }
@@ -250,6 +256,7 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
   override fun getResources(
       params: IPluginFormResourcesParams?
   ): Map<String, IPluginFormResourceDescriptor> {
+    logGuardianDiagnosticsOnce()
     val matomoSiteId = "10"
     val matomoUrl = "https://analytics.example.com/"
 
@@ -258,6 +265,45 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
     return formResources +
         ("MatomoSetting.js" to
             matomoSettingsDescriptor /*createSiteIdJsDescriptor(params?.javaClass?.getResource("Matomo_SiteID").toString(),params?.javaClass?.getResource("Matomo_URL").toString())*/)
+  }
+
+  /**
+   * One-shot diagnostic (INFO) that runs on the **form-resources** path. This path is executed where
+   * `codbi.js`/`codbi.css` are resolved for a form - i.e. it demonstrably runs on the frontend server
+   * too (that is how the code library reaches the browser). Unlike `IFormRenderPluginCallback`, this
+   * hook always runs, so it reports the FORMCYCLE server type and whether the CodBi render-callback
+   * plugin is even registered on this server - distinguishing "not registered" from "registered but
+   * not invoked on the frontend".
+   */
+  private fun logGuardianDiagnosticsOnce() {
+    if (!diagDone.compareAndSet(false, true)) {
+      return
+    }
+    runCatching {
+      val serverType =
+          runCatching {
+                val ctx =
+                    Class.forName("de.xima.fc.app.WebAppContext")
+                        .getMethod("getInstance")
+                        .invoke(null)
+                val desc = ctx.javaClass.getMethod("getWebAppDescriptor").invoke(ctx)
+                desc.javaClass.getMethod("getServerType").invoke(desc)?.toString()
+              }
+              .getOrNull()
+      // System-scoped render-callback plugins registered ON THIS SERVER (null mandant = system
+      // scope). CodBi is a system plugin, so this is where it must show up on both server types.
+      val callbacks =
+          PluginManager.getAllPlugins(
+              (null as de.xima.fc.entities.Mandant?), IPluginFormRenderCallback::class.java)
+      val codbiCallback =
+          callbacks.any { it.javaClass.name.contains("CodbiFormRenderCallbackPlugin") }
+      diagLog.info(
+          "[Guardian][diag] getResources on this server: serverType={}, " +
+              "systemFormRenderCallbacks={}, codbiRenderCallbackPresent={}",
+          serverType,
+          callbacks.size,
+          codbiCallback)
+    }.onFailure { diagLog.warn("[Guardian][diag] getResources diagnostic failed: {}", it.message) }
   }
 
   /**

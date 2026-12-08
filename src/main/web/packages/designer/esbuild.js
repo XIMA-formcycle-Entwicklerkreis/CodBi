@@ -151,6 +151,8 @@ async function copyPdfJsMain() {
     path.join(outputDir, "designer-frame.css"),
     path.join(outputDir, "cb-manager.js"),
     path.join(outputDir, "cb-manager.css"),
+    // Standalone CodBi CSS editor for server-rendered backend pages (Guardian config pages).
+    path.join(outputDir, "codbi-css-editor.js"),
     // Clean stale code-splitting output from an earlier build so it is never deployed unused.
     path.join(outputDir, "chunks"),
     tinymceOutputDir,
@@ -221,6 +223,28 @@ async function copyPdfJsMain() {
       sourcemap: mode === "production" ? false : "inline",
       target: mode === "production" ? "es6" : "esnext",
       loader: { ...fontLoaders },
+    }),
+
+    // Standalone CodBi CSS editor: the shared `CssEditor` popup exposed as `window.CodBiCssEditor`
+    // for classic-script hosts (backend config pages). The designer package is aliased to a shim
+    // because neither the designer singleton nor its language provider exists on those pages.
+    esbuild.build({
+      bundle: true,
+      drop: mode === "production" ? ["debugger"] : [],
+      entryPoints: ["src/standalone-css-editor.ts"],
+      logLevel: "info",
+      minify: mode === "production",
+      outfile: path.join(outputDir, "codbi-css-editor.js"),
+      sourcemap: mode === "production" ? false : "inline",
+      target: mode === "production" ? "es6" : "esnext",
+      alias: {
+        "@de-xima/fc-form-designer": path.resolve(
+          currentScriptDir,
+          "src",
+          "standalone",
+          "designer-shim.ts",
+        ),
+      },
     }),
 
     esbuild.build({

@@ -32,12 +32,28 @@ object GuardianSettingsStore {
     try {
       return try {
         val own = em.find(CodbiGuardianSettings::class.java, mandantId)
+        val system =
+            if (mandantId > 0L) {
+              em.find(CodbiGuardianSettings::class.java, GuardianSettingsResolver.SYSTEM_ROW_ID)
+            } else {
+              null
+            }
         if (own != null) {
-          Loaded(own, false)
-        } else if (mandantId > 0L) {
-          val system = em.find(CodbiGuardianSettings::class.java, GuardianSettingsResolver.SYSTEM_ROW_ID)
-          if (system != null) Loaded(system.copyForMandant(mandantId), true)
-          else Loaded(CodbiGuardianSettings(mandantId = mandantId), false)
+          // The credentials are inherited FIELD BY FIELD (mandant > system > plugin property), which
+          // mirrors the runtime resolution in [GuardianSettingsResolver]. Filling the blanks from the
+          // system row on a detached copy keeps the page consistent with what is actually applied.
+          val effective = own.copyForMandant(mandantId).also { it.updatedAt = own.updatedAt }
+          if (system != null) {
+            if (effective.captchaSitekey.isBlank()) {
+              effective.captchaSitekey = system.captchaSitekey
+            }
+            if (effective.captchaSecret.isBlank()) {
+              effective.captchaSecret = system.captchaSecret
+            }
+          }
+          Loaded(effective, false)
+        } else if (mandantId > 0L && system != null) {
+          Loaded(system.copyForMandant(mandantId), true)
         } else {
           Loaded(CodbiGuardianSettings(mandantId = mandantId), false)
         }

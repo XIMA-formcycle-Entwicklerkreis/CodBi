@@ -1,5 +1,6 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -26,6 +27,12 @@ class GuardianSettingsTest {
     assertTrue(settings.alertWindowMinutes == 60)
     assertTrue(settings.alertTo.isEmpty())
     assertFalse(settings.alertConfigured)
+    // The honeypot has its own alert configuration, disabled by default as well.
+    assertFalse(settings.honeypotAlertEnabled)
+    assertEquals(0, settings.honeypotAlertThreshold)
+    assertEquals(60, settings.honeypotAlertWindowMinutes)
+    assertTrue(settings.honeypotAlertTo.isEmpty())
+    assertFalse(settings.honeypotAlertConfigured)
   }
 
   @Test
@@ -61,5 +68,80 @@ class GuardianSettingsTest {
   fun `blank recipients do not count as configured even when enabled`() {
     assertFalse(
         GuardianSettings(alertEnabled = true, alertThreshold = 5, alertTo = "   ").alertConfigured)
+  }
+
+  @Test
+  fun `honeypot alert requires its own switch threshold and recipients`() {
+    assertFalse(GuardianSettings(honeypotAlertEnabled = true).honeypotAlertConfigured)
+    assertFalse(
+        GuardianSettings(honeypotAlertThreshold = 5, honeypotAlertTo = "h@example.org")
+            .honeypotAlertConfigured)
+    assertFalse(
+        GuardianSettings(honeypotAlertEnabled = true, honeypotAlertTo = "   ")
+            .honeypotAlertConfigured)
+    assertTrue(
+        GuardianSettings(
+                honeypotAlertEnabled = true,
+                honeypotAlertThreshold = 5,
+                honeypotAlertTo = "h@example.org")
+            .honeypotAlertConfigured)
+  }
+
+  @Test
+  fun `switched-off captcha module never protects, not even with the form forced on`() {
+    val disabled = GuardianSettings(captchaEnabled = false, captchaScope = "ALL")
+
+    assertFalse(
+        disabled.captchaProtectedByModule(GuardianScopeResolver.GuardSwitch.AUTO, published = true))
+    // The module switch is a kill switch: a per-form ON must not re-enable it.
+    assertFalse(
+        disabled.captchaProtectedByModule(GuardianScopeResolver.GuardSwitch.ON, published = true))
+  }
+
+  @Test
+  fun `enabled captcha module keeps the per-form switch and scope semantics`() {
+    val enabled = GuardianSettings(captchaEnabled = true, captchaScope = "ALL")
+    assertTrue(
+        enabled.captchaProtectedByModule(GuardianScopeResolver.GuardSwitch.AUTO, published = false))
+    assertTrue(
+        enabled.captchaProtectedByModule(GuardianScopeResolver.GuardSwitch.ON, published = false))
+    assertFalse(
+        enabled.captchaProtectedByModule(GuardianScopeResolver.GuardSwitch.OFF, published = true))
+
+    val publishedOnly = GuardianSettings(captchaEnabled = true, captchaScope = "PUBLISHED_ONLY")
+    assertTrue(
+        publishedOnly.captchaProtectedByModule(
+            GuardianScopeResolver.GuardSwitch.AUTO, published = true))
+    assertFalse(
+        publishedOnly.captchaProtectedByModule(
+            GuardianScopeResolver.GuardSwitch.AUTO, published = false))
+  }
+
+  @Test
+  fun `captcha and honeypot alert configuration are independent`() {
+    val captchaOnly =
+        GuardianSettings(alertEnabled = true, alertThreshold = 5, alertTo = "c@example.org")
+    assertTrue(captchaOnly.alertConfigured)
+    assertFalse(captchaOnly.honeypotAlertConfigured)
+
+    val honeypotOnly =
+        GuardianSettings(
+            honeypotAlertEnabled = true,
+            honeypotAlertThreshold = 3,
+            honeypotAlertTo = "h@example.org")
+    assertFalse(honeypotOnly.alertConfigured)
+    assertTrue(honeypotOnly.honeypotAlertConfigured)
+
+    // Both channels configured at once stay fully independent.
+    val both =
+        GuardianSettings(
+            alertEnabled = true,
+            alertThreshold = 5,
+            alertTo = "c@example.org",
+            honeypotAlertEnabled = true,
+            honeypotAlertThreshold = 3,
+            honeypotAlertTo = "h@example.org")
+    assertTrue(both.alertConfigured)
+    assertTrue(both.honeypotAlertConfigured)
   }
 }

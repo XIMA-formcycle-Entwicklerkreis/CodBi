@@ -5,6 +5,7 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai
 // endregion XIMA
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodBi.LogLevel
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AI
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigProvider
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.commons.DownloadManager
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.commons.LlamaHttpClient
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.commons.LlamaProcessManager
@@ -576,7 +577,8 @@ abstract class LLAMA : AI() {
     // "llama_engine" starts the local engine; "external" is the external-only mode that still
     // sets up the shared directories (so subclasses like Standard do not hit a null directory
     // NPE) but never starts a local server.
-    if (!activeAI.contains("llama_engine") && !activeAI.contains("external")) {
+    // "external"-like activation may also come from the per-mandant CodBi → AI → System switch.
+    if (!activeAI.contains("llama_engine") && !AiSystemConfigProvider.externalActive()) {
       log(
           LogLevel.INFO,
           "LLAMA not activated (Active_AI does not contain 'llama_engine' or 'external')")

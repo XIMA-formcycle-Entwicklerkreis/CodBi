@@ -1,0 +1,2639 @@
+commit 01e4a35404042e8013578e9a32df02ebfbc07656
+Author: Salvatore Callari <Callari@WaXCode.net>
+Date:   Tue Oct 13 15:30:56 2026 +0200
+
+    Finalized form element preview.
+
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/CodbiFormProperties.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/CodbiFormProperties.kt
+index 23132965..64ad7b9a 100644
+--- a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/CodbiFormProperties.kt
++++ b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/CodbiFormProperties.kt
+@@ -9,6 +9,8 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS_DEFAULT
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_LABELS
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_LABELS_DEFAULT
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_PREVIEW_ELEMENTS
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_PREVIEW_ELEMENTS_DEFAULT
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_STANDARDS
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_STANDARDS_DEFAULT
+ import de.xima.fc.form.common.models.XFormProperties
+@@ -41,6 +43,16 @@ internal class CodbiFormProperties(private val properties: XFormProperties) {
+     get(): Boolean =
+         booleanProperty(DESIGNER_PROPERTY_MARK_LABELS, DESIGNER_PROPERTY_MARK_LABELS_DEFAULT)
+ 
++  /**
++   * Designer "Preview mode": when enabled, a preview switch appears on every form element in the
++   * design canvas so each element's CodBi functionalities can be previewed in isolation. Only
++   * affects the designer UI; the published form is unaffected.
++   */
++  val previewElements
++    get(): Boolean =
++        booleanProperty(
++            DESIGNER_PROPERTY_PREVIEW_ELEMENTS, DESIGNER_PROPERTY_PREVIEW_ELEMENTS_DEFAULT)
++
+   /** The configuration template for the code library, if any. */
+   val configTemplate
+     get(): CodbiConfigTemplate =
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/functionality/XFunctionality.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/functionality/XFunctionality.kt
+deleted file mode 100644
+index d21ad760..00000000
+--- a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/functionality/XFunctionality.kt
++++ /dev/null
+@@ -1,221 +0,0 @@
+-package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.functionality
+-
+-import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+-import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
+-import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.EMessageKey
+-import com.hp.gagawa.java.Node
+-import com.hp.gagawa.java.elements.Div
+-import de.xima.fc.form.common.XPropertyEnum
+-import de.xima.fc.form.common.models.IXFormRenderContext
+-import de.xima.fc.form.common.models.IXItemAppendable
+-import de.xima.fc.form.common.models.IXItemWidget
+-import de.xima.fc.form.common.models.XItemPropertyDesc
+-import de.xima.fc.form.common.models.XItemRenderCtx
+-import de.xima.fc.form.common.models.XItemRenderData
+-import java.net.URLEncoder
+-import java.nio.charset.StandardCharsets
+-import java.util.Locale
+-
+-/**
+- * The CodBi **Functionality** widget: a thin container that wraps **exactly one** FORMCYCLE form
+- * element and carries the CodBi functionalities (and their parameters) that shall be applied to
+- * that contained element.
+- *
+- * Like [de.xima.fc.form.common.items.XContainer] and the CodBi
+- * [com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.XMirror] widget, this
+- * widget implements [IXItemAppendable] and calls `renderCtx.registerParent`, so FORMCYCLE nests the
+- * widget's CHILD items (the single contained form element, materialized by the designer) into it.
+- * The child therefore renders **exactly like it does in the frontend** — in the design canvas *and*
+- * in the published form.
+- *
+- * The chosen functionalities / parameters are stored as ordinary item properties (see
+- * [getAvailableProperties]) and are surfaced to the designer as `data-cb-*` attributes on the
+- * contained element, so the CodBi runtime applies them unchanged.
+- *
+- * @since 1.0.0
+- */
+-class XFunctionality : IXItemWidget, IXItemAppendable {
+-
+-  override fun renderItem(
+-      container: Div,
+-      renderData: XItemRenderData,
+-      renderCtx: XItemRenderCtx,
+-      formRenderCtx: IXFormRenderContext
+-  ) {
+-    val wrapper = Div()
+-    applyWrapperClasses(wrapper, renderData)
+-    // Carry this widget's own identifiers on the container (the child item references it via its
+-    // `parentid`); same convention as FORMCYCLE's own `XContainer`.
+-    renderData.id?.takeIf { it.isNotBlank() }?.let { wrapper.setAttribute("id", it) }
+-    renderData.name?.takeIf { it.isNotBlank() }?.let { wrapper.setAttribute("data-name", it) }
+-    renderCtx.addHtmlAttributes(wrapper)
+-
+-    // The renderer re-renders the widget IN PLACE, so drop whatever a previous pass left behind.
+-    removePreviousRender(container)
+-    container.appendChild(wrapper)
+-
+-    // Register this wrapper as the current parent so FORMCYCLE appends the widget's PERSISTED CHILD
+-    // items (the single contained form element) into it — rendering it like the frontend.
+-    renderCtx.registerParent(wrapper)
+-  }
+-
+-  /**
+-   * Renders the widget in the FORMCYCLE Designer canvas. Because the child item is a REAL form item
+-   * nested into the container, the designer already renders the contained element exactly like the
+-   * frontend. Only an unconfigured widget (no contained element yet) shows the branded placeholder.
+-   */
+-  override fun renderItemPreview(
+-      container: Div,
+-      renderData: XItemRenderData,
+-      renderCtx: XItemRenderCtx,
+-      formRenderCtx: IXFormRenderContext
+-  ) {
+-    val elementRef = renderData.get(Constants.FUNCTIONALITY_PROPERTY_ELEMENT)?.getString()
+-    if (elementRef.isNullOrBlank()) {
+-      removePreviousRender(container)
+-      val locale = Locale.forLanguageTag(renderData.getXFormRenderConfig().getLang() ?: "en")
+-      val placeholder = Div()
+-      placeholder.setCSSClass("codbi-functionality-placeholder")
+-      placeholder.setStyle("padding:8px;text-align:center;color:#6b7280;")
+-      val icon = Div()
+-      icon.setCSSClass("codbi-functionality-icon")
+-      icon.setStyle("display:block;margin:0 auto 6px;width:28px;height:28px;")
+-      // Inline SVG markup (not a CSS background): the designer canvas neither loads this widget's
+-      // CSS nor reliably honours data-URI backgrounds, whereas inline markup always renders.
+-      icon.appendChild(RawMarkup(ICON_SVG))
+-      placeholder.appendChild(icon)
+-      placeholder.appendText(
+-          org.owasp.encoder.Encode.forHtml(
+-              localize(EMessageKey.DESIGNER_WIDGET_FUNCTIONALITY_LABEL, locale)))
+-      container.appendChild(placeholder)
+-      return
+-    }
+-    val wrapper = Div()
+-    applyWrapperClasses(wrapper, renderData)
+-    renderData.id?.takeIf { it.isNotBlank() }?.let { wrapper.setAttribute("id", it) }
+-    renderCtx.addHtmlAttributes(wrapper)
+-    removePreviousRender(container)
+-    container.appendChild(wrapper)
+-    renderCtx.registerParent(wrapper)
+-  }
+-
+-  /** Applies the widget's own CSS class plus any user-configured custom classes to [wrapper]. */
+-  private fun applyWrapperClasses(wrapper: Div, renderData: XItemRenderData) {
+-    val customClasses = renderData.cssClassesCustom
+-    wrapper.setCSSClass(
+-        if (customClasses.isNullOrBlank()) Constants.FUNCTIONALITY_CSS_CLASS
+-        else "${Constants.FUNCTIONALITY_CSS_CLASS} $customClasses")
+-  }
+-
+-  /**
+-   * Removes any node a previous render pass left in [container] — this widget's own wrapper or
+-   * FORMCYCLE's default `XWidgetIcon` placeholder — so re-rendering REPLACES its content instead of
+-   * appending a second copy (e.g. after changing the contained element in the designer).
+-   */
+-  private fun removePreviousRender(container: Div) {
+-    container.children.toList().filter(::isFunctionalityOrPlaceholder).forEach {
+-      container.removeChild(it)
+-    }
+-  }
+-
+-  /** Whether [node] is this widget's rendered wrapper or FORMCYCLE's default widget placeholder. */
+-  private fun isFunctionalityOrPlaceholder(node: Node): Boolean {
+-    if (node !is Div) return false
+-    val cssClass = node.getCSSClass().orEmpty()
+-    if (cssClass.contains(Constants.FUNCTIONALITY_CSS_CLASS) || cssClass.contains("XWidgetIcon")) {
+-      return true
+-    }
+-    return node.children.any(::isFunctionalityOrPlaceholder)
+-  }
+-
+-  /**
+-   * The configurable properties exposed in the form designer:
+-   * - the chosen functionalities (+ cached display names),
+-   * - the single contained (referenced) form element (+ cached display label), and
+-   * - the standard CSS/attribute properties shared by every widget.
+-   *
+-   * The `*_name` properties only cache human-readable labels for the designer.
+-   */
+-  override fun getAvailableProperties(locale: Locale): ArrayList<XItemPropertyDesc> {
+-    return arrayListOf(
+-        XItemPropertyDesc(Constants.FUNCTIONALITY_PROPERTY_FUNCS, ""),
+-        XItemPropertyDesc(Constants.FUNCTIONALITY_PROPERTY_FUNCS_NAME, ""),
+-        XItemPropertyDesc(Constants.FUNCTIONALITY_PROPERTY_ELEMENT, ""),
+-        XItemPropertyDesc(Constants.FUNCTIONALITY_PROPERTY_ELEMENT_NAME, ""),
+-        XItemPropertyDesc(Constants.FUNCTIONALITY_PROPERTY_PREVIEW, ""),
+-        XItemPropertyDesc(XPropertyEnum.cssclasses),
+-        XItemPropertyDesc(XPropertyEnum.cssclasseswrapper),
+-        XItemPropertyDesc(XPropertyEnum.ishidden),
+-        XItemPropertyDesc(XPropertyEnum.attributes))
+-  }
+-
+-  /** The Functionality widget only displays the contained element; it never submits a value. */
+-  override fun isSubmitsValues(): Boolean = false
+-
+-  /** Short, globally unique element-name prefix. */
+-  override fun getPrefix(): String = Constants.FUNCTIONALITY_PREFIX
+-
+-  /**
+-   * Custom icon shown for this widget in the designer's element list/palette: the CodBi logo
+-   * brackets flanking a technical `F`.
+-   *
+-   * FORMCYCLE renders a `ico-fc-*` value as `<i class="ico-fc-*">` (a CSS class, never a URL), so
+-   * the icon is painted via [getCssData] using [ICON_SVG] as a data URI.
+-   */
+-  override fun getIcon(): String = "ico-fc-XFunctionality"
+-
+-  /** CSS painting [ICON_SVG] for the `.ico-fc-XFunctionality` class returned by [getIcon]. */
+-  override fun getCssData(): String =
+-      ".ico-fc-XFunctionality{background-image:url(\"${iconDataUri()}\");" +
+-          "background-repeat:no-repeat;background-position:center;background-size:1.15em 1.15em;" +
+-          "filter:drop-shadow(0 0 1.5px rgba(56,189,248,0.85)) " +
+-          "drop-shadow(0 0 3px rgba(37,99,235,0.45));" +
+-          "display:inline-block;width:1.15em;height:1.15em;vertical-align:middle}" +
+-          ".ico-fc-XFunctionality::before{content:\"\" !important}" +
+-          ".codbi-functionality-icon svg{display:block;" +
+-          "filter:drop-shadow(0 0 1.5px rgba(56,189,248,0.85)) " +
+-          "drop-shadow(0 0 3px rgba(37,99,235,0.45))}"
+-
+-  /** [ICON_SVG] as a self-contained data URI (UTF-8, percent-encoded). */
+-  private fun iconDataUri(): String =
+-      "data:image/svg+xml;charset=utf-8," +
+-          URLEncoder.encode(ICON_SVG, StandardCharsets.UTF_8).replace("+", "%20")
+-
+-  /**
+-   * A gagawa node whose [write] emits [markup] verbatim. Used to embed the icon's SVG inline so the
+-   * designer canvas shows it without depending on any external stylesheet or data-URI background.
+-   */
+-  private class RawMarkup(private val markup: String) : Node("span") {
+-    override fun write(): String = markup
+-  }
+-
+-  private companion object {
+-    /**
+-     * The Functionality widget icon: the CodBi logo's technical brackets flanking a stylized `F`
+-     * (instead of the `CB` monogram), carrying the same technical ornaments (double-rail strokes,
+-     * stealth chevron notches) as the rest of the CodBi icon set.
+-     */
+-    const val ICON_SVG =
+-        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' width='28' height='28'>" +
+-            // CodBi logo brackets (same as the Mirror icon).
+-            "<g fill='none' stroke='#ff8c00' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'>" +
+-            "<path d='M11 9 L4 9 L4 39 L11 39'/><path d='M37 9 L44 9 L44 39 L37 39'/></g>" +
+-            // Soft, out-of-focus glow behind the glyph.
+-            "<path d='M19 12 H34' fill='none' stroke='#38bdf8' stroke-opacity='0.45' stroke-width='6' " +
+-            "stroke-linecap='round'/>" +
+-            // The stylized `F` — a two-rail stem plus two arms, echoing the Mirror icon's rails.
+-            "<g fill='none' stroke='#2563eb' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'>" +
+-            "<path d='M20 12 V36'/><path d='M22.5 12 V36'/>" +
+-            "<path d='M20 12 H34'/><path d='M20 14.5 H32'/>" +
+-            "<path d='M20 23 H30'/><path d='M20 25.5 H29'/></g>" +
+-            // Crisp, technical stealth chevron notches on the arm ends (the CodBi "ornament").
+-            "<g fill='none' stroke='#0f172a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" +
+-            "<path d='M32 10.4 L34 12 L32 13.6'/><path d='M30 12.4 L32 14 L30 15.6'/>" +
+-            "<path d='M28 21.4 L30 23 L28 24.6'/><path d='M27 23.4 L29 25 L27 26.6'/>" +
+-            "<path d='M18.4 34 L20 36 L21.6 34'/></g></svg>"
+-  }
+-
+-  /** Human-readable label shown for this widget in the designer's element list. */
+-  override fun getLabel(locale: Locale): String =
+-      localize(EMessageKey.DESIGNER_WIDGET_FUNCTIONALITY_LABEL, locale)
+-}
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorFormAccess.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorFormAccess.kt
+index 109383fd..b14fdc0e 100644
+--- a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorFormAccess.kt
++++ b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorFormAccess.kt
+@@ -441,7 +441,7 @@ object MirrorFormAccess {
+   /**
+    * The CSS classes FORMCYCLE puts on the form's root `<form>` element (`xm-form modern
+    * responsive`) for an already-parsed [form]. Shared by the Mirror widget's element preview and
+-   * the Functionality widget's whole-form preview.
++   * the per-element whole-form preview.
+    *
+    * IMPORTANT: NEVER use IXForm.isUseModernTheme()/XForm.isUseModernTheme() — that method is a
+    * legacy stub whose body is literally `return false` (both the interface default and XForm's
+@@ -522,9 +522,9 @@ object MirrorFormAccess {
+ 
+   /**
+    * Renders a single element (and its children) of the CURRENT form from an already-parsed form
+-   * JSON — used by the Functionality widget's preview so the contained element renders exactly like
+-   * the frontend (the same server-side designer-preview path the Mirror's hover preview uses),
+-   * without requiring the form to be persisted under a project key first.
++   * JSON — used by the per-element preview so the element renders exactly like the frontend (the
++   * same server-side designer-preview path the Mirror's hover preview uses), without requiring the
++   * form to be persisted under a project key first.
+    *
+    * @return the rendered node, or `null` when the element cannot be resolved/rendered.
+    */
+@@ -572,9 +572,9 @@ object MirrorFormAccess {
+    * Renders the **entire** current form — every ROOT element plus all its descendants — from an
+    * already-parsed form JSON, returning the concatenated inner `<form>` markup.
+    *
+-   * This is the backend half of the Functionality widget's **whole-form preview**: the DOM is built
+-   * here exactly like the Mirror's element preview (item.render + [appendDescendants]), then loaded
+-   * into a hidden, same-origin iframe where the FORMCYCLE + CodBi runtime scripts initialize every
++   * This is the backend half of the per-element **whole-form preview**: the DOM is built here
++   * exactly like the Mirror's element preview (item.render + [appendDescendants]), then loaded into
++   * a hidden, same-origin iframe where the FORMCYCLE + CodBi runtime scripts initialize every
+    * element/functionality like on a published form — giving full form-level fidelity (navigator,
+    * conditional visibility, per-element functionalities) instead of patching a single element.
+    *
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorServletAction.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorServletAction.kt
+index 136ba3a7..ec64559b 100644
+--- a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorServletAction.kt
++++ b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/logic/mirror/MirrorServletAction.kt
+@@ -107,9 +107,8 @@ class MirrorServletAction : IPluginServletAction {
+    */
+   /**
+    * Lists the FORMCYCLE form-element TYPES available on this installation: FORMCYCLE's core widgets
+-   * plus every plugin-provided widget detected via [InstalledFormcycleElements]. Used by the
+-   * Functionality widget's configurator so the contained element can be one of ANY installed widget
+-   * type — not just the hard-coded core list. The Functionality widget itself is excluded.
++   * plus every plugin-provided widget detected via [InstalledFormcycleElements]. Used so a
++   * contained element can be one of ANY installed widget type — not just the hard-coded core list.
+    */
+   private fun widgetsJson(params: IPluginServletActionParams): String {
+     val types = LinkedHashSet<String>()
+@@ -119,7 +118,6 @@ class MirrorServletAction : IPluginServletAction {
+     runCatching { types.addAll(InstalledFormcycleElements.snapshotFor(params).widgets) }
+     // The CodBi Mirror is a real, droppable widget and a valid contained element.
+     types.add("XMirror")
+-    types.remove("XFunctionality")
+     val array = JSONArray()
+     types.sorted().forEach { array.add(it) }
+     logger.info("[MirrorServletAction] action='widgets' -> {} type(s)", array.size)
+@@ -128,9 +126,9 @@ class MirrorServletAction : IPluginServletAction {
+ 
+   /**
+    * Renders a single element of the CURRENT form from the posted form JSON (`json` request param)
+-   * plus the element reference (`element`). Used by the Functionality widget's preview to show the
+-   * contained element exactly like the frontend (same server-side designer-preview path as the
+-   * Mirror's hover preview).
++   * plus the element reference (`element`). Used by the per-element preview to show the element
++   * exactly like the frontend (same server-side designer-preview path as the Mirror's hover
++   * preview).
+    */
+   private fun renderCurrentHtml(params: IPluginServletActionParams): String {
+     val rawJson = params.requestParameters["json"]?.firstOrNull() ?: return ""
+@@ -152,10 +150,10 @@ class MirrorServletAction : IPluginServletAction {
+ 
+   /**
+    * Returns a COMPLETE, standalone HTML document for the CURRENT form (posted as `json`), used by
+-   * the Functionality widget's **whole-form preview**: the document is loaded into a hidden,
+-   * same-origin iframe so the FORMCYCLE + CodBi runtime scripts initialize a REAL form instance —
+-   * full form-level fidelity (navigator, conditional visibility, per-element functionalities)
+-   * instead of patching a single element client-side.
++   * the **per-element whole-form preview**: the document is loaded into a hidden, same-origin
++   * iframe so the FORMCYCLE + CodBi runtime scripts initialize a REAL form instance — full
++   * form-level fidelity (navigator, conditional visibility, per-element functionalities) instead of
++   * patching a single element client-side.
+    *
+    * The document combines the server-rendered whole-form body (see
+    * [MirrorFormAccess.renderWholeFormBody]) with the platform theme CSS, the form's user CSS, the
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementCataloguePlugin.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementCataloguePlugin.kt
+index 62720a21..fa4bd3cb 100644
+--- a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementCataloguePlugin.kt
++++ b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementCataloguePlugin.kt
+@@ -3,10 +3,7 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
+ import com.alibaba.fastjson.JSONArray
+ import com.alibaba.fastjson.JSONObject
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+-import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.functionality.XFunctionality
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.XMirror
+-import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.FUNCTIONALITY_PROPERTY_ELEMENT
+-import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.FUNCTIONALITY_PROPERTY_FUNCS
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.MIRROR_PROPERTY_ELEMENT
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.MIRROR_PROPERTY_FORM
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_ELEMENT_CATALOGUE_ID
+@@ -76,18 +73,6 @@ class CodbiFormElementCataloguePlugin : IPluginFormElementCatalogue {
+                       .fluentPut("name", "mirFormElement")
+                       .fluentPut(MIRROR_PROPERTY_FORM, "")
+                       .fluentPut(MIRROR_PROPERTY_ELEMENT, "")))
+-      add(
+-          JSONObject()
+-              .fluentPut("className", XFunctionality::class.java.simpleName)
+-              // Unique id (e.g. `xi-fnc-1`) from the widget prefix; `use_name_idx` also uniquifies
+-              // the NAME so several Functionality widgets never share the same child-name prefix.
+-              .fluentPut("use_name_idx", true)
+-              .fluentPut(
+-                  "properties",
+-                  JSONObject()
+-                      .fluentPut("name", "fncFormElement")
+-                      .fluentPut(FUNCTIONALITY_PROPERTY_FUNCS, "")
+-                      .fluentPut(FUNCTIONALITY_PROPERTY_ELEMENT, "")))
+     }
+   }
+ }
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementPropertiesExtensionPlugin.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementPropertiesExtensionPlugin.kt
+new file mode 100644
+index 00000000..286d2a8d
+--- /dev/null
++++ b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementPropertiesExtensionPlugin.kt
+@@ -0,0 +1,51 @@
++package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
++
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_ELEMENT_PROPERTY_FUNCS
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_ELEMENT_PROPERTY_FUNCS_NAME
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_ELEMENT_PROPERTIES_EXTENSION_ID
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.EMessageKey.PLUGIN_FORM_ELEMENT_PROPERTIES_EXTENSION_DESC
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.EMessageKey.PLUGIN_FORM_ELEMENT_PROPERTIES_EXTENSION_NAME
++import de.xima.fc.form.common.models.XItemPropertyDesc
++import de.xima.fc.interfaces.plugin.param.form.IPluginFormElementPropertiesExtensionParams
++import de.xima.fc.interfaces.plugin.retval.form.IPluginFormElementPropertiesExtensionRetVal
++import de.xima.fc.plugin.interfaces.IFCRemoteSyncPlugin
++import de.xima.fc.plugin.interfaces.form.IPluginFormElementPropertiesExtension
++import java.util.*
++
++/**
++ * Plugin that makes additional form element properties known to the formcycle application.
++ *
++ * It exposes a CodBi configuration property on EVERY form element in the designer. The designer
++ * renders a "CodBi" category in the element properties panel (right side) where the user can pick
++ * functionalities and parameters that are written directly onto that element via `data-cb-func` /
++ * `data-cb-*` attributes.
++ *
++ * @since 1.0.0
++ */
++class CodbiFormElementPropertiesExtensionPlugin :
++    IPluginFormElementPropertiesExtension, IFCRemoteSyncPlugin {
++  override fun getName(): String {
++    // We use a fixed string, not the name of this class via reflection.
++    // The class might be refactored, but the name must stay the same.
++    return PLUGIN_FORM_ELEMENT_PROPERTIES_EXTENSION_ID
++  }
++
++  override fun getDisplayName(locale: Locale?): String {
++    return localize(PLUGIN_FORM_ELEMENT_PROPERTIES_EXTENSION_NAME, locale ?: Locale.ENGLISH)
++  }
++
++  override fun getDescription(locale: Locale?): String {
++    return localize(PLUGIN_FORM_ELEMENT_PROPERTIES_EXTENSION_DESC, locale ?: Locale.ENGLISH)
++  }
++
++  override fun extendExistingElement(
++      params: IPluginFormElementPropertiesExtensionParams?
++  ): IPluginFormElementPropertiesExtensionRetVal {
++    return IPluginFormElementPropertiesExtensionRetVal {
++      listOf(
++          XItemPropertyDesc(DESIGNER_ELEMENT_PROPERTY_FUNCS, ""),
++          XItemPropertyDesc(DESIGNER_ELEMENT_PROPERTY_FUNCS_NAME, ""))
++    }
++  }
++}
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementWidgetPlugin.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementWidgetPlugin.kt
+index 540bd2af..25ef0619 100644
+--- a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementWidgetPlugin.kt
++++ b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormElementWidgetPlugin.kt
+@@ -1,7 +1,6 @@
+ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
+ 
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+-import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.functionality.XFunctionality
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.XMirror
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_ELEMENT_WIDGET_ID
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.EMessageKey.PLUGIN_FORM_ELEMENT_WIDGET_DESC
+@@ -13,9 +12,10 @@ import java.util.Locale
+ /**
+  * Plugin that registers the CodBi custom widgets with FORMCYCLE.
+  *
+- * Contributes the CodBi custom widgets: the [XMirror] widget (mirrors a form element of another
+- * form) and the [XFunctionality] widget (wraps one form element and applies CodBi functionalities
+- * to it). Add further CodBi widgets to [getWidgets] as they are implemented.
++ * Contributes the [XMirror] widget (mirrors a form element of another form). CodBi functionalities
++ * are applied directly on any form element via the per-element "CodBi" configuration panel — there
++ * is no dedicated Functionality widget anymore. Add further CodBi widgets to [getWidgets] as they
++ * are implemented.
+  *
+  * @since 1.0.0
+  */
+@@ -37,5 +37,5 @@ class CodbiFormElementWidgetPlugin : IPluginFormElementWidget {
+ 
+   /** The widget classes contributed by this plugin. */
+   override fun getWidgets(locale: Locale?): List<Class<out IXItemWidget>> =
+-      listOf(XMirror::class.java, XFunctionality::class.java)
++      listOf(XMirror::class.java)
+ }
+diff --git a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormPropertiesExtensionPlugin.kt b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormPropertiesExtensionPlugin.kt
+index 4d59ba60..6b67897b 100644
+--- a/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormPropertiesExtensionPlugin.kt
++++ b/src/main/kotlin/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/plugin/CodbiFormPropertiesExtensionPlugin.kt
+@@ -9,6 +9,8 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS_DEFAULT
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_LABELS
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_LABELS_DEFAULT
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_PREVIEW_ELEMENTS
++import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_PREVIEW_ELEMENTS_DEFAULT
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_STANDARDS
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_STANDARDS_DEFAULT
+ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.PLUGIN_FORM_PROPERTIES_EXTENSION_ID
+@@ -53,6 +55,8 @@ class CodbiFormPropertiesExtensionPlugin : IPluginFormPropertiesExtension, IFCRe
+           XItemPropertyDesc(
+               DESIGNER_PROPERTY_MARK_ELEMENTS, DESIGNER_PROPERTY_MARK_ELEMENTS_DEFAULT),
+           XItemPropertyDesc(DESIGNER_PROPERTY_MARK_LABELS, DESIGNER_PROPERTY_MARK_LABELS_DEFAULT),
++          XItemPropertyDesc(
++              DESIGNER_PROPERTY_PREVIEW_ELEMENTS, DESIGNER_PROPERTY_PREVIEW_ELEMENTS_DEFAULT),
+           XItemPropertyDesc(DESIGNER_PROPERTY_STANDARDS, DESIGNER_PROPERTY_STANDARDS_DEFAULT),
+           XItemPropertyDesc(
+               DESIGNER_PROPERTY_CONFIG_TEMPLATE, DESIGNER_PROPERTY_CONFIG_TEMPLATE_DEFAULT),
+diff --git a/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/constants.properties b/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/constants.properties
+index e1e246b5..e7e79ec4 100644
+--- a/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/constants.properties
++++ b/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/constants.properties
+@@ -2,6 +2,7 @@ plugin.key = f140090d-d471-4650-8fef-8067e1e1dcdd
+ 
+ plugin.form_designer_resource.id    = com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.CodbiFormDesignerResource
+ plugin.form_properties_extension.id = com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.CodbiFormPropertiesExtension
++plugin.form_element_properties_extension.id = com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.CodbiFormElementPropertiesExtension
+ plugin.form_render_callback.id      = com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.CodbiFormRenderCallback
+ plugin.form_resources.id            = com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.CodbiFormResources
+ 
+@@ -36,6 +37,18 @@ designer.property.mark_elements.default     = 0
+ # The switch sits right next to the "mark elements" switch.
+ designer.property.mark_labels               = codbi-prop-mark-labels
+ designer.property.mark_labels.default       = 0
++# Typeahead/assistant "Preview mode": when enabled, a preview switch appears on every form
++# element in the design canvas so each element's CodBi functionalities can be previewed in
++# isolation. Internally this toggles the designer's "mark / preview" pipeline for all elements.
++designer.property.preview_elements          = codbi-prop-preview-elements
++designer.property.preview_elements.default  = 0
++# Per-element CodBi configuration (exposed on EVERY form element via the element properties
++# extension panel "CodBi" category, not just on the Functionality widget):
++#  - The comma-separated list of CodBi functionality ids applied directly to the element
++#    (rendered as data-cb-func on the form element).
++#  - A cached display name of the chosen functionalities (designer display only).
++designer.element.property.funcs             = codbi-prop-element-funcs
++designer.element.property.funcs_name        = codbi-prop-element-funcs-name
+ 
+ apiDoc.dialog.input.label.prefix = codbi-prop-apiDoc-dialog-input-label-prefix
+ 
+diff --git a/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_de.properties b/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_de.properties
+index 1632c01d..0a4981fe 100644
+--- a/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_de.properties
++++ b/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_de.properties
+@@ -2,6 +2,9 @@
+ plugin.form_designer_resource.name = Formular-Designer-Ressource
+ plugin.form_designer_resource.desc = Stellt Oberfläche zum Bearbeiten der zusätzliche Eigenschaften für die Code-Bibliothek im Formular-Tab des Formular-Designers bereit.
+ 
++plugin.form_element_properties_extension.name = Element-Eigenschaften-Erweiterung
++plugin.form_element_properties_extension.desc = Macht eine CodBi-Konfigurationseigenschaft auf jedem Formularelement bekannt.
++
+ plugin.form_properties_extension.name = Formular-Eigenschaften-Erweiterung
+ plugin.form_properties_extension.desc = Macht neue Formulareigenschaften zur Konfiguration der Code-Bibliothek bekannt.
+ 
+@@ -24,6 +27,9 @@ designer.property.config_template.option.default    = Standard
+ designer.property.config_template.option.xtensible  = XTensible
+ designer.property.mark_elements                     = Marker
+ designer.property.mark_labels                       = Referenz immer anzeigen
++designer.property.preview_elements                  = Vorschau
++# CodBi-Konfiguration pro Element (die Kategorie "CodBi" im Element-Eigenschaftenbereich).
++designer.element.property.funcs.label               = Funktionalit\u00E4ten
+ designer.marker.detail                              = Detailiert
+ designer.marker.table.parameter                     = Parameter
+ designer.marker.table.value                         = Wert
+diff --git a/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_en.properties b/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_en.properties
+index c1ee622b..578bc1df 100644
+--- a/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_en.properties
++++ b/src/main/resources/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/i18n_en.properties
+@@ -2,6 +2,9 @@
+ plugin.form_designer_resource.name = Form designer resource
+ plugin.form_designer_resource.desc = Provides a UI for editing the additional properties of the code library in the form tab of the form designer.
+ 
++plugin.form_element_properties_extension.desc = Registers a CodBi configuration property on every form element.
++plugin.form_element_properties_extension.name = Element properties extension
++
+ plugin.form_properties_extension.desc = Registers new form properties for configuring the code library.
+ plugin.form_properties_extension.name = Form properties extension
+ 
+@@ -24,6 +27,9 @@ designer.property.config_template.option.default    = Default
+ designer.property.config_template.option.xtensible  = XTensible
+ designer.property.mark_elements                     = Marker
+ designer.property.mark_labels                       = Always show the reference
++designer.property.preview_elements                  = Preview
++# Per-element CodBi configuration (the "CodBi" category in the element properties panel).
++designer.element.property.funcs.label                = Functionalities
+ designer.marker.detail                              = Detailed
+ designer.marker.table.parameter                     = Parameter
+ designer.marker.table.value                         = Value
+diff --git a/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.html b/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.html
+index 666c8c34..6f527cdc 100644
+--- a/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.html
++++ b/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.html
+@@ -271,11 +271,14 @@
+ 
+                                 <p-accordion-content>
+                                     <div>
+-                                        <label for = "CodBi_LocalAPIDoc_RightPanel_FormElements">Allowed FORMCYCLE widget class names (comma separated, empty = any)</label>
+-                                        <input  id          = "CodBi_LocalAPIDoc_RightPanel_FormElements"
+-                                                type        = "text"
+-                                                [(ngModel)] = "currentlySelectedFunctionalityData.formElements"
+-                                                placeholder = "XFieldSet, XContainer, XContainerInvisible"></div></p-accordion-content></p-accordion-panel>
++                                        <label for = "CodBi_LocalAPIDoc_RightPanel_FormElements">Allowed FORMCYCLE widget classes (multi-select, empty = any)</label>
++                                        <select id            = "CodBi_LocalAPIDoc_RightPanel_FormElements"
++                                                class        = "CodBi_FormElements"
++                                                multiple
++                                                [ngModel]    = "selectedFormElementTypes"
++                                                (ngModelChange) = "onFormElementTypesChange( $event )">
++                                            <option *ngFor = "let type of formElementTypeOptions" [value] = "type">{{ type }}</option>
++                                        </select></div></p-accordion-content></p-accordion-panel>
+ 
+                             <p-accordion-panel value = "Notes">
+                                 <p-accordion-header>{{"RP.Accordion.Captions.Remarks" | transloco }}</p-accordion-header>
+diff --git a/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.ts b/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.ts
+index d689fdac..87251d2e 100644
+--- a/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.ts
++++ b/src/main/web/packages/designer/Angular/Components/codbi-apidoc/projects/manager/src/app/manager/manager.ts
+@@ -3216,6 +3216,57 @@ export class Manager implements AfterViewInit {
+     this.synchronized = false;
+   }
+   // #endregion Notes
++  // #region Form element types
++  /**
++   * The selectable FORMCYCLE **widget class** names a {@link Manager.TreeNodeData functionality} may be
++   * applied to. Mirrors the server-side core-widget list (`InstalledFormcycleElements.CORE_WIDGETS`,
++   * excluding the `XFunctionality` widget itself). */
++  protected formElementTypeOptions: string[] = [
++    "XTextField",
++    "XTextArea",
++    "XUpload",
++    "XSelect",
++    "XCheckbox",
++    "XButtonList",
++    "XSpan",
++    "XImage",
++    "XFieldSet",
++    "XContainer",
++    "XContainerInvisible",
++    "XLine",
++    "XSpacer",
++    "XPage",
++    "XHeader",
++    "XFooter",
++  ];
++  /**
++   * The {@link string[] } of widget class names currently assigned to the selected functionality
++   * (derived from the `formElements` CSV string, empty = any). */
++  protected get selectedFormElementTypes(): string[] {
++    const raw = this.currentlySelectedFunctionalityData?.formElements;
++    if (typeof raw !== "string" || raw.trim() === "") {
++      return [];
++    }
++    return raw
++      .split(/[,\s]+/)
++      .map((entry) => entry.trim())
++      .filter((entry) => entry.length > 0);
++  }
++  /**
++   * Persists the chosen widget classes as a CSV string on
++   * {@link currentFunctionalityData.formElements}, so the existing
++   * export/import path (`String(...).split(/[,\s]+/)`) keeps working. Empty = any element.
++   *
++   * @param selected The widget class names selected in the dropdown. */
++  protected onFormElementTypesChange(selected: string[]) {
++    if (this.currentlySelectedFunctionalityData === undefined) {
++      return;
++    }
++    this.currentlySelectedFunctionalityData.formElements =
++      Array.isArray(selected) && selected.length > 0 ? selected.join(", ") : undefined;
++    this.synchronized = false;
++  }
++  // #endregion Form element types
+   // #region Description
+   /** Stores an {@link ElementRef } to the description {@link TinyMCE } fpr functionalities. */
+   @ViewChild("CodBi_LocalAPIDoc_Functionalities_Description")
+diff --git a/src/main/web/packages/designer/__mocks__/@de-xima/fc-form-designer.ts b/src/main/web/packages/designer/__mocks__/@de-xima/fc-form-designer.ts
+index 11b1c094..2222aae5 100644
+--- a/src/main/web/packages/designer/__mocks__/@de-xima/fc-form-designer.ts
++++ b/src/main/web/packages/designer/__mocks__/@de-xima/fc-form-designer.ts
+@@ -27,6 +27,18 @@ export const registerCustomFormProperty: Module["registerCustomFormProperty"] =
+ export const registerCustomFormCategory: Module["registerCustomFormCategory"] = (category, location) =>
+   TestState.customFormCategories.push([category, location]);
+ 
++export const registerCustomProperty: Module["registerCustomProperty"] = (propertyDescriptor, location) =>
++  TestState.customProperties.push([propertyDescriptor, location]);
++
++export const registerCustomCategory: Module["registerCustomCategory"] = (category, location) =>
++  TestState.customCategories.push([category, location]);
++
++export const registerLocalizableProperty: Module["registerLocalizableProperty"] = (propertyName) =>
++  TestState.localizableProperties.push([propertyName]);
++
++export const registerCustomEditor: Module["registerCustomEditor"] = (name, editor) =>
++  TestState.customEditors.push([String(name), editor]);
++
+ export const registerCustomTranslations: Module["registerCustomTranslations"] = (translations) =>
+   TestState.customTranslations.push([translations]);
+ 
+diff --git a/src/main/web/packages/designer/__tests__/register-custom-form-properties.spec.ts b/src/main/web/packages/designer/__tests__/register-custom-form-properties.spec.ts
+index 80894ae9..638c7a28 100644
+--- a/src/main/web/packages/designer/__tests__/register-custom-form-properties.spec.ts
++++ b/src/main/web/packages/designer/__tests__/register-custom-form-properties.spec.ts
+@@ -13,7 +13,7 @@ describe("registerCustomFormProperties", () => {
+     TestState.customFormProperties = [];
+     TestState.language = "en";
+     registerCustomFormProperties();
+-    expect(TestState.customFormProperties).toHaveLength(4);
++    expect(TestState.customFormProperties).toHaveLength(5);
+ 
+     expect(TestState.customFormProperties[0]?.[0].editor).toBe("CheckboxEditor");
+     expect(TestState.customFormProperties[0]?.[0].cat).toBe("codbi-cat-main");
+@@ -28,16 +28,24 @@ describe("registerCustomFormProperties", () => {
+     expect(TestState.customFormProperties[1]?.[0].property).toBe("codbi-prop-mark-elements");
+     expect(TestState.customFormProperties[1]?.[0].label).toBe("Marker");
+ 
+-    expect(TestState.customFormProperties[2]?.[0].editor).toBe("SelectEditor");
++    // "Preview mode": a preview switch appears on every element carrying `data-cb-func`.
++    expect(TestState.customFormProperties[2]?.[0].editor).toBe(
++      "com.github.xima_formcycle_entwicklerkreis.fc.plugin:fc-plugin-codbi:CodbiSwitchEditor",
++    );
+     expect(TestState.customFormProperties[2]?.[0].cat).toBe("codbi-cat-main");
+-    expect(TestState.customFormProperties[2]?.[0].property).toBe("codbi-prop-config-template");
+-    expect(TestState.customFormProperties[2]?.[0].label).toBe("Config template");
++    expect(TestState.customFormProperties[2]?.[0].property).toBe("codbi-prop-preview-elements");
++    expect(TestState.customFormProperties[2]?.[0].label).toBe("Preview");
+ 
+-    expect(TestState.customFormProperties[3]?.[0].editor).toBe(
++    expect(TestState.customFormProperties[3]?.[0].editor).toBe("SelectEditor");
++    expect(TestState.customFormProperties[3]?.[0].cat).toBe("codbi-cat-main");
++    expect(TestState.customFormProperties[3]?.[0].property).toBe("codbi-prop-config-template");
++    expect(TestState.customFormProperties[3]?.[0].label).toBe("Config template");
++
++    expect(TestState.customFormProperties[4]?.[0].editor).toBe(
+       "com.github.xima_formcycle_entwicklerkreis.fc.plugin:fc-plugin-codbi:MultiSelect",
+     );
+-    expect(TestState.customFormProperties[3]?.[0].cat).toBe("codbi-cat-main");
+-    expect(TestState.customFormProperties[3]?.[0].property).toBe("codbi-prop-standards");
+-    expect(TestState.customFormProperties[3]?.[0].label).toBe("Standard Configurations");
++    expect(TestState.customFormProperties[4]?.[0].cat).toBe("codbi-cat-main");
++    expect(TestState.customFormProperties[4]?.[0].property).toBe("codbi-prop-standards");
++    expect(TestState.customFormProperties[4]?.[0].label).toBe("Standard Configurations");
+   });
+ });
+diff --git a/src/main/web/packages/designer/__tests__/register-element-functionality-properties.spec.ts b/src/main/web/packages/designer/__tests__/register-element-functionality-properties.spec.ts
+new file mode 100644
+index 00000000..e823def0
+--- /dev/null
++++ b/src/main/web/packages/designer/__tests__/register-element-functionality-properties.spec.ts
+@@ -0,0 +1,42 @@
++// Tests for ElementFunctionalityConfigEditor.ts's registerElementFunctionalityProperties.
++
++import { afterEach, describe, expect, it } from "@jest/globals";
++
++import {
++  ELEMENT_FUNCTIONALITY_CATEGORY_ID,
++  ELEMENT_FUNCS_NAME_PROPERTY,
++  ELEMENT_FUNCS_PROPERTY,
++  ElementFunctionalityConfigType,
++  registerElementFunctionalityProperties,
++} from "../src/js/ElementFunctionalityConfigEditor.js";
++
++import { resetTestState, TestState } from "./test-state.js";
++
++afterEach(() => resetTestState());
++
++describe("registerElementFunctionalityProperties", () => {
++  it("registers the per-element CodBi category, editor and funcs property", () => {
++    TestState.language = "en";
++    registerElementFunctionalityProperties();
++
++    // The existing "CodBi" category is (re)declared so the property lands in that panel.
++    expect(TestState.customCategories).toHaveLength(1);
++    expect(TestState.customCategories[0]?.[0].id).toBe(ELEMENT_FUNCTIONALITY_CATEGORY_ID);
++    expect(TestState.customCategories[0]?.[0].label).toBe("CodBi");
++
++    // The funcs + funcs_name element properties are marked localizable.
++    expect(TestState.localizableProperties).toEqual([[ELEMENT_FUNCS_PROPERTY], [ELEMENT_FUNCS_NAME_PROPERTY]]);
++
++    // The composite configurator editor is registered under its stable type id.
++    expect(TestState.customEditors).toHaveLength(1);
++    expect(TestState.customEditors[0]?.[0]).toBe(ElementFunctionalityConfigType);
++
++    // The property maps the funcs property to the editor, grouped in the CodBi category.
++    expect(TestState.customProperties).toHaveLength(1);
++    const [desc] = TestState.customProperties[0] ?? [];
++    expect(desc?.editor).toBe(ElementFunctionalityConfigType);
++    expect(desc?.cat).toBe(ELEMENT_FUNCTIONALITY_CATEGORY_ID);
++    expect(desc?.property).toBe(ELEMENT_FUNCS_PROPERTY);
++    expect(desc?.label).toBe("Functionalities");
++  });
++});
+diff --git a/src/main/web/packages/designer/__tests__/test-state.ts b/src/main/web/packages/designer/__tests__/test-state.ts
+index 66c7480d..5e5c1aaa 100644
+--- a/src/main/web/packages/designer/__tests__/test-state.ts
++++ b/src/main/web/packages/designer/__tests__/test-state.ts
+@@ -7,6 +7,18 @@ export interface TestState {
+ 
+   customTranslations: Parameters<Module["registerCustomTranslations"]>[];
+ 
++  /** Captures the element-level `registerCustomProperty` calls. */
++  customProperties: Parameters<Module["registerCustomProperty"]>[];
++
++  /** Captures the element-level `registerCustomCategory` calls. */
++  customCategories: Parameters<Module["registerCustomCategory"]>[];
++
++  /** Captures the `registerLocalizableProperty` calls. */
++  localizableProperties: Parameters<Module["registerLocalizableProperty"]>[];
++
++  /** Captures the `registerCustomEditor` calls (loosely typed due to the generic editor). */
++  customEditors: Array<[name: string, editor: unknown]>;
++
+   language: string;
+ }
+ 
+@@ -17,6 +29,10 @@ export function createDefaultTestState(): TestState {
+     customFormCategories: [],
+     customFormProperties: [],
+     customTranslations: [],
++    customProperties: [],
++    customCategories: [],
++    localizableProperties: [],
++    customEditors: [],
+     language: "en",
+   };
+ }
+diff --git a/src/main/web/packages/designer/src/index.ts b/src/main/web/packages/designer/src/index.ts
+index 1fe1a372..70394449 100644
+--- a/src/main/web/packages/designer/src/index.ts
++++ b/src/main/web/packages/designer/src/index.ts
+@@ -6,12 +6,14 @@ import { registerCustomFormCategories } from "./js/register-custom-form-categori
+ import { registerCustomFormProperties } from "./js/register-custom-form-properties.js";
+ import { registerCustomMirrorProperties } from "./js/register-custom-mirror-properties.js";
+ import { registerCustomFunctionalityProperties } from "./js/FunctionalityConfigEditor.js";
++import { registerElementFunctionalityProperties } from "./js/ElementFunctionalityConfigEditor.js";
+ 
+ registerButtonActionTranslations();
+ registerCustomFormCategories();
+ registerCustomFormProperties();
+ registerCustomMirrorProperties();
+ registerCustomFunctionalityProperties();
++registerElementFunctionalityProperties();
+ registerCustomElements();
+ // Paints the CodBi overlays (Mirror badges) when the "mark CodBi elements" mode is on (ALT+V).
+ enableCodbiElementMarkers();
+diff --git a/src/main/web/packages/designer/src/js/CodbiElementMarkers.ts b/src/main/web/packages/designer/src/js/CodbiElementMarkers.ts
+index de865ffa..2a8398c4 100644
+--- a/src/main/web/packages/designer/src/js/CodbiElementMarkers.ts
++++ b/src/main/web/packages/designer/src/js/CodbiElementMarkers.ts
+@@ -64,19 +64,24 @@ const MIRROR_ELEMENT_NAME_PROPERTY = String(Constants["mirror.property.element_n
+ /** The widget class name of the CodBi Mirror (see `XMirror`). */
+ const MIRROR_CLASS_NAME = "XMirror";
+ 
+-/** The widget class name of the CodBi Functionality widget (see `XFunctionality`). */
+-const FUNCTIONALITY_CLASS_NAME = "XFunctionality";
+-
+-/** Item property holding the Functionality widget's “preview with functionalities applied” toggle. */
+-const FUNC_PREVIEW_PROPERTY = String(Constants["functionality.property.preview"]);
++/**
++ * Form property holding the designer "Preview mode" (`designer.property.preview_elements`). When ON,
++ * a preview switch appears on every form element carrying `data-cb-func` so each element's CodBi
++ * functionalities can be previewed in isolation (see `ensureElementPreviewSwitch`).
++ */
++const PREVIEW_ELEMENTS_PROPERTY = String(Constants["designer.property.preview_elements"]);
+ 
+-/** Marker property stored on the element the Functionality widget contains (see FunctionalityChildItems). */
+-const FUNC_CHILD_PROPERTY = "codbi_func_child";
++/**
++ * Attribute written onto a form element (via `setItemAttributeValue`) holding the per-element
++ * "preview this element" toggle (`"1"`/`"0"`). Only the designer preview reads it; the published form
++ * and the CodBi runtime ignore it.
++ */
++const ELEMENT_PREVIEW_ATTRIBUTE = "data-cb-preview";
+ 
+-/** CSS class toggled on the Functionality widget while its frontend preview is on. */
+-const FUNC_PREVIEW_CLASS = "codbi-func-preview";
++/** CSS class toggled on a general element while its preview is on. */
++const ELEM_PREVIEW_CLASS = "codbi-elem-preview";
+ 
+-/** Live preview-switch widgets keyed by the Functionality widget's item id. */
++/** Live preview-switch widgets keyed by the element's item id. */
+ const previewSwitches = new Map<string, HTMLElement>();
+ 
+ /** Signature of the attributes last applied to a preview wrapper, so the runtime isn't re-run. */
+@@ -157,7 +162,7 @@ const BADGE_CSS = `
+ .codbi-func-item__params--max .codbi-func-table{width:100%}
+ .codbi-func-item__params--max .codbi-func-value{width:100%}
+ .codbi-func-item__params--max .codbi-func-input{flex:1 1 auto;width:auto;min-width:0}
+-.codbi-func-preview-switch{position:absolute;top:4px;left:4px;z-index:30;display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;background:rgba(255,255,255,.94);border:1px solid darkorange;border-radius:999px;box-shadow:0 1px 3px rgba(15,23,42,.28);padding:3px 7px;cursor:pointer;pointer-events:auto;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:11px;line-height:1;color:#374151;user-select:none}
++.codbi-func-preview-switch{position:absolute;top:4px;right:4px;z-index:30;display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;background:rgba(255,255,255,.94);border:1px solid darkorange;border-radius:999px;box-shadow:0 1px 3px rgba(15,23,42,.28);padding:3px 7px;cursor:pointer;pointer-events:auto;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:11px;line-height:1;color:#374151;user-select:none}
+ .codbi-func-preview-switch__icon{display:inline-flex;align-items:center;justify-content:center;color:currentColor}
+ .codbi-func-preview-switch__input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
+ .codbi-func-preview-switch__track{position:relative;flex:0 0 auto;width:26px;height:14px;border-radius:999px;background:#cbd5e1;transition:background .15s}
+@@ -165,12 +170,12 @@ const BADGE_CSS = `
+ .codbi-func-preview-switch--on{border-color:#f97316}
+ .codbi-func-preview-switch--on .codbi-func-preview-switch__track{background:#ff8c00}
+ .codbi-func-preview-switch--on .codbi-func-preview-switch__knob{transform:translateX(12px)}
+-.codbi-func-preview{outline:2px dashed rgba(255,140,0,.55);outline-offset:2px}
+-.codbi-functionality.codbi-func-preview--rendered > *:not(.codbi-func-preview-frame):not(.codbi-func-preview-switch){display:none !important}
+-/* Keep the embedded preview interactive: the designer canvas puts an item overlay/selection layer over
+-   the item, so the iframe must opt back in to pointer events and sit ABOVE that layer. */
+-.codbi-functionality.codbi-func-preview--rendered{pointer-events:auto !important}
+ .codbi-func-preview-frame{display:block;width:100%;box-sizing:border-box;border:0;background:#fff;overflow:hidden;pointer-events:auto !important;position:relative;z-index:8}
++/* Per-element "Preview mode" (the form-level preview switch). The wrapper is the element's own canvas
++   cell, so it needs its own hide-children + pointer rules. */
++.codbi-elem-preview{outline:2px dashed rgba(255,140,0,.55);outline-offset:2px}
++.codbi-elem-preview.codbi-func-preview--rendered > *:not(.codbi-func-preview-frame):not(.codbi-func-preview-switch){display:none !important}
++.codbi-elem-preview.codbi-func-preview--rendered{pointer-events:auto !important}
+ `;
+ // NOTE: the Mirror badge never captures the pointer (not even its icon/text). A hover-capturing
+ // overlay inside an item can become the drop target when a new element is dropped onto the widget,
+@@ -593,6 +598,11 @@ function isMirrorItem(item: IMarkerItemLike): boolean {
+   return props != null && MIRROR_FORM_PROPERTY in props;
+ }
+ 
++/** @returns `true` when the item is a FORMCYCLE spacer element (`XSpacer`). */
++function isSpacerItem(item: IMarkerItemLike): boolean {
++  return String(item.className ?? "").toLowerCase() === "xspacer";
++}
++
+ /** @returns the CodBi functionality definitions injected by the designer resource plugin. */
+ function functionalityData(): Record<string, IFunctionalityDef> | undefined {
+   try {
+@@ -630,85 +640,96 @@ function isCbFuncItem(item: IMarkerItemLike): boolean {
+   return attributeValue(attributeEntries(item), CB_FUNC_ATTRIBUTE) !== "";
+ }
+ 
+-/** @returns `true` when the item is a CodBi Functionality widget. */
+-function isFunctionalityItem(item: IMarkerItemLike): boolean {
+-  return String(item.className ?? "") === FUNCTIONALITY_CLASS_NAME;
+-}
+-
+-/** Reads one persisted property of an item (as a string). */
+-function itemProperty(item: IMarkerItemLike, name: string): string {
+-  const props = item.getPersist?.()?.properties ?? item.properties;
+-  return String((props as Record<string, unknown> | undefined)?.[name] ?? "");
++/** Removes a preview switch from the DOM and forgets it. */
++function dropPreviewSwitch(id: string): void {
++  previewSwitches.get(id)?.remove();
++  previewSwitches.delete(id);
+ }
+ 
+-/** Writes one property on the item's property bags and nudges the designer's persist differ. */
+-function setItemPropertyValue(item: IMarkerItemLike, name: string, value: string): boolean {
+-  const bags = writablePropertyBags(item);
+-  if (bags.length === 0) {
+-    return false;
+-  }
+-  for (const props of bags) {
+-    (props as Record<string, unknown>)[name] = value;
++/**
++ * Removes every per-element preview switch from the DOM, clearing the applied preview (iframe +
++ * class) on each switch's host element and forgetting each switch. Used when the markers are turned
++ * OFF, so the preview switches (and their previews) go away with them.
++ */
++function removeAllPreviewSwitches(): void {
++  for (const id of Array.from(previewSwitches.keys())) {
++    const widget = previewSwitches.get(id);
++    const anchor = widget?.parentElement;
++    if (anchor) {
++      anchor.classList.remove(ELEM_PREVIEW_CLASS);
++      previewApplied.delete(anchor);
++      clearServerPreview(anchor);
++    }
++    dropPreviewSwitch(id);
+   }
+-  notifyAttributeChange();
+-  syncAttributesEditor(item);
+-  return true;
+ }
+ 
+-/** @returns the element item the Functionality widget [widgetId] contains (or `undefined`). */
+-function containedItemOf(widgetId: string): IMarkerItemLike | undefined {
++/**
++ * Whether the form-level "Preview mode" is ON (the `designer.property.preview_elements` form
++ * property). When ON, a preview switch is added to every element — see
++ * {@link ensureElementPreviewSwitch}.
++ */
++function previewElementsEnabled(): boolean {
+   const designer = designerInstance();
+-  for (const item of Object.values(designer?.items ?? {})) {
+-    const props = item.getPersist?.()?.properties ?? item.properties;
+-    const record = props as Record<string, unknown> | undefined;
+-    if (!record) {
+-      continue;
+-    }
+-    // Primary: our own marker property. Fallback: the designer's own `parentid` (FORMCYCLE nests
+-    // the contained element under the widget and always sets it).
+-    if (String(record[FUNC_CHILD_PROPERTY] ?? "") === widgetId || String(record.parentid ?? "") === widgetId) {
+-      return item;
++  if (designer?.getFormPropertyValueForCurrentLang) {
++    try {
++      const value = designer.getFormPropertyValueForCurrentLang(PREVIEW_ELEMENTS_PROPERTY);
++      if (value === "1" || value === 1 || value === true || value === "true") {
++        return true;
++      }
++      if (value === "0" || value === 0 || value === false || value === "false") {
++        return false;
++      }
++    } catch {
++      /* ignore and fall through */
+     }
+   }
+-  return undefined;
++  return false;
++}
++
++/** Reads an element's persisted `data-cb-preview` toggle from its attribute bag. */
++function elementPreviewOn(item: IMarkerItemLike): boolean {
++  return attributeValue(attributeEntries(item), ELEMENT_PREVIEW_ATTRIBUTE) === "1";
+ }
+ 
+ /**
+- * Applies/removes the **frontend preview** of a Functionality widget. When enabled, a REAL form
+- * instance (a standalone document for the CURRENT form, built by the backend `form` servlet action)
+- * is loaded into a hidden, same-origin iframe so the FORMCYCLE + CodBi runtime initialize every
+- * element/functionality exactly like on a published form — see {@link renderServerPreview}.
++ * Applies/removes the **per-element** frontend preview of an arbitrary element. It reuses
++ * {@link renderServerPreview} to load a genuine form instance into a hidden same-origin iframe,
++ * which is then clipped to THIS element via its item id.
+  */
+-function applyFunctionalityPreview(item: IMarkerItemLike, anchor: HTMLElement, on: boolean): void {
++function applyElementPreview(item: IMarkerItemLike, anchor: HTMLElement, on: boolean): void {
+   try {
+-    const wrapper = (anchor.querySelector<HTMLElement>(".codbi-functionality") ?? anchor) as HTMLElement;
+-    wrapper.classList.toggle(FUNC_PREVIEW_CLASS, on);
++    anchor.classList.toggle(ELEM_PREVIEW_CLASS, on);
+     if (!on) {
+-      previewApplied.delete(wrapper);
+-      clearServerPreview(wrapper);
++      previewApplied.delete(anchor);
++      clearServerPreview(anchor);
+       return;
+     }
+-    const widgetId = item.getId?.() ?? "";
+-    const child = containedItemOf(widgetId);
+-    // Signature = the widget + the contained element; re-render only when either changed.
+-    const signature = `${widgetId}\u0001${child?.getId?.() ?? ""}`;
+-    if (previewApplied.get(wrapper) === signature) {
++    const id = item.getId?.() ?? "";
++    // Signature = the element's own identity; re-render only when it changed.
++    const signature = `elem\u0001${id}`;
++    if (previewApplied.get(anchor) === signature) {
+       return;
+     }
+-    void renderServerPreview(wrapper, child, signature);
++    void renderServerPreview(anchor, item, signature);
+   } catch (x) {
+-    console.error("[CodBi] Functionality: could not apply the preview", x);
++    console.error("[CodBi] Preview: could not apply the element preview", x);
+   }
+ }
+ 
+-/** Creates or updates the preview switch (a slider toggle) for one Functionality widget (idempotent). */
+-function ensurePreviewSwitch(item: IMarkerItemLike, anchor: HTMLElement): void {
++/**
++ * Creates/updates the per-element preview switch (idempotent). It is keyed by the element's item id
++ * in the shared {@link previewSwitches} map and toggles the element's persisted `data-cb-preview`
++ * attribute (written onto the element itself via {@link setItemAttributeValue}), so the designer
++ * re-renders and `refreshBadges` re-applies the preview.
++ */
++function ensureElementPreviewSwitch(item: IMarkerItemLike, anchor: HTMLElement): void {
+   const id = item.getId?.() ?? "";
+   if (!id) {
+     return;
+   }
+   const doc = anchor.ownerDocument ?? document;
+-  const on = itemProperty(item, FUNC_PREVIEW_PROPERTY) === "1";
++  const on = elementPreviewOn(item);
+ 
+   let widget = previewSwitches.get(id);
+   if (!widget || !widget.isConnected || widget.parentElement !== anchor) {
+@@ -717,7 +738,7 @@ function ensurePreviewSwitch(item: IMarkerItemLike, anchor: HTMLElement): void {
+     }
+     const button = doc.createElement("button");
+     button.type = "button";
+-    button.className = "codbi-func-preview-switch";
++    button.className = "codbi-func-preview-switch codbi-func-preview-switch--element";
+     button.dataset.codbiPreview = id;
+     const icon = doc.createElement("span");
+     icon.className = "codbi-func-preview-switch__icon";
+@@ -728,17 +749,16 @@ function ensurePreviewSwitch(item: IMarkerItemLike, anchor: HTMLElement): void {
+     knob.className = "codbi-func-preview-switch__knob";
+     track.appendChild(knob);
+     button.append(icon, track);
+-    // Keep the designer from reacting to the switch interaction (it must not select/move the widget).
+     for (const type of ["mousedown", "mouseup", "click", "dblclick", "keydown", "keyup"] as const) {
+       button.addEventListener(type, (event) => event.stopPropagation());
+     }
+     button.addEventListener("click", (event) => {
+       event.preventDefault();
+       event.stopPropagation();
+-      // Read the CURRENT state (the captured `on` may be stale if the widget was reused).
+-      const current = itemProperty(item, FUNC_PREVIEW_PROPERTY) === "1";
+-      // Toggling persists the property; the designer re-renders the widget and refreshBadges re-applies.
+-      setItemPropertyValue(item, FUNC_PREVIEW_PROPERTY, current ? "0" : "1");
++      const current = elementPreviewOn(item);
++      // Write the toggle onto the element's own attribute bag; the designer re-renders and
++      // refreshBadges re-applies the preview (and the `after-set-property` callback refreshes).
++      setItemAttributeValue(item, ELEMENT_PREVIEW_ATTRIBUTE, current ? "0" : "1");
+     });
+     widget = button;
+     previewSwitches.set(id, widget);
+@@ -752,13 +772,7 @@ function ensurePreviewSwitch(item: IMarkerItemLike, anchor: HTMLElement): void {
+   if (getComputedStyle(anchor).position === "static") {
+     anchor.style.position = "relative";
+   }
+-  applyFunctionalityPreview(item, anchor, on);
+-}
+-
+-/** Removes a preview switch from the DOM and forgets it. */
+-function dropPreviewSwitch(id: string): void {
+-  previewSwitches.get(id)?.remove();
+-  previewSwitches.delete(id);
++  applyElementPreview(item, anchor, on);
+ }
+ 
+ /**
+@@ -781,7 +795,7 @@ async function renderServerPreview(
+     const elementRef = child?.getId?.() ?? "";
+     const url = designerPreviewUrl();
+     if (!url) {
+-      console.warn("[CodBi] Functionality: cannot determine the designer preview URL — skipping preview");
++      console.warn("[CodBi] Preview: cannot determine the designer preview URL — skipping preview");
+       return;
+     }
+     const doc = wrapper.ownerDocument ?? document;
+@@ -803,9 +817,9 @@ async function renderServerPreview(
+     // Mark applied only once the iframe is pointed at the preview (a re-enable with the same target
+     // skips the reload; changing the contained element changes the signature and reloads).
+     previewApplied.set(wrapper, signature);
+-    console.info("[CodBi] Functionality: form preview loading %s", url);
++    console.info("[CodBi] Preview: form preview loading %s", url);
+   } catch (x) {
+-    console.error("[CodBi] Functionality: form preview failed", x);
++    console.error("[CodBi] Preview: form preview failed", x);
+   }
+ }
+ 
+@@ -838,6 +852,40 @@ function isPreviewPopup(node: Element): boolean {
+   return /ui-datepicker|tox-tinymce-aux|tox-menu|tox-pop|ui-autocomplete|ui-selectmenu|xm-select-options/i.test(cls);
+ }
+ 
++/**
++ * The FORMCYCLE preview page overlays its own chrome on top of the form: notably the "preview tools"
++ * trigger (`#previewForm:previewToolsDial`) that opens the preview-tools palette. It is not a sibling
++ * of the clipped element (so the sibling-hiding does not remove it) and would sit on top of / beside
++ * the preview. Hides every such chrome node (and, defensively, those inside nested same-origin
++ * iframes the preview may frame the form in).
++ */
++function hidePreviewChrome(doc: Document): void {
++  const selectors = [
++    '[id="previewForm:previewToolsDial"]',
++    '[id*="previewToolsDial"]',
++    '[id="previewForm:previewToolsButton"]',
++  ];
++  const hideIn = (d: Document): void => {
++    for (const selector of selectors) {
++      for (const node of Array.from(d.querySelectorAll<HTMLElement>(selector))) {
++        node.style.display = "none";
++        node.setAttribute("aria-hidden", "true");
++      }
++    }
++  };
++  hideIn(doc);
++  for (const frame of Array.from(doc.querySelectorAll("iframe"))) {
++    try {
++      const inner = (frame as HTMLIFrameElement).contentDocument;
++      if (inner) {
++        hideIn(inner);
++      }
++    } catch {
++      /* cross-origin — ignore */
++    }
++  }
++}
++
+ /**
+  * Resolves the single-element FORMCYCLE "item wrapper" for [el]: the node that represents ONE form
+  * element (as opposed to the whole form).
+@@ -873,6 +921,51 @@ function resolveItemWrapper(el: HTMLElement, owner: Document): HTMLElement | nul
+   return null;
+ }
+ 
++/**
++ * Re-anchors a page/container element to its full CONTENT card, so the preview clips the whole
++ * element instead of a tiny inner node whose content lives among its siblings.
++ *
++ * FORMCYCLE renders pages and containers so the element's own id often sits on a SMALL inner node:
++ * - a page   → the `.CXPage` header/title (~60px), whose fields are its SIBLINGS inside the `.XPage`
++ *   content block; and
++ * - a container/fieldset → the `.CXContainer`/`.CXFieldSet` wrapper, whose fields are its
++ *   `.dynamic-row`/`.XFieldSetWrapper` DESCENDANTS.
++ *
++ * The sibling-hiding in {@link clipPreviewToElement} would hide that content (the page fields, or
++ * everything outside a container), leaving the grey rectangle with the whole form in the DOM but
++ * invisible. This resolves:
++ * - page → the `.XPage` content block (title + all page fields),
++ * - container/fieldset → its `.CXContainer`/`.CXFieldSet` wrapper (never the parent page).
++ *
++ * @returns the content card, or `item` unchanged when `el`/`item` is a plain field.
++ */
++function elementContentCard(el: HTMLElement, item: HTMLElement, owner: Document): HTMLElement {
++  const isPage = /(^|\s)(CXPage|XPage)(\s|$)/;
++  const isContainer = /(^|\s)(CXContainer|XContainer|CXFieldSet|XFieldSet)(\s|$)/;
++  const itemIsPage = isPage.test(String(item.className ?? ""));
++  const itemIsContainer = isContainer.test(String(item.className ?? ""));
++  // A plain field: nothing to re-anchor — keep the resolved wrapper.
++  if (!isPage.test(String(el.className ?? "")) && !itemIsPage && !itemIsContainer) {
++    return item;
++  }
++  let card: HTMLElement | null = itemIsPage || itemIsContainer ? item : null;
++  let n: HTMLElement | null = card ? card.parentElement : item;
++  while (n && n !== owner.body) {
++    const cls = String(n.className ?? "");
++    if (isContainer.test(cls)) {
++      card = n;
++    } else if (isPage.test(cls)) {
++      // A container/fieldset never absorbs its (page) ancestor — it is bounded by the page.
++      if (itemIsContainer) {
++        break;
++      }
++      card = n;
++    }
++    n = n.parentElement;
++  }
++  return card ?? item;
++}
++
+ /** Pop-up/overlay selectors whose height must be included in the iframe (calendar, menus, …). */
+ const PREVIEW_POPUP_SELECTORS = [
+   ".ui-datepicker",
+@@ -963,6 +1056,16 @@ function observePreview(owner: Document): void {
+ function fitPreviewHeight(entry: IPreviewFit): number {
+   const { frame, owner, item } = entry;
+   let bottom = item.getBoundingClientRect().bottom;
++  // A freshly-revealed region (inactive page / header / footer) may not have finished laying out when
++  // this first runs: the element rect is 0 while its OWN content (scrollHeight) is real. Use the
++  // larger of the viewport-anchored bottom and the element's own content height so the iframe does
++  // not collapse to the 60px minimum ("too thin" / blank preview) until the 500 ms re-fit corrects it.
++  if (bottom <= 0) {
++    const own = item.scrollHeight || item.offsetHeight;
++    if (own > 0) {
++      bottom = own;
++    }
++  }
+   // Include the rendered editor (TinyMCE) height: the tagged field often collapses to 0 once the
+   // editor takes over, so the item's own rect alone would be too small.
+   const editor = owner.querySelector<HTMLElement>(".tox-tinymce, .mce-tinymce, .tox-editor-container");
+@@ -1008,13 +1111,38 @@ function clipPreviewToElement(frame: HTMLIFrameElement, elementRef: string): boo
+     if (!el || !owner || !owner.body) {
+       return false;
+     }
+-    const wrapper = resolveItemWrapper(el, owner);
+-    const item: HTMLElement = wrapper ?? el;
++    // Hide the FORMCYCLE preview-page chrome (the `previewForm:previewToolsDial` button) across the
++    // frame's document and any nested same-origin iframes, so it never overlays the clipped element.
++    hidePreviewChrome(cdoc);
++    let item: HTMLElement = resolveItemWrapper(el, owner) ?? el;
++    // A page/container's designer id often sits on a SMALL inner node — for a page that is the
++    // `.CXPage` header/title (~60px), for a container/fieldset the `.CXContainer`/`.CXFieldSet`
++    // wrapper — while the ACTUAL content (the page's / container's fields) are that node's SIBLINGS
++    // or descendants. The sibling-hiding below would hide them, leaving a grey rectangle with the
++    // whole form in the DOM but invisible. Re-anchor such elements to their full content card:
++    // - page  → the `.XPage` content block (title + all page fields),
++    // - container/fieldset → the `.CXContainer`/`.CXFieldSet` wrapper (its `.dynamic-row` fields).
++    item = elementContentCard(el, item, owner);
+     // The top-level block (body child) that contains the item.
+     let top: HTMLElement = item;
+     while (top.parentElement && top.parentElement !== owner.body) {
+       top = top.parentElement;
+     }
++    // Reveal the element's own ancestor path (item → top). Formcycle renders the CURRENT page's
++    // content and hides every OTHER region (`display:none` on inactive pages, collapsed header/footer
++    // areas) until the user navigates to it. `findPreviewElement` still locates such an element, but
++    // its `getBoundingClientRect()` is 0 while a hidden ancestor keeps it out of layout — so the
++    // iframe collapsed to the 60px minimum (a blank / "too thin" preview). Forcing the element's own
++    // ancestors visible lets the element lay out, and the re-fits in `scheduleClip` then measure it
++    // correctly. The other (hidden) regions stay hidden via the sibling-hiding below.
++    for (let a: HTMLElement | null = item; a && a !== owner.body; a = a.parentElement) {
++      const cs = owner.defaultView?.getComputedStyle(a);
++      if (cs && cs.display === "none") {
++        // Pages/containers/regions are block-level; restoring `block` (or `table` for tables) brings
++        // the element back into layout without disturbing the siblings around it.
++        a.style.display = a.tagName === "TABLE" ? "table" : "block";
++      }
++    }
+     // Hide the element's SIBLINGS at every level up to the top-level block, and every other top-level
+     // node — but NEVER a node that contains the functionality's editor (its UI is a sibling of the
+     // tagged field) and never a pop-up. This is done unconditionally (not only when the wrapper was
+@@ -1049,11 +1177,33 @@ function clipPreviewToElement(frame: HTMLIFrameElement, elementRef: string): boo
+     owner.body.style.margin = "0";
+     owner.body.style.overflow = "hidden";
+     owner.body.style.height = "auto";
++    // Keep the form page's own backdrop, but make the ELEMENT a distinct, self-contained white card so
++    // it stands out in the preview. A bare transparent wrapper on a pure-white backdrop would make the
++    // element's (white) controls invisible — a "white rectangle". Only shade the element wrapper, never
++    // the ancestor containers or the body, whose backdrop gives the card its contrast.
++    item.style.background = "#fff";
++    item.style.borderRadius = "3px";
++    item.style.boxShadow = "0 1px 3px rgba(15,23,42,.25)";
++    item.style.border = "1px solid rgba(15,23,42,.12)";
++    item.style.padding = "8px";
++    // Collapse the element's ancestor containers and scroll it to the top of the preview viewport.
++    // Without this the element can sit deep inside its (non-hidden) page/row containers, so the
++    // measured `bottom` would be hundreds of px and the iframe would show a large grey/empty page
++    // area around the element instead of a compact preview (seen as a "grey rectangle").
++    for (let n: HTMLElement | null = item.parentElement; n && n !== owner.body; n = n.parentElement) {
++      n.style.height = "auto";
++      n.style.minHeight = "0";
++    }
++    try {
++      item.scrollIntoView({ block: "start", inline: "nearest" });
++    } catch {
++      item.scrollIntoView();
++    }
+     const fit = registerPreviewFit(frame, owner, item);
+     observePreview(owner);
+     const height = fitPreviewHeight(fit);
+     console.info(
+-      "[CodBi] Functionality: preview clipped to %s (item=%s, height=%d, wrapper=%o)",
++      "[CodBi] Preview: preview clipped to %s (item=%s, height=%d, wrapper=%o)",
+       elementRef,
+       `${item.tagName}.${item.className || ""}`,
+       height,
+@@ -1061,7 +1211,7 @@ function clipPreviewToElement(frame: HTMLIFrameElement, elementRef: string): boo
+     );
+     return true;
+   } catch (x) {
+-    console.error("[CodBi] Functionality: could not clip the preview to the element", x);
++    console.error("[CodBi] Preview: could not clip the preview to the element", x);
+     return false;
+   }
+ }
+@@ -1072,13 +1222,27 @@ function findPreviewElement(doc: Document, id: string): HTMLElement | null {
+   if (direct) {
+     return direct as HTMLElement;
+   }
++  // The rendered element may carry the designer item id only as `xi` / `data-xi` (on its wrapper,
++  // e.g. `id="xi-tf-datum-xc"`), not as the element's own `id`. Fall back to those attributes so a
++  // plain element is located even when its rendered `id` differs from the designer's `getId()`.
++  const attr = doc.querySelector<HTMLElement>(`[xi="${id}"], [data-xi="${id}"]`);
++  if (attr) {
++    return attr;
++  }
+   for (const frame of Array.from(doc.querySelectorAll("iframe"))) {
+     try {
+       const inner = (frame as HTMLIFrameElement).contentDocument;
+-      const found = inner?.getElementById(id);
++      if (!inner) {
++        continue;
++      }
++      const found = inner.getElementById(id);
+       if (found) {
+         return found as HTMLElement;
+       }
++      const attrInner = inner.querySelector<HTMLElement>(`[xi="${id}"], [data-xi="${id}"]`);
++      if (attrInner) {
++        return attrInner;
++      }
+     } catch {
+       /* cross-origin — ignore */
+     }
+@@ -1884,6 +2048,7 @@ function pruneMarkedFuncWidgets(): void {
+  */
+ function refreshBadges(): void {
+   const enabled = isMarkEnabled();
++  const elementPreview = previewElementsEnabled();
+   refreshing = true;
+   try {
+     const designer = designerInstance();
+@@ -1896,8 +2061,9 @@ function refreshBadges(): void {
+     for (const item of Object.values(items)) {
+       const isMirror = isMirrorItem(item);
+       const isFunc = isCbFuncItem(item);
+-      const isFunctionality = isFunctionalityItem(item);
+-      if (!isMirror && !isFunc && !isFunctionality) {
++      // In preview mode we ALSO need to reach plain elements (fields, fieldsets, containers, pages)
++      // so they get their own preview switch — so don't bail out on non-widget items in that mode.
++      if (!isMirror && !isFunc && !elementPreview) {
+         continue;
+       }
+       const anchor = anchorFor(item);
+@@ -1936,15 +2102,19 @@ function refreshBadges(): void {
+           }
+         }
+       }
+-      if (isFunctionality && anchor) {
++      // Per-element preview: only while the markers are ON (turning the markers off also drops the
++      // preview switches below) AND the form-level "Preview mode" is ON do the per-element preview
++      // switches get rendered for EVERY element (fields, fieldsets, containers, pages), not just
++      // those carrying `data-cb-func`. Widgets (Mirror) and the FORMCYCLE spacer (which has nothing
++      // to preview — it is pure layout) are excluded here.
++      if (enabled && elementPreview && !isMirror && !isSpacerItem(item) && anchor) {
+         if (id) {
+           livePreview.add(id);
+         }
+-        // The preview switch is a widget control — shown independent of the marker mode.
+         try {
+-          ensurePreviewSwitch(item, anchor);
++          ensureElementPreviewSwitch(item, anchor);
+         } catch (x) {
+-          console.error("[CodBi] Element markers: could not render the Functionality preview switch", x);
++          console.error("[CodBi] Element markers: could not render the element preview switch", x);
+         }
+       }
+     }
+@@ -1970,6 +2140,8 @@ function refreshBadges(): void {
+       }
+       pruneMarkedFuncWidgets();
+     } else {
++      // Markers are OFF: the per-element preview switches (and their previews) turn off too.
++      removeAllPreviewSwitches();
+       removeAllBadges();
+       removeAllFuncBadges();
+     }
+@@ -2027,11 +2199,31 @@ function toggleMarkMode(): void {
+   setRuntimeEnabled(!isMarkEnabled());
+ }
+ 
++/**
++ * Toggles the per-element "Preview mode" for the currently selected designer element (e.g. via
++ * ALT+P). It mirrors the per-element preview switch's behaviour: it flips the element's persisted
++ * `data-cb-preview` attribute; the designer's `after-set-property` / `set-property` callbacks then
++ * refresh the badges and re-apply (or clear) the frontend preview — see {@link applyElementPreview}.
++ * When no element is selected, nothing happens.
++ */
++function toggleElementPreview(): void {
++  const item = designerInstance()?.getSelectedMasterItem?.() as IMarkerItemLike | undefined;
++  if (!item || !item.getId?.()) {
++    return;
++  }
++  const current = elementPreviewOn(item);
++  setItemAttributeValue(item, ELEMENT_PREVIEW_ATTRIBUTE, current ? "0" : "1");
++}
++
+ /** The shared keydown handler (registered on the designer frame and on the canvas document). */
+ function onKeyDown(event: KeyboardEvent): void {
+-  if (event.altKey && event.key.toLowerCase() === "v") {
++  const key = event.key.toLowerCase();
++  if (event.altKey && key === "v") {
+     event.preventDefault();
+     toggleMarkMode();
++  } else if (event.altKey && key === "p") {
++    event.preventDefault();
++    toggleElementPreview();
+   }
+ }
+ 
+diff --git a/src/main/web/packages/designer/src/js/CodbiSwitchEditor.ts b/src/main/web/packages/designer/src/js/CodbiSwitchEditor.ts
+index 58f6115f..f46624e9 100644
+--- a/src/main/web/packages/designer/src/js/CodbiSwitchEditor.ts
++++ b/src/main/web/packages/designer/src/js/CodbiSwitchEditor.ts
+@@ -26,6 +26,13 @@ export interface ICodbiSwitchEditorDescriptor extends IPropertyDescriptor<typeof
+   onValue?: string;
+   /** Value persisted for the "off" state (default `"0"`). */
+   offValue?: string;
++  /**
++   * Whether to also render the companion switch (right of the primary one) that edits the
++   * {@link SECONDARY_PROPERTY} ("always show the reference"). Default `true`. Set `false` when the
++   * companion belongs next to only ONE of the editor's rows — otherwise a property reusing this
++   * editor (e.g. "Preview") would show a duplicate companion switch.
++   */
++  showCompanion?: boolean;
+ }
+ 
+ /** Augments **@de-xima/fc-form-designer** so the editor is known to the {@link IEditorMap}. */
+@@ -74,6 +81,12 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
+     this.offValue = config.offValue ?? "0";
+     this.value = this.offValue;
+ 
++    // The companion "always show the reference" switch may be hidden (see `showCompanion`) when a
++    // property reuses this editor but must not duplicate the companion next to it. The companion
++    // INPUT is still built (and seeded) either way so it is a real, independent element — aliasing it
++    // to the primary would make `setValue`/`notifyChanged` overwrite the primary with the
++    // `mark_labels` value and the primary switch could no longer be toggled.
++    const showCompanion = config.showCompanion !== false;
+     const primary = this.buildSwitch(`${config.id || `form-${config.property}`}-input`, ALT_V_TOOLTIP);
+     const secondary = this.buildSwitch(`form-${SECONDARY_PROPERTY}-input`, i18n("designer.property.mark_labels"));
+     this.primary = primary.input;
+@@ -91,15 +104,23 @@ export class CodbiSwitchEditor extends Editors.BaseEditor<typeof CodbiSwitchEdit
+ 
+     this.root = document.createElement("div");
+     this.root.className = "codbi-switch-row";
+-    // Caption shown to the RIGHT of the companion switch.
+-    const secondaryCaption = document.createElement("span");
+-    secondaryCaption.className = "codbi-switch__caption";
+-    secondaryCaption.textContent = i18n("designer.marker.detail");
+-    // The companion switch and its caption sit inside a rounded dark-orange box.
+-    const secondaryGroup = document.createElement("span");
+-    secondaryGroup.className = "codbi-switch-group";
+-    secondaryGroup.append(secondary.label, secondaryCaption);
+-    this.root.append(primary.label, secondaryGroup);
++    if (showCompanion) {
++      // Caption shown to the RIGHT of the companion switch.
++      const secondaryCaption = document.createElement("span");
++      secondaryCaption.className = "codbi-switch__caption";
++      secondaryCaption.textContent = i18n("designer.marker.detail");
++      // The companion switch and its caption sit inside a rounded dark-orange box.
++      const secondaryGroup = document.createElement("span");
++      secondaryGroup.className = "codbi-switch-group";
++      secondaryGroup.append(secondary.label, secondaryCaption);
++      this.root.append(primary.label, secondaryGroup);
++    } else {
++      // Hide the companion's chrome (only its label/track), but keep the input mounted so its state
++      // is still seeded from the persisted `mark_labels` value.
++      secondary.label.style.display = "none";
++      secondary.label.append(secondary.input);
++      this.root.appendChild(primary.label);
++    }
+ 
+     // Seed the companion switch from the persisted value (the designer may not call `setValue` for
+     // a property that has no dedicated editor row).
+diff --git a/src/main/web/packages/designer/src/js/ElementFunctionalityConfigEditor.ts b/src/main/web/packages/designer/src/js/ElementFunctionalityConfigEditor.ts
+new file mode 100644
+index 00000000..19f510fe
+--- /dev/null
++++ b/src/main/web/packages/designer/src/js/ElementFunctionalityConfigEditor.ts
+@@ -0,0 +1,502 @@
++// #region Imports
++import {
++  $,
++  Callbacks,
++  Editors,
++  type IPropertyDescriptor,
++  type TEditorCfg,
++  instance,
++  registerCustomCategory,
++  registerCustomEditor,
++  registerLocalizableProperty,
++  registerCustomProperty,
++} from "@de-xima/fc-form-designer";
++import { Constants } from "codbi-common";
++import { setItemAttributeValue } from "./CodbiElementMarkers.js";
++import { openEPBuilder } from "./EPBuilder.js";
++import { codbiDocsUrl } from "./CodbiDocs.js";
++import {
++  CB_FUNC_ATTRIBUTE,
++  type IDesignerLike,
++  type IItemLike,
++  parseCsv,
++  selectedProperty,
++  listFunctionalities,
++  resolveFunctionalityEntry,
++  functionalityParameters,
++  functionalityAppliesTo,
++  parameterType,
++  parameterLabel,
++  currentAttributeValueForItem,
++} from "./FunctionalityConfigEditor.js";
++import { i18n as i18nTyped } from "./i18n.js";
++// #endregion Imports
++
++/**
++ * Loosened `i18n` accessor (see the identical widening in FunctionalityConfigEditor). The strongly
++ * typed `TMessageKey` union is generated from `i18n_en.properties` and may not yet include the newly
++ * added keys in every (stale) build artifact; the cast is a harmless no-op once refreshed.
++ */
++const kI18n = i18nTyped as unknown as (key: string) => string;
++
++/** Editor type for the per-element CodBi functionality configurator (any form element). */
++export const ElementFunctionalityConfigType =
++  "com.github.xima_formcycle_entwicklerkreis.fc.plugin:fc-plugin-codbi:ElementFunctionalityConfig";
++
++/** Describes {@link ElementFunctionalityConfigType}. */
++export interface IElementFunctionalityConfigDescriptor
++  extends IPropertyDescriptor<typeof ElementFunctionalityConfigType> {}
++
++/** Augments **@de-xima/fc-form-designer** so the editor is known to the {@link IEditorMap}. */
++declare module "@de-xima/fc-form-designer" {
++  export interface IEditorMap {
++    [ElementFunctionalityConfigType]: {
++      descriptor: IElementFunctionalityConfigDescriptor;
++      editor: ElementFunctionalityConfigEditor;
++      value: string;
++    };
++  }
++}
++
++/** Category id grouping the per-element CodBi property (the existing "CodBi" category). */
++export const ELEMENT_FUNCTIONALITY_CATEGORY_ID = "codbi-cat-main";
++
++/** Platform-available `designer.element.property.funcs` (the CSV of applied functionality ids). */
++export const ELEMENT_FUNCS_PROPERTY = String(Constants["designer.element.property.funcs"]);
++/** Platform-available `designer.element.property.funcs_name` (cached display names). */
++export const ELEMENT_FUNCS_NAME_PROPERTY = String(Constants["designer.element.property.funcs_name"]);
++
++/**
++ * The **per-element CodBi configuration** editor. Unlike the Functionality widget (which wraps a
++ * contained child), this editor is bound to a property exposed on EVERY form element (via the
++ * element properties extension plugin) and applies the chosen functionalities DIRECTLY onto that
++ * element:
++ *
++ * 1. a **functionality picker** with a filter box and a **“+”** button (multi-select);
++ * 2. the **parameter table** of the selected functionalities (checkbox for boolean parameters, text
++ *    input for string/any, each with an EP-builder launcher).
++ *
++ * Every change is written straight onto the selected element's config attribute table via
++ * `data-cb-func` (functionalities) and `data-cb-<param>` (parameters) — the same attributes the
++ * CodBi runtime and the designer preview read — and the selection is also mirrored into the
++ * element's `funcs` / `funcs_name` persisted properties so it survives reloads.
++ */
++export class ElementFunctionalityConfigEditor extends Editors.BaseEditor<typeof ElementFunctionalityConfigType> {
++  private readonly root: HTMLDivElement;
++  /** Currently applied functionality ids (lowercase). */
++  private selected: string[] = [];
++  /** The root of the parameter table (rebuilt whenever the selection changes). */
++  private readonly paramsHost: HTMLDivElement;
++  /** The container holding the (filtered) functionality option rows. */
++  private readonly funcOptions: HTMLDivElement;
++  /** The inline filter input of the functionality listing. */
++  private readonly funcFilter: HTMLInputElement;
++  /** The current filter query for the functionality picker. */
++  private funcQuery = "";
++
++  constructor(config: TEditorCfg<IElementFunctionalityConfigDescriptor>) {
++    super(config, "", "text");
++    this.selected = parseCsv(selectedProperty(ELEMENT_FUNCS_PROPERTY));
++
++    this.root = document.createElement("div");
++    this.root.className = "codbi-func-config";
++    this.root.style.cssText = "display:flex;flex-direction:column;gap:10px;";
++
++    // #region 1. Functionality picker (list with an INLINE filter + a "+" button).
++    const funcSection = document.createElement("div");
++    funcSection.className = "codbi-func-config__section";
++    const funcHeader = document.createElement("div");
++    funcHeader.style.cssText = "display:flex;align-items:center;gap:8px;margin-bottom:6px;";
++    const funcTitle = document.createElement("strong");
++    funcTitle.textContent = kI18n("designer.widget.functionality.funcs");
++    const addButton = document.createElement("button");
++    addButton.type = "button";
++    addButton.className = "codbi-func-config__add";
++    addButton.title = kI18n("designer.widget.functionality.addFunc");
++    addButton.textContent = "+";
++    funcHeader.append(funcTitle, addButton);
++    // The listing box CONTAINS the filter input (top) and the option rows below it.
++    const funcList = document.createElement("div");
++    funcList.className = "codbi-func-config__funclist";
++    funcList.style.cssText = "max-height:220px;overflow:auto;border:1px solid #d0d5dd;border-radius:4px;padding:4px;";
++    const funcFilter = document.createElement("input");
++    funcFilter.type = "text";
++    funcFilter.className = "codbi-func-config__filter";
++    funcFilter.placeholder = kI18n("designer.widget.functionality.filterFuncs");
++    funcFilter.value = this.funcQuery;
++    funcFilter.style.cssText = "width:100%;box-sizing:border-box;margin:0 0 4px;";
++    funcFilter.addEventListener("input", () => {
++      this.funcQuery = funcFilter.value;
++      this.renderFunctionalityList();
++    });
++    addButton.addEventListener("click", () => {
++      this.funcQuery = "";
++      funcFilter.value = "";
++      this.renderFunctionalityList();
++      funcFilter.focus();
++    });
++    const funcOptions = document.createElement("div");
++    funcList.append(funcFilter, funcOptions);
++    funcSection.append(funcHeader, funcList);
++    this.funcFilter = funcFilter;
++    this.funcOptions = funcOptions;
++    // #endregion 1. Functionality picker.
++
++    // #region 2. Parameter table (applied directly to the selected element).
++    const paramSection = document.createElement("div");
++    paramSection.className = "codbi-func-config__section";
++    const paramTitle = document.createElement("strong");
++    paramTitle.textContent = kI18n("designer.widget.functionality.parameters");
++    paramTitle.style.display = "block";
++    paramTitle.style.marginBottom = "6px";
++    this.paramsHost = document.createElement("div");
++    this.paramsHost.className = "codbi-func-config__params";
++    paramSection.append(paramTitle, this.paramsHost);
++    // #endregion 2. Parameter table.
++
++    this.root.append(funcSection, paramSection);
++    this.renderFunctionalityList();
++    this.renderParams();
++  }
++
++  /** See {@link Editors.BaseEditor }'s **getElement**. */
++  public override getElement(): JQuery {
++    return $(this.root);
++  }
++
++  /** See {@link Editors.BaseEditor }'s **setValue**. Refreshes when FORMCYCLE (re)assigns the value. */
++  public override setValue(data: unknown): void {
++    this.selected = parseCsv(
++      data != null && String(data) !== "" ? String(data) : selectedProperty(ELEMENT_FUNCS_PROPERTY),
++    );
++    this.renderFunctionalityList();
++    this.renderParams();
++  }
++
++  /** See {@link Editors.BaseEditor }'s **getValue**. */
++  public override getValue(): string {
++    return this.selected.join(",");
++  }
++
++  /** The element the editor currently applies to (the selected master item), or `undefined`. */
++  private targetElement(): IItemLike | undefined {
++    try {
++      const designer = instance() as unknown as IDesignerLike | undefined;
++      return designer?.getSelectedMasterItem?.();
++    } catch {
++      return undefined;
++    }
++  }
++
++  /**
++   * Writes one `data-cb-*` attribute onto the SELECTED element itself (the element being edited) and
++   * re-asserts its `data-cb-func` tag. A no-op when no element is selected (there is no valid node to
++   * carry the attribute). Uses the same write path as the Functionality widget (see
++   * `setItemAttributeValue`), so the change lands in both the live and the persisted property bags.
++   */
++  private writeAttribute(name: string, value: string): void {
++    const item = this.targetElement();
++    if (item) {
++      setItemAttributeValue(item as never, name, value);
++      setItemAttributeValue(item as never, CB_FUNC_ATTRIBUTE, this.selected.join(","));
++    }
++  }
++
++  /** Persists the current functionality selection into the element's `funcs` / `funcs_name` props. */
++  private persistFunctionalities(): void {
++    const csv = this.selected.join(",");
++    // Cache the display names (original casing) resolved from the registry for the designer.
++    const names = this.selected.map((id) => originalCaseKey(id)).filter((entry) => entry !== "");
++    Callbacks["set-property"].fire(ELEMENT_FUNCS_PROPERTY, csv, this);
++    Callbacks["set-property"].fire(ELEMENT_FUNCS_NAME_PROPERTY, names.join(","), this);
++    // The `data-cb-func` attribute lives directly on the selected element so the runtime/preview see
++    // the applied functionalities even when only toggled without touching a parameter.
++    const item = this.targetElement();
++    if (item) {
++      setItemAttributeValue(item as never, CB_FUNC_ATTRIBUTE, csv);
++    }
++    this.renderParams();
++  }
++
++  /** Toggles a functionality in the current selection and persists the change. */
++  private toggleFunctionality(id: string, on: boolean): void {
++    const key = id.toLowerCase();
++    if (on && !this.selected.includes(key)) {
++      this.selected.push(key);
++    } else if (!on) {
++      this.selected = this.selected.filter((entry) => entry !== key);
++    }
++    this.persistFunctionalities();
++    this.renderFunctionalityList();
++  }
++
++  /** Renders the (filtered) functionality option list with a checkbox per available functionality. */
++  private renderFunctionalityList(): void {
++    const query = this.funcQuery.trim().toLowerCase();
++    const available = listFunctionalities();
++    // The element's widget class (e.g. `XFieldSet`) restricts which functionalities are offered.
++    const elementType = this.targetElement()?.className;
++    const fragment = document.createDocumentFragment();
++    let shown = 0;
++    for (const id of available) {
++      const isSelected = this.selected.includes(id.toLowerCase());
++      // Only render functionalities supported by THIS form element's type. Functionalities that
++      // declare no supported element types are always applicable; already-selected ones are never
++      // hidden (so their parameters stay editable even if they no longer match the type filter).
++      const applies = isSelected || functionalityAppliesTo(id, elementType);
++      if (!applies) {
++        continue;
++      }
++      // When filtering, keep matches; without a query, always show selected entries plus everything
++      // (so the user can browse). Selected entries are never hidden by a filter mismatch.
++      const matches = query.length === 0 || id.toLowerCase().includes(query) || isSelected;
++      if (!matches) {
++        continue;
++      }
++      shown += 1;
++      const row = document.createElement("label");
++      row.style.cssText = "display:flex;align-items:center;gap:6px;padding:2px 4px;cursor:pointer;";
++      const checkbox = document.createElement("input");
++      checkbox.type = "checkbox";
++      checkbox.value = id;
++      checkbox.checked = isSelected;
++      checkbox.addEventListener("change", () => this.toggleFunctionality(id, checkbox.checked));
++      const text = document.createElement("span");
++      text.textContent = id;
++      row.append(checkbox, text);
++      fragment.appendChild(row);
++    }
++    if (shown === 0) {
++      const empty = document.createElement("div");
++      empty.style.cssText = "padding:4px;color:#6b7280;";
++      empty.textContent = kI18n("designer.widget.functionality.noResults");
++      fragment.appendChild(empty);
++    }
++    this.funcOptions.replaceChildren(fragment);
++  }
++
++  /** Renders the parameter table of every selected functionality. */
++  private renderParams(): void {
++    const fragment = document.createDocumentFragment();
++    const element = this.targetElement();
++    let any = false;
++    for (const id of this.selected) {
++      const params = functionalityParameters(id);
++      const names = Object.keys(params);
++      if (names.length === 0) {
++        continue;
++      }
++      any = true;
++      const header = document.createElement("div");
++      header.style.cssText = "font-weight:600;margin:6px 0 2px;";
++      header.textContent = originalCaseKey(id) !== "" ? originalCaseKey(id) : id;
++      fragment.appendChild(header);
++      for (const name of names) {
++        try {
++          fragment.appendChild(this.buildParamRow(element, name, params[name]));
++        } catch (x) {
++          console.error("[CodBi] Element: could not render parameter", id, name, x);
++        }
++      }
++    }
++    if (!any) {
++      const none = document.createElement("div");
++      none.style.cssText = "color:#6b7280;";
++      none.textContent = kI18n("designer.widget.functionality.noParams");
++      fragment.appendChild(none);
++    }
++    this.paramsHost.replaceChildren(fragment);
++  }
++
++  /** Builds one parameter row: name + (checkbox | text input) + EP button. */
++  private buildParamRow(element: IItemLike | undefined, name: string, description: string): HTMLElement {
++    const row = document.createElement("div");
++    row.style.cssText = "display:flex;align-items:center;gap:6px;margin:2px 0;";
++
++    const label = document.createElement("label");
++    label.style.cssText = "flex:1;";
++    label.title = parameterLabel(description);
++    label.textContent = name;
++
++    const currentValue = currentAttributeValueForItem(element, name);
++    const type = parameterType(description);
++
++    const cell = document.createElement("span");
++    cell.style.cssText = "display:flex;align-items:center;gap:4px;flex:1;";
++
++    let textInput: HTMLInputElement | undefined;
++    let checkbox: HTMLInputElement | undefined;
++
++    // Writes a parameter (and re-asserts `data-cb-func`) directly onto the selected element.
++    const write = (value: string): void => {
++      this.writeAttribute(name, value);
++      this.writeAttribute(CB_FUNC_ATTRIBUTE, this.selected.join(","));
++    };
++
++    const showText = (value: string): void => {
++      if (checkbox) {
++        checkbox.remove();
++        checkbox = undefined;
++      }
++      if (!textInput) {
++        textInput = document.createElement("input");
++        textInput.type = "text";
++        textInput.className = "codbi-func-config__value";
++        textInput.style.flex = "1";
++        textInput.addEventListener("change", () => {
++          write(textInput?.value ?? "");
++          // Clearing the text restores the checkbox for boolean parameters.
++          if (isBooleanParam() && (textInput?.value ?? "").trim() === "") {
++            showCheckbox();
++          }
++        });
++        textInput.addEventListener("keydown", (event) => {
++          if (event.altKey && event.key.toLowerCase() === "e") {
++            event.preventDefault();
++            event.stopPropagation();
++            this.openBuilder(textInput as HTMLInputElement, write);
++          }
++          if (event.key === "Enter") {
++            event.preventDefault();
++            textInput?.blur();
++          }
++        });
++        cell.insertBefore(textInput, epButton);
++      }
++      textInput.value = value;
++    };
++
++    const showCheckbox = (): void => {
++      if (textInput) {
++        textInput.remove();
++        textInput = undefined;
++      }
++      if (!checkbox) {
++        checkbox = document.createElement("input");
++        checkbox.type = "checkbox";
++        checkbox.className = "codbi-func-config__bool";
++        checkbox.addEventListener("change", () => write(checkbox?.checked ? "true" : "false"));
++        cell.insertBefore(checkbox, epButton);
++      }
++      checkbox.checked = currentValue === "true" || currentValue === "1";
++    };
++
++    const isBooleanParam = (): boolean => type === "boolean";
++
++    // The EP button opens the flat EP listing + the EP builder; on a boolean it first flips to text.
++    const epButton = document.createElement("button");
++    epButton.type = "button";
++    epButton.className = "codbi-func-config__ep";
++    epButton.title = "EP";
++    epButton.textContent = "ƒ";
++    epButton.style.cssText = "min-width:24px;";
++    epButton.addEventListener("click", () => {
++      // Triggering the builder on a checkbox converts it into a text input (per spec).
++      showText(currentValue);
++      if (textInput) {
++        this.openBuilder(textInput, write);
++      }
++    });
++    // The EP button must already be a child of the cell before showText/showCheckbox insert the
++    // value control BEFORE it (otherwise insertBefore throws).
++    cell.appendChild(epButton);
++
++    if (
++      isBooleanParam() &&
++      (currentValue === "" ||
++        currentValue === "true" ||
++        currentValue === "false" ||
++        currentValue === "1" ||
++        currentValue === "0")
++    ) {
++      showCheckbox();
++    } else {
++      showText(currentValue);
++    }
++
++    row.append(label, cell);
++    return row;
++  }
++
++  /** Opens the EP builder / flat listing for one parameter value input and applies the result. */
++  private openBuilder(input: HTMLInputElement, write: (value: string) => void): void {
++    try {
++      openEPBuilder({
++        document: window.document,
++        anchor: this.root,
++        value: input.value,
++        listEPs: () => {
++          try {
++            const raw = window.CodbiPluginData?.fslElementplaceholder ?? "[]";
++            const parsed = JSON.parse(raw) as string[];
++            return Array.isArray(parsed) ? parsed.map((entry) => entry.replace(/\.(js|ts)$/i, "")) : [];
++          } catch {
++            return [];
++          }
++        },
++        onApply: (value: string) => {
++          input.value = value;
++          write(value);
++        },
++      });
++    } catch (x) {
++      console.error("[CodBi] Element: could not open the EP builder", x);
++    }
++  }
++}
++
++/**
++ * Resolves the ORIGINAL-CASED registry key for a (lowercased) functionality id, so display names
++ * keep the casing users configure (e.g. `Date.Min`). Falls back to the id itself when no match is
++ * found. (`resolveFunctionalityEntry` returns parameter/formElement metadata only, not the name.)
++ */
++function originalCaseKey(id: string): string {
++  try {
++    const entries = window.CodbiPluginData?.detFunctionalities ?? {};
++    const wanted = id.toLowerCase();
++    for (const candidate of Object.keys(entries)) {
++      if (candidate.toLowerCase() === wanted) {
++        return candidate;
++      }
++    }
++  } catch {
++    /* ignore */
++  }
++  return id;
++}
++
++/**
++ * Registers the per-element CodBi configuration: the existing "CodBi" category and the composite
++ * configurator bound to the element-scoped `funcs` property exposed on EVERY form element.
++ */
++export function registerElementFunctionalityProperties(): void {
++  try {
++    registerCustomCategory(
++      {
++        id: ELEMENT_FUNCTIONALITY_CATEGORY_ID,
++        label: kI18n("designer.category.codbi_panel"),
++        // Help icon in the current designer language (honours the `Docs_Frontend_<lang>` redirects).
++        help: { type: "url", url: codbiDocsUrl() },
++      },
++      (items) => items.length,
++    );
++
++    registerLocalizableProperty(ELEMENT_FUNCS_PROPERTY);
++    registerLocalizableProperty(ELEMENT_FUNCS_NAME_PROPERTY);
++
++    try {
++      registerCustomEditor(ElementFunctionalityConfigType, ElementFunctionalityConfigEditor);
++    } catch (x) {
++      console.error("[CodBi] Failed to register the element functionality config editor", x);
++    }
++
++    registerCustomProperty({
++      editor: ElementFunctionalityConfigType,
++      cat: ELEMENT_FUNCTIONALITY_CATEGORY_ID,
++      property: ELEMENT_FUNCS_PROPERTY,
++      label: kI18n("designer.element.property.funcs.label"),
++    } satisfies IElementFunctionalityConfigDescriptor);
++  } catch (x) {
++    console.error("[CodBi] Failed to register the per-element CodBi properties", x);
++  }
++}
+diff --git a/src/main/web/packages/designer/src/js/FunctionalityConfigEditor.ts b/src/main/web/packages/designer/src/js/FunctionalityConfigEditor.ts
+index 47ab9fb4..d4c5839e 100644
+--- a/src/main/web/packages/designer/src/js/FunctionalityConfigEditor.ts
++++ b/src/main/web/packages/designer/src/js/FunctionalityConfigEditor.ts
+@@ -48,7 +48,7 @@ declare module "@de-xima/fc-form-designer" {
+ export const FUNCTIONALITY_CATEGORY_ID = "codbi-cat-functionality";
+ 
+ /** The `data-cb-*` attribute carrying the applied functionalities (mirrors the runtime's FUNC attribute). */
+-const CB_FUNC_ATTRIBUTE = "data-cb-func";
++export const CB_FUNC_ATTRIBUTE = "data-cb-func";
+ 
+ /** One form element of the current form, as offered by the target-element selector. */
+ interface IFormElementOption {
+@@ -61,7 +61,7 @@ interface IFormElementOption {
+ }
+ 
+ /** The minimal structural view of a designer item this editor needs. */
+-interface IItemLike {
++export interface IItemLike {
+   getId?: () => string;
+   className?: string;
+   getPersist?: () => { properties?: Record<string, unknown> } | undefined;
+@@ -69,18 +69,18 @@ interface IItemLike {
+ }
+ 
+ /** The minimal structural view of the designer instance this editor needs. */
+-interface IDesignerLike {
++export interface IDesignerLike {
+   items?: Record<string, IItemLike>;
+   getSelectedMasterItem?: () => IItemLike | undefined;
+ }
+ 
+ /** Platform-available `functionality.property.funcs` (the CSV of applied functionality ids). */
+-const FUNCS_PROPERTY = String(Constants["functionality.property.funcs"]);
++export const FUNCS_PROPERTY = String(Constants["functionality.property.funcs"]);
+ /** Platform-available `functionality.property.element` (the single contained element reference). */
+-const ELEMENT_PROPERTY = String(Constants["functionality.property.element"]);
++export const ELEMENT_PROPERTY = String(Constants["functionality.property.element"]);
+ 
+ /** Reads a property from the selected item's persisted property bag (or `""`). */
+-function selectedProperty(name: string): string {
++export function selectedProperty(name: string): string {
+   try {
+     const designer = instance() as unknown as IDesignerLike;
+     const props = designer?.getSelectedMasterItem?.()?.getPersist?.()?.properties;
+@@ -91,7 +91,7 @@ function selectedProperty(name: string): string {
+ }
+ 
+ /** Parses a CSV of functionality ids into a trimmed, de-duplicated, lowercase array. */
+-function parseCsv(value: string): string[] {
++export function parseCsv(value: string): string[] {
+   return Array.from(
+     new Set(
+       String(value ?? "")
+@@ -103,7 +103,7 @@ function parseCsv(value: string): string[] {
+ }
+ 
+ /** All available CodBi functionality ids (from the designer's `detFunctionalities`), lowercased. */
+-function listFunctionalities(): string[] {
++export function listFunctionalities(): string[] {
+   try {
+     const entries = window.CodbiPluginData?.detFunctionalities ?? {};
+     return Object.keys(entries).sort((a, b) => a.localeCompare(b));
+@@ -116,7 +116,7 @@ function listFunctionalities(): string[] {
+  * Resolves the `detFunctionalities` entry for a functionality id **case-insensitively**. The
+  * registry keys use the original casing (e.g. `Date.Min`), while the selection is stored lowercased.
+  */
+-function resolveFunctionalityEntry(
++export function resolveFunctionalityEntry(
+   id: string,
+ ): { Parameter?: Record<string, string>; formElements?: string[] } | undefined {
+   try {
+@@ -168,7 +168,7 @@ function normalizeParameters(raw: unknown): Record<string, string> {
+  * designer's object-map shape (`{ Name: "desc" }`) and the manager's array shape
+  * (`[{ Name, Description }]`), under the `Parameter` or `parameters` key.
+  */
+-function functionalityParameters(id: string): Record<string, string> {
++export function functionalityParameters(id: string): Record<string, string> {
+   const entry = resolveFunctionalityEntry(id) as { Parameter?: unknown; parameters?: unknown } | undefined;
+   return normalizeParameters(entry?.Parameter ?? entry?.parameters);
+ }
+@@ -208,8 +208,33 @@ function allowedFormElements(id: string): string[] | undefined {
+   return undefined;
+ }
+ 
++/**
++ * Whether a functionality is intended for a form element of the given widget **class name** (e.g.
++ * `XFieldSet`, `XContainer`, `XTextField`). When the functionality declares no supported element
++ * types (or the requested type is unknown/empty) the check is **fail-open** — the functionality is
++ * considered applicable, exactly like the untyped EP-signature case.
++ */
++export function functionalityAppliesTo(id: string, elementType: string | undefined): boolean {
++  const allowed = allowedFormElements(id);
++  if (!allowed || allowed.length === 0) {
++    return true;
++  }
++  const type = String(elementType ?? "")
++    .trim()
++    .toLowerCase();
++  if (type === "") {
++    return true;
++  }
++  return allowed.some(
++    (entry) =>
++      String(entry ?? "")
++        .trim()
++        .toLowerCase() === type,
++  );
++}
++
+ /** The union of allowed widget class names across the selected functionalities (empty = any). */
+-function allowedFormElementsFor(ids: string[]): Set<string> {
++export function allowedFormElementsFor(ids: string[]): Set<string> {
+   const allowed = new Set<string>();
+   for (const id of ids) {
+     for (const type of allowedFormElements(id) ?? []) {
+@@ -302,18 +327,47 @@ function fetchInstalledWidgetTypes(): void {
+  * Extracts a datatype hint (`{boolean}`, `{string}`, …) from a parameter's description, so boolean
+  * parameters render as checkboxes and all others as text inputs. Missing hint ⇒ `"string"`.
+  */
+-function parameterType(description: string): "boolean" | "string" {
++export function parameterType(description: string): "boolean" | "string" {
+   const match = /\{\s*([A-Za-z]+)\s*\}/.exec(String(description ?? ""));
+   return match?.[1]?.toLowerCase() === "boolean" ? "boolean" : "string";
+ }
+ 
+ /** Removes the leading `{Type}` hint from a description for display. */
+-function parameterLabel(description: string): string {
++export function parameterLabel(description: string): string {
+   return String(description ?? "")
+     .replace(/^\s*\{\s*[A-Za-z]+\s*\}\s*/, "")
+     .trim();
+ }
+ 
++/**
++ * Reads the current value of one `data-cb-*` attribute from an item's persisted property bag.
++ * Reused by both the Functionality widget editor (target = the contained child) and the per-element
++ * CodBi editor (target = the selected element itself).
++ */
++export function currentAttributeValueForItem(item: IItemLike | undefined, name: string): string {
++  try {
++    const props = item?.getPersist?.()?.properties as
++      | { attributes?: Array<{ text?: string; value?: string }> }
++      | undefined;
++    const attrs = props?.attributes;
++    if (Array.isArray(attrs)) {
++      const wanted = name.toLowerCase();
++      const found = attrs.find(
++        (entry) =>
++          String(entry?.text ?? "")
++            .trim()
++            .toLowerCase() === wanted,
++      );
++      if (found) {
++        return String(found.value ?? "");
++      }
++    }
++  } catch {
++    /* ignore */
++  }
++  return "";
++}
++
+ /**
+  * The **Functionality** widget's composite configurator (a single {@link Editors.BaseEditor} bound
+  * to the widget's `element` property, rendering the whole configuration):
+diff --git a/src/main/web/packages/designer/src/js/MirrorSelect.ts b/src/main/web/packages/designer/src/js/MirrorSelect.ts
+index 1806ec8b..b9daae2a 100644
+--- a/src/main/web/packages/designer/src/js/MirrorSelect.ts
++++ b/src/main/web/packages/designer/src/js/MirrorSelect.ts
+@@ -85,13 +85,6 @@ export function ensureCodbiBranding(): void {
+       `url("${resourceUrl("/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/mirror-icon.svg")}")`,
+     );
+   }
+-  // Icon for the Functionality widget (see `XFunctionality.getIcon()` / `getCssData()`).
+-  if (!root.style.getPropertyValue("--codbi-functionality-icon-url")) {
+-    root.style.setProperty(
+-      "--codbi-functionality-icon-url",
+-      `url("${resourceUrl("/com/github/xima_formcycle_entwicklerkreis/fc/plugin/codbi/functionality-icon.svg")}")`,
+-    );
+-  }
+ }
+ 
+ /** Builds the plugin servlet URL used by the dropdowns. */
+diff --git a/src/main/web/packages/designer/src/js/register-custom-form-properties.ts b/src/main/web/packages/designer/src/js/register-custom-form-properties.ts
+index a433a4f7..3e58f4fb 100644
+--- a/src/main/web/packages/designer/src/js/register-custom-form-properties.ts
++++ b/src/main/web/packages/designer/src/js/register-custom-form-properties.ts
+@@ -44,6 +44,19 @@ export function registerCustomFormProperties(): void {
+     title: "ALT + V",
+     availableIf: WhenCodBiEnabled,
+   });
++  // "Preview mode": when enabled, a preview switch appears on every form element in the design
++  // canvas so each element's CodBi functionalities can be previewed in isolation (see
++  // `CodbiElementMarkers.ts`).
++  registerCustomFormProperty({
++    editor: CodbiSwitchEditorType,
++    cat: Constants["designer.category.codbi_panel"],
++    property: Constants["designer.property.preview_elements"],
++    label: i18n("designer.property.preview_elements"),
++    availableIf: WhenCodBiEnabled,
++    // The companion "always show the reference" (= detailed) switch belongs next to the "Mark
++    // elements" marker switch only; do NOT duplicate it after the preview switch.
++    showCompanion: false,
++  });
+   // Configuration template
+   registerCustomFormProperty({
+     editor: "SelectEditor",
+diff --git a/src/main/web/packages/form/src/js/Configurations/Holistic.CSS.Standard.ts b/src/main/web/packages/form/src/js/Configurations/Holistic.CSS.Standard.ts
+index 10d97b24..1b37710e 100644
+--- a/src/main/web/packages/form/src/js/Configurations/Holistic.CSS.Standard.ts
++++ b/src/main/web/packages/form/src/js/Configurations/Holistic.CSS.Standard.ts
+@@ -260,6 +260,17 @@ export function loadConfig(): void {
+         /* #region Paragraphs etc. */
+         p, h1, h2, h3, h4, h5, h6, ul, span { color : #ACCENT_DM ;}
+         /* #endregion Paragraphs etc. */
++        /* #region Header */
++        .XFieldSet h2,
++        .CodBi_HTML_Panel_Header h2,
++        .xm-form.modern .CXHeader *     { color: green !important ;}
++    
++        .xm-form.modern H1,
++        .xm-form.modern .CXHeader * H1,
++        .xm-form.modern H3  { color: darkorange !important ;}
++    
++        .xm-form.modern H3  { color: green !important ;}
++        /* #endregion Header*/
+         /* #region Print */
+         @media print {
+           .xm-form .xm-content div.print.XSpan { background-color: #ACCENT_DM10 !important ;}
+diff --git a/src/main/web/packages/form/src/js/Functionalities/ai.llama.chat.ts b/src/main/web/packages/form/src/js/Functionalities/ai.llama.chat.ts
+index 14f9761e..62ba77cb 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/ai.llama.chat.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/ai.llama.chat.ts
+@@ -157,6 +157,7 @@ export class AI_LLAMA_CHAT {
+     )
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextArea */
+     // #region Config initialization
+     const $ = getJQuery();
+     const chatDisplay = toProcess as HTMLTextAreaElement;
+diff --git a/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.qa.ts b/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.qa.ts
+index a42bfd54..657fbccd 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.qa.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.qa.ts
+@@ -169,6 +169,7 @@ export class AI_LLAMA_STANDARD_QA {
+     @EQ.PRE("file", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XUpload */
+     (toProcess as HTMLInputElement).addEventListener("change", async (event) => {
+       // #region Check if early exit is appropriate (no files selected)
+       const files = (toProcess as HTMLInputElement).files;
+diff --git a/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtqa.ts b/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtqa.ts
+index 76fdd0d9..36ffc3e0 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtqa.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtqa.ts
+@@ -109,6 +109,7 @@ export class AI_LLAMA_STANDARD_TXTQA {
+     )
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField, XTextArea */
+     // #region Determine if early exit is appropriate.
+     const tagName = (toProcess as HTMLElement).tagName.toUpperCase();
+     const inputType = (toProcess as HTMLInputElement).type?.toLowerCase();
+diff --git a/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtverify.ts b/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtverify.ts
+index bef07add..5cd3fe05 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtverify.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/ai.llama.standard.txtverify.ts
+@@ -114,6 +114,7 @@ export class AI_LLAMA_STANDARD_TXTVERIFY {
+     )
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField, XTextArea */
+     // #region Validate element type
+     const tagName = (toProcess as HTMLElement).tagName.toUpperCase();
+     const inputType = (toProcess as HTMLInputElement).type?.toLowerCase();
+diff --git a/src/main/web/packages/form/src/js/Functionalities/ai.ocr.ts b/src/main/web/packages/form/src/js/Functionalities/ai.ocr.ts
+index db86ae46..18ac4e08 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/ai.ocr.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/ai.ocr.ts
+@@ -102,6 +102,7 @@ export class AI_OCR {
+     @EQ.PRE("file", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XUpload */
+     (toProcess as HTMLInputElement).addEventListener("change", async (event) => {
+       const container =
+         (toProcess as HTMLElement).closest(".XContainer, .XFieldSet") ??
+diff --git a/src/main/web/packages/form/src/js/Functionalities/date.frame.ts b/src/main/web/packages/form/src/js/Functionalities/date.frame.ts
+index 7b22c3e5..c7e41b1d 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/date.frame.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/date.frame.ts
+@@ -51,6 +51,7 @@ export class Date_Frame {
+     @EQ.PRE("text", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     const maximumField = INSTANCE.tsCheck<HTMLInputElement>(
+       toProcess.parentElement.parentElement.querySelector(toLoad.maxfield as string),
+       HTMLInputElement,
+diff --git a/src/main/web/packages/form/src/js/Functionalities/date.min.ts b/src/main/web/packages/form/src/js/Functionalities/date.min.ts
+index de1b0041..ecdd2e7d 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/date.min.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/date.min.ts
+@@ -51,6 +51,7 @@ export class Date_Min {
+     @EQ.PRE("text", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     const $ = getJQuery();
+     // If JQuery's datepicker hasn't been initialized yet...
+     if ($(toProcess).data("datepicker") === 1) {
+diff --git a/src/main/web/packages/form/src/js/Functionalities/date.noweekends.ts b/src/main/web/packages/form/src/js/Functionalities/date.noweekends.ts
+index e0a61e0a..b29cd15c 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/date.noweekends.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/date.noweekends.ts
+@@ -40,6 +40,7 @@ export class Date_NoWeekends {
+     @EQ.PRE("text", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     const $ = getJQuery();
+     // If JQuery's datepicker hasn't been initialized yet
+     if ($(toProcess).data("datepicker") === 1) {
+diff --git a/src/main/web/packages/form/src/js/Functionalities/date.time.join.span.ts b/src/main/web/packages/form/src/js/Functionalities/date.time.join.span.ts
+index 498923bd..03146c02 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/date.time.join.span.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/date.time.join.span.ts
+@@ -72,6 +72,7 @@ export class Date_Time_Join_Span {
+     @INSTANCE.PRE(Element, undefined, "Is it not an element that is tagged with this functionality?")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XContainer, XContainerInvisible, XFieldSet */
+     const $ = getJQuery();
+     // #region The tagged element is the scope within which the fields are searched.
+     const scope: ParentNode = toProcess;
+diff --git a/src/main/web/packages/form/src/js/Functionalities/date.time.join.ts b/src/main/web/packages/form/src/js/Functionalities/date.time.join.ts
+index e16061e9..9a682efb 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/date.time.join.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/date.time.join.ts
+@@ -63,6 +63,7 @@ export class Date_Time_Join {
+     @INSTANCE.PRE(HTMLInputElement, undefined, "Is it not an <input/> that is tagged with this functionality?")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     const $ = getJQuery();
+     // #region Resolve the container the tagged {@link Element} is within (falls back to the page).
+     const container: ParentNode = (toProcess as HTMLElement).closest(".XContainer, .XFieldSet") ?? document;
+diff --git a/src/main/web/packages/form/src/js/Functionalities/form.navigator.ts b/src/main/web/packages/form/src/js/Functionalities/form.navigator.ts
+index 8393ac14..b5e7f271 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/form.navigator.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/form.navigator.ts
+@@ -50,6 +50,7 @@ export class Form_Navigator {
+     @INSTANCE.PRE(HTMLDivElement, undefined, "Is it not a <div> that is tagged with this functionality?")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XContainer, XContainerInvisible, XFieldSet */
+     const $ = getJQuery();
+     const pages: Array<Element> = $(".XPage").toArray();
+     const pageNames: Array<string> = pages.map((page) => page.getAttribute("data-name")) as Array<string>;
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.blacklist.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.blacklist.ts
+index 3ac38ac0..2e46c18f 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.blacklist.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.blacklist.ts
+@@ -46,6 +46,7 @@ export class HTML_Input_Blacklist {
+     @EQ.PRE("text", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     // #region Normalize Parameter.
+     toLoad.separator = toLoad.separator || ", ";
+     toLoad.showblacklist = toLoad.showblacklist
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.cleave.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.cleave.ts
+index 3c6ff6f9..fbbed9b3 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.cleave.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.cleave.ts
+@@ -46,6 +46,7 @@ export class HTML_Input_Cleave {
+     @EQ.PRE("text", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     // #region Normalize Arrayed-Parameter.
+     if (Array.isArray(toLoad.config)) {
+       toLoad.config = (toLoad.config as Array<string>)[0];
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.noautocomplete.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.noautocomplete.ts
+index 6741b670..8763c53e 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.noautocomplete.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.noautocomplete.ts
+@@ -32,6 +32,8 @@ export class HTML_Input_NoAutocomplete {
+     @EQ.PRE("text", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
++
+     if (toProcess.tagName === "INPUT") {
+       toProcess.setAttribute("autocomplete", "off");
+     } else {
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.regex.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.regex.ts
+index 48bff31b..57c619a1 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.regex.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.regex.ts
+@@ -45,6 +45,7 @@ export class HTML_Input_REGEX {
+     @EQ.PRE("text", false, "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     // #region Normalize Parameter.
+     if (toLoad.expression) {
+       toLoad.expression = (toLoad.expression as string).replace(/°\{/g, "{").replace(/°\}/g, "}").replace(/°/g, "^");
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.tinymce.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.tinymce.ts
+index ef7faffb..985e4841 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.tinymce.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.tinymce.ts
+@@ -133,6 +133,7 @@ export class HTML_Input_TinyMCE {
+     @INSTANCE.PRE(HTMLTextAreaElement, undefined, "Is it not a <textarea> that is tagged with this functionality?")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextArea */
+     const textarea = toProcess as HTMLTextAreaElement;
+     // #region Generate a unique ID for the editor if not already present.
+     if (!textarea.id) {
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.trans.capital.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.trans.capital.ts
+index 228df752..d74e4c88 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.trans.capital.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.trans.capital.ts
+@@ -28,6 +28,8 @@ export class HTML_Input_Trans_Capital extends HTML_Input_Transformer {
+    * @param toLoad    As provided bny the **CodBi**.
+    * @param toProcess As provided bny the **CodBi**. */
+   public static override functionality(toLoad: { [key: string]: unknown }, toProcess: Element): void {
++    /** @funcElement XTextField */
++
+     HTML_Input_Transformer.functionality(toLoad, toProcess, HTML_Input_Trans_Capital.transformer);
+   }
+ }
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.trans.ntw.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.trans.ntw.ts
+index 1e2894e7..7a9ad46e 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.trans.ntw.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.trans.ntw.ts
+@@ -61,6 +61,8 @@ export class HTML_Input_Trans_NTW extends HTML_Input_Transformer {
+     @EQ.PRE("text", false, "@type", 'Isn\'t it an <input type = "text"> that is tagged by this functionality?')
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
++
+     HTML_Input_Transformer.functionality(toLoad, toProcess, HTML_Input_Trans_NTW.transformer);
+   }
+ }
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.trans.regex.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.trans.regex.ts
+index d4d76dc0..045392f2 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.trans.regex.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.trans.regex.ts
+@@ -32,6 +32,8 @@ export class HTML_Input_Trans_RegEx extends HTML_Input_Transformer {
+    * @param toLoad    As provided bny the **CodBi**.
+    * @param toProcess As provided bny the **CodBi**. */
+   public static override functionality(toLoad: { [key: string]: unknown }, toProcess: Element): void {
++    /** @funcElement XTextField */
++
+     HTML_Input_Transformer.functionality(toLoad, toProcess, HTML_Input_Trans_RegEx.transformer);
+   }
+ }
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.input.transformer.ts b/src/main/web/packages/form/src/js/Functionalities/html.input.transformer.ts
+index 3fc431cc..856095bb 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.input.transformer.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.input.transformer.ts
+@@ -40,6 +40,7 @@ export class HTML_Input_Transformer {
+       toLoad: { [key: string]: unknown },
+     ) => string = HTML_Input_Transformer.transformer,
+   ): void {
++    /** @funcElement XTextField */
+     const $ = getJQuery();
+     // #region Perform transformation
+     toProcess.addEventListener("change", (event) => {
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.panel.accordion.ts b/src/main/web/packages/form/src/js/Functionalities/html.panel.accordion.ts
+index 29a18531..480f1e62 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.panel.accordion.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.panel.accordion.ts
+@@ -39,6 +39,7 @@ export class HTML_Panel_Accordion {
+     )
+     toProcess: Element,
+   ): undefined {
++    /** @funcElement XContainer, XContainerInvisible, XFieldSet */
+     if (toLoad.accordion === undefined || XFC_METADATA.requestType === "print") {
+       return;
+     }
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.panel.ts b/src/main/web/packages/form/src/js/Functionalities/html.panel.ts
+index 180b0a09..aad359c5 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.panel.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.panel.ts
+@@ -30,10 +30,6 @@ export function decodeSeparatorWhitespaceEscapes(value: string): string {
+ /**
+  * Provides the {@link HTML_Panel.functionality }.
+  *
+- * @funcElement XContainer
+- * @funcElement XContainerInvisible
+- * @funcElement XFieldSet
+- *
+  * @remarks
+  * Maintainer: Salvatore Callari (Salvatore.Callari@Ansbach.net) */
+ // biome-ignore lint/complexity/noStaticOnlyClass: Proactive Design.
+@@ -168,6 +164,7 @@ export class HTML_Panel {
+     )
+     toProcess: Element,
+   ): undefined {
++    /** @funcElement XContainer, XContainerInvisible, XFieldSet */
+     if (XFC_METADATA.requestType === "print") {
+       return;
+     }
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.select.favorites.ts b/src/main/web/packages/form/src/js/Functionalities/html.select.favorites.ts
+index e926ae3c..5bb0d57e 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.select.favorites.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.select.favorites.ts
+@@ -63,6 +63,7 @@ export class HTML_Select_Favorites {
+     @INSTANCE.PRE(HTMLSelectElement, undefined, "Is it not a <select/> that is tagged with this functionality?")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XSelect */
+     const $ = getJQuery();
+     let lastSelection: string =
+       toLoad.initialelement && typeof toLoad.initialelement === "string"
+diff --git a/src/main/web/packages/form/src/js/Functionalities/html.select.injection.ts b/src/main/web/packages/form/src/js/Functionalities/html.select.injection.ts
+index d1515d80..7f5e01a8 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/html.select.injection.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/html.select.injection.ts
+@@ -47,6 +47,7 @@ export class HTML_Select_Injection {
+     @INSTANCE.PRE(HTMLSelectElement, undefined, "Is it not a <select/> that is tagged with this functionality?")
+     toProcess: Element,
+   ): undefined {
++    /** @funcElement XSelect */
+     // #region Delete the "HTMLSelectElement"'s "innerHTML" if "ReClean" is TRUE.
+     if (toLoad.reclean) {
+       if (
+diff --git a/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.set.ts b/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.set.ts
+index d6e43bc5..c312da4a 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.set.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.set.ts
+@@ -22,6 +22,7 @@ export class LDAP_Autocomplete_Set {
+    * values filled in automatically according to their LDAP-Property. */
+   @DBC.ParamvalueProvider
+   public static functionality(toLoad: { [key: string]: string }, toProcess: Element): void {
++    /** @funcElement XContainer, XContainerInvisible, XFieldSet */
+     // #region Define match-listener routine.
+     const matchListener = (ldapResult, origin) => {
+       let current = toProcess.querySelector(".CodBi_LDAP_AC_Mail");
+diff --git a/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.ts b/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.ts
+index 50c900fe..b7525297 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/ldap.autocomplete.ts
+@@ -64,6 +64,7 @@ export class LDAP_Autocomplete {
+     @EQ.PRE("text", false, "type", 'Isn\'t the tagged <input type = "text"/> ?')
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     const getLdapUrl = (): string | undefined => {
+       if (toLoad.url) {
+         return toLoad.url;
+diff --git a/src/main/web/packages/form/src/js/Functionalities/media.image.cropper.ts b/src/main/web/packages/form/src/js/Functionalities/media.image.cropper.ts
+index fa662aff..255bc00a 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/media.image.cropper.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/media.image.cropper.ts
+@@ -66,6 +66,7 @@ export class Media_Image_Cropper {
+     )
+     toProcess: Element,
+   ): void {
++    /** @funcElement XContainer, XContainerInvisible, XFieldSet */
+     const container: HTMLElement | undefined = toProcess.querySelector(toLoad.container as string);
+     // Do nothing if there's no image container.
+     if (container === undefined) {
+diff --git a/src/main/web/packages/form/src/js/Functionalities/media.input.speech.ts b/src/main/web/packages/form/src/js/Functionalities/media.input.speech.ts
+index a70ab114..9e95e1ad 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/media.input.speech.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/media.input.speech.ts
+@@ -173,6 +173,7 @@ export class MEDIA_INPUT_SPEECH {
+     )
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField, XTextArea */
+     const field = toProcess as HTMLInputElement | HTMLTextAreaElement;
+ 
+     MEDIA_INPUT_SPEECH.ensureStyles();
+diff --git a/src/main/web/packages/form/src/js/Functionalities/media.input.speech.whisper.ts b/src/main/web/packages/form/src/js/Functionalities/media.input.speech.whisper.ts
+index 00a3ba76..a860610b 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/media.input.speech.whisper.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/media.input.speech.whisper.ts
+@@ -87,6 +87,7 @@ export class Media_Input_Speech_Whisper {
+     )
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField, XTextArea */
+     const field = toProcess as HTMLInputElement | HTMLTextAreaElement;
+ 
+     Media_Input_Speech_Whisper.ensureStyles();
+diff --git a/src/main/web/packages/form/src/js/Functionalities/media.multipleupload.ts b/src/main/web/packages/form/src/js/Functionalities/media.multipleupload.ts
+index 5dee7a34..c66af34a 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/media.multipleupload.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/media.multipleupload.ts
+@@ -38,6 +38,7 @@ export class Media_MultipleUpload {
+     @EQ.PRE("file", false, 'Is it not an <input type = "file"> that is tagged with this functionality?', "type")
+     toProcess: Element,
+   ): void {
++    /** @funcElement XUpload */
+     const maximum = toLoad.maximum ? Number.parseInt(toLoad.maximum) : 2;
+ 
+     // Resolve the label text element: prefer a <span> inside the <label>. If no <span> exists,
+diff --git a/src/main/web/packages/form/src/js/Functionalities/openplz.autocomplete.ts b/src/main/web/packages/form/src/js/Functionalities/openplz.autocomplete.ts
+index 3b650711..44d882cf 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/openplz.autocomplete.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/openplz.autocomplete.ts
+@@ -98,6 +98,7 @@ export class OpenPLZ_Autocomplete {
+     @EQ.PRE("text", false, "type", 'Isn\'t the tagged <input type = "text"/> ?')
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     const targetResultProperty =
+       toLoad.targetdata.toLowerCase() === "localities" || toLoad.targetdata.toLowerCase() === "streets"
+         ? "name"
+diff --git a/src/main/web/packages/form/src/js/Functionalities/time.frame.ts b/src/main/web/packages/form/src/js/Functionalities/time.frame.ts
+index 2bff940b..c762ef47 100644
+--- a/src/main/web/packages/form/src/js/Functionalities/time.frame.ts
++++ b/src/main/web/packages/form/src/js/Functionalities/time.frame.ts
+@@ -47,6 +47,7 @@ export class Time_Frame {
+     @EQ.PRE("text", false, "type", 'Is it not an <input type = "time"> that is tagged with this functionality?')
+     toProcess: Element,
+   ): void {
++    /** @funcElement XTextField */
+     const maximumField: HTMLInputElement = toProcess.parentElement.parentElement.querySelector(
+       toLoad.maxfield as string,
+     ) as HTMLInputElement;

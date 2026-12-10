@@ -361,16 +361,16 @@ class GuardianHoneypotServletAction : IPluginServletAction {
       append("<div>")
       append("<label for=\"honeypotAlertTo\">")
           .append(escapeHtml(localize("codbi.config.alertTo", locale)))
-          .append("</label>")
-      append("<input class=\"mail-field\" type=\"text\" id=\"honeypotAlertTo\" name=\"honeypotAlertTo\"")
+          .append("<span class=\"req\">*</span></label>")
+      append("<input class=\"mail-field\" type=\"text\" id=\"honeypotAlertTo\" name=\"honeypotAlertTo\" required")
           .append(mailDisabled)
           .append(" value=\"").append(escapeHtml(settings.honeypotAlertTo.orEmpty())).append("\">")
       append("</div>")
       append("<div>")
       append("<label for=\"honeypotAlertFrom\">")
           .append(escapeHtml(localize("codbi.config.alertFrom", locale)))
-          .append("</label>")
-      append("<input class=\"mail-field\" type=\"text\" id=\"honeypotAlertFrom\" name=\"honeypotAlertFrom\"")
+          .append("<span class=\"req\">*</span></label>")
+      append("<input class=\"mail-field\" type=\"text\" id=\"honeypotAlertFrom\" name=\"honeypotAlertFrom\" required")
           .append(mailDisabled)
           .append(" value=\"").append(escapeHtml(settings.honeypotAlertFrom.orEmpty())).append("\">")
       append("</div>")
@@ -380,8 +380,8 @@ class GuardianHoneypotServletAction : IPluginServletAction {
       append("<div>")
       append("<label for=\"honeypotAlertSubject\">")
           .append(escapeHtml(localize("codbi.config.alertSubject", locale)))
-          .append("</label>")
-      append("<input class=\"mail-field\" type=\"text\" id=\"honeypotAlertSubject\" name=\"honeypotAlertSubject\"")
+          .append("<span class=\"req\">*</span></label>")
+      append("<input class=\"mail-field\" type=\"text\" id=\"honeypotAlertSubject\" name=\"honeypotAlertSubject\" required")
           .append(mailDisabled)
           .append(" value=\"").append(escapeHtml(settings.honeypotAlertSubject.orEmpty())).append("\">")
       append("</div>")
@@ -679,7 +679,8 @@ class GuardianHoneypotServletAction : IPluginServletAction {
         .codbi-config h1 { font-size: 22px; margin: 8px 0 4px; }
         .codbi-config .sub { color:#616e7c; margin-bottom: 24px; }
         .codbi-config .flash { background:#d1fae5; border:1px solid #34d399; color:#065f46; padding:10px 14px; border-radius:6px; margin-bottom:16px; }
-        .codbi-config .brand { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0; }
+        .codbi-config .brand { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0; position:sticky; top:0; z-index:10; background:#fff; padding:8px 0; }
+        .codbi-config .brand::after { content:""; position:absolute; left:0; right:0; bottom:-18px; height:18px; background:linear-gradient(to bottom, #fff 0%, rgba(255,255,255,0) 100%); pointer-events:none; }
         .codbi-config .brand-text { min-width:0; }
         .codbi-config .brand-title { display:block; font-size:30px; font-weight:600; color:#1f2933; line-height:1.2; animation:codbiHeaderIn 1s ease-out both; }
         .codbi-config .brand img { display:block; width:140px; height:auto; flex:0 0 auto; animation:codbiLogoIn .5s ease-out both; }
@@ -690,6 +691,7 @@ class GuardianHoneypotServletAction : IPluginServletAction {
         @keyframes codbiRise { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:translateY(0); } }
         @media (prefers-reduced-motion: reduce) { .codbi-config .anim-row, .codbi-config .brand-title, .codbi-config .brand img { animation:none; opacity:1; transform:none; } }
         .codbi-config label { display:block; font-weight:600; margin:18px 0 6px; }
+        .codbi-config .req { color:darkorange; }
         .codbi-config .check label { display:inline; margin:0; }
         .codbi-config select, .codbi-config input[type=text], .codbi-config input[type=number] { width:100%; box-sizing:border-box; padding:8px 10px; border:2px solid darkorange; border-radius:6px; font:inherit; }
         .codbi-config select:disabled, .codbi-config input:disabled { background:#f5f7fa; color:#9aa5b1; cursor:not-allowed; }

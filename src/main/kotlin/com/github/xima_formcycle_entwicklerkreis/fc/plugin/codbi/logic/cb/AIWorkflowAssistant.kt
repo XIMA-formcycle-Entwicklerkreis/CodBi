@@ -95,7 +95,7 @@ class AIWorkflowAssistant : IPluginServletAction {
                     .find { it.key.equals("X-Action", ignoreCase = true) }
                     ?.value
             when (action) {
-              "Models" -> handleModels()
+              "Models" -> handleModels(params)
               "Run" -> handleRun(params)
               else -> jsonResponse("""{"error":"Unknown action"}""")
             }
@@ -150,8 +150,13 @@ class AIWorkflowAssistant : IPluginServletAction {
 
   // region Handlers
 
-  private fun handleModels(): IPluginServletActionRetVal {
-    val models = Standard.availableModels
+  private fun handleModels(params: IPluginServletActionParams): IPluginServletActionRetVal {
+    if (!AiSystemConfigProvider.aiAvailableFor(params)) {
+      return jsonResponse("""{"error":"AI service not available"}""")
+    }
+    val instance = Standard.instance ?: return jsonResponse("""{"error":"AI service not ready"}""")
+    val mandantId = AiSystemConfigProvider.resolveMandantId(params)
+    val models = instance.effectiveModels(mandantId)
     if (models.isEmpty()) {
       return jsonResponse("""{"error":"AI service not available"}""")
     }
@@ -159,9 +164,17 @@ class AIWorkflowAssistant : IPluginServletAction {
   }
 
   private fun handleRun(params: IPluginServletActionParams): IPluginServletActionRetVal {
+    if (!AiSystemConfigProvider.aiAvailableFor(params)) {
+      return jsonResponse("""{"error":"AI service not available"}""")
+    }
     val modelId =
         params.headerMap.entries.find { it.key.equals("X-Model", ignoreCase = true) }?.value
             ?: return jsonResponse("""{"error":"Missing X-Model header"}""")
+    val instance = Standard.instance ?: return jsonResponse("""{"error":"AI service not ready"}""")
+    val mandantId = AiSystemConfigProvider.resolveMandantId(params)
+    if (!instance.isModelAllowed(mandantId, modelId)) {
+      return jsonResponse("""{"error":"AI model not available for this mandant"}""")
+    }
 
     val prompt =
         params.requestParameters["prompt"]?.firstOrNull()
@@ -174,8 +187,6 @@ class AIWorkflowAssistant : IPluginServletAction {
     val workflowVersionId =
         workflowVersionIdStr.toLongOrNull()
             ?: return jsonResponse("""{"error":"Invalid workflowVersionId (must be a number)"}""")
-
-    val instance = Standard.instance ?: return jsonResponse("""{"error":"AI service not ready"}""")
 
     // Multi-turn context-fetching protocol:
     //   Phase 1 — AI call with just the prompt; if the AI signals it needs form or workflow

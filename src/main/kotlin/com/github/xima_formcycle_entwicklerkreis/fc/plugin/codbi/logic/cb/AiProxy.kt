@@ -188,11 +188,8 @@ class AiProxy : AI() {
         ?.toIntOrNull()
         ?.takeIf { it > 0 }
         ?.let { MailBridge.maxMailsPerSession = it }
-    configData.properties
-        .getProperty("AI_Mail_Disclaimer")
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?.let { MailBridge.aiDisclaimer = it }
+    MailBridge.aiDisclaimer =
+        MailBridge.normalizeDisclaimer(configData.properties.getProperty("AI_Mail_Disclaimer"))
     configData.properties
         .getProperty("AI_Workflow_DefaultFromEmail")
         ?.trim()

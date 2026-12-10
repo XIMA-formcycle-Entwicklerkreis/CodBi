@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!--
+      Per-mandant CodBi AI / Frontend configuration. One row per mandant; the setting column is
+      nullable so NULL means "inherit from the system-wide row / plugin property".
+    -->
+    <changeSet id="codbi-ai-frontend-settings-1" author="codbi">
+        <comment>
+            Create the per-mandant CodBi AI / Frontend configuration table (queue-position badge).
+        </comment>
+        <createTable tableName="codbi_ai_frontend_settings">
+            <column name="mandant_id" type="BIGINT">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="queue_badge_enabled" type="BOOLEAN"/>
+        </createTable>
+        <rollback>
+            <dropTable tableName="codbi_ai_frontend_settings"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="codbi-ai-frontend-settings-2" author="codbi">
+        <comment>
+            Add the nullable Brave Search columns (per-tenant overrides) to the AI / Frontend settings
+            table. A NULL value means "not set at this level" and inherits from the system-wide row /
+            plugin property. The API key is an optional override and is never echoed back to any page.
+        </comment>
+        <addColumn tableName="codbi_ai_frontend_settings">
+            <column name="brave_search_enabled" type="BOOLEAN"/>
+            <column name="brave_search_api_key" type="VARCHAR(512)"/>
+            <column name="brave_search_max_results" type="INT"/>
+            <column name="brave_search_filter_results" type="BOOLEAN"/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_ai_frontend_settings" columnName="brave_search_filter_results"/>
+            <dropColumn tableName="codbi_ai_frontend_settings" columnName="brave_search_max_results"/>
+            <dropColumn tableName="codbi_ai_frontend_settings" columnName="brave_search_api_key"/>
+            <dropColumn tableName="codbi_ai_frontend_settings" columnName="brave_search_enabled"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

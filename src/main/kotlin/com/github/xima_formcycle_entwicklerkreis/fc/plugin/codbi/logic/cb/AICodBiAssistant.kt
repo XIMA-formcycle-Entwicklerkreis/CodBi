@@ -165,7 +165,9 @@ class AICodBiAssistant : IPluginServletAction {
    * is inert until it is deliberately configured.
    */
   private fun auxModelFor(role: AuxRole, selected: String): String =
-      routeAuxModel(selected, auxModels[role])
+      routeAuxModel(
+          selected,
+          auxModels[role] ?: AiSystemConfigProvider.auxModelFor(AiSystemConfigProvider.currentMandantId()))
 
   /** Records one AI inference of the current run from already-resolved token counts. */
   private fun reportTrip(
@@ -432,11 +434,22 @@ class AICodBiAssistant : IPluginServletAction {
    * tokens.
    */
   private fun cacheFriendlyFor(modelId: String): Boolean =
-      when (promptCachingMode) {
+      when (promptCachingModeFor()) {
         PromptCachingMode.OFF -> false
         PromptCachingMode.ON -> true
         PromptCachingMode.AUTO ->
             Standard.instance?.priceForModel(modelId)?.pricePerMCachedInput != null
+      }
+
+  /** Resolves the effective prompt-caching mode for the current request's mandant. */
+  private fun promptCachingModeFor(): PromptCachingMode =
+      when (
+          AiSystemConfigProvider.promptCachingFor(AiSystemConfigProvider.currentMandantId())
+              .trim()
+              .lowercase()) {
+        "1", "true", "yes", "on", "enabled", "always" -> PromptCachingMode.ON
+        "auto" -> PromptCachingMode.AUTO
+        else -> PromptCachingMode.OFF
       }
 
   override fun getName(): String = "CodBi_AICodBiAssistant"
@@ -454,24 +467,29 @@ class AICodBiAssistant : IPluginServletAction {
       FormcycleElementFilter.runForRequest(allowedWidgets, allowedNodes, allowedTriggers) {
         val action =
             params.headerMap.entries.find { it.key.equals("X-Action", ignoreCase = true) }?.value
-        when (action) {
-          "Models" -> handleModels()
-          "Run" -> handleRun(params)
-          "AppointmentPlan" -> handleAppointmentPlan(params)
-          "Status" -> handleStatus()
-          "AvailableElements" -> handleAvailableElements(params)
-          "Log" -> handleLog(params)
-          "SensitiveCheck" -> handleSensitiveCheck(params)
-          "ApplyLogEntry" -> handleApplyLogEntry(params)
-          "HistoryReport" -> handleHistoryReport(params)
-          "MatomoDashboard" -> handleMatomoDashboard(params)
-          "RestoreLocalElement" -> handleRestoreLocalElement(params)
-          "TouchWorkflow" -> handleTouchWorkflow(params)
-          "MirrorPush" -> handlePushMirror(params)
-          "DraftLocalElement" -> handleLocalElementDraft(params)
-          "CommitLocalElement" -> handleLocalElementCommit(params)
-          "SendMail" -> handleMailSend(params)
-          else -> jsonResponse("""{"error":"Unknown action"}""")
+        Standard.withMandantId(AiSystemConfigProvider.resolveMandantId(params))
+        try {
+          when (action) {
+            "Models" -> handleModels(params)
+            "Run" -> handleRun(params)
+            "AppointmentPlan" -> handleAppointmentPlan(params)
+            "Status" -> handleStatus()
+            "AvailableElements" -> handleAvailableElements(params)
+            "Log" -> handleLog(params)
+            "SensitiveCheck" -> handleSensitiveCheck(params)
+            "ApplyLogEntry" -> handleApplyLogEntry(params)
+            "HistoryReport" -> handleHistoryReport(params)
+            "MatomoDashboard" -> handleMatomoDashboard(params)
+            "RestoreLocalElement" -> handleRestoreLocalElement(params)
+            "TouchWorkflow" -> handleTouchWorkflow(params)
+            "MirrorPush" -> handlePushMirror(params)
+            "DraftLocalElement" -> handleLocalElementDraft(params)
+            "CommitLocalElement" -> handleLocalElementCommit(params)
+            "SendMail" -> handleMailSend(params)
+            else -> jsonResponse("""{"error":"Unknown action"}""")
+          }
+        } finally {
+          Standard.clearMandantId()
         }
       }
     }
@@ -939,11 +957,32 @@ class AICodBiAssistant : IPluginServletAction {
 
   // region Handlers
 
-  private fun handleModels(): IPluginServletActionRetVal {
-    val models = Standard.availableModels
-    if (models.isEmpty()) {
+  private fun handleModels(params: IPluginServletActionParams): IPluginServletActionRetVal {
+    if (!AiSystemConfigProvider.aiAvailableFor(params)) {
+      logger.warn(
+          "[AICodBiAssistant] Models request rejected: AI is not available for mandant ({})",
+          AiSystemConfigProvider.availabilityDiagnostics(params))
       return jsonResponse("""{"error":"AI service not available"}""")
     }
+    val instance = Standard.instance
+    if (instance == null) {
+      logger.warn("[AICodBiAssistant] Models request: Standard instance is not ready")
+      return jsonResponse("""{"error":"AI service not available"}""")
+    }
+    val mandantId = AiSystemConfigProvider.resolveMandantId(params)
+    val models = instance.effectiveModels(mandantId)
+    if (models.isEmpty()) {
+      logger.warn(
+          "[AICodBiAssistant] Models request: Standard has NO models " +
+              "(mandant={}, specialists={})",
+          mandantId,
+          instance.configuredSpecialists(mandantId).map { it.name })
+      return jsonResponse("""{"error":"AI service not available"}""")
+    }
+    logger.info(
+        "[AICodBiAssistant] Models request: {} model(s) {}",
+        models.size,
+        models.map { it.id })
     // Include the configured price (per 1M input/output tokens + currency) for each model so the
     // frontend can show it next to the model name in the assistant's model dropdown. Models
     // without a configured price omit these fields. The reasoning-effort option list and the
@@ -1004,19 +1043,28 @@ class AICodBiAssistant : IPluginServletAction {
                     add(
                         "usage",
                         JsonArray().apply {
-                          AI.parseFieldThresholds(AI.matomoFieldThresholdsUsage, "5,15,30")
+                          AI.parseFieldThresholds(
+                              AiSystemConfigProvider.matomoThresholdsUsageFor(
+                                  AiSystemConfigProvider.currentMandantId()),
+                              "5,15,30")
                               .forEach { add(it) }
                         })
                     add(
                         "dwell",
                         JsonArray().apply {
-                          AI.parseFieldThresholds(AI.matomoFieldThresholdsDwell, "10,20,30")
+                          AI.parseFieldThresholds(
+                              AiSystemConfigProvider.matomoThresholdsDwellFor(
+                                  AiSystemConfigProvider.currentMandantId()),
+                              "10,20,30")
                               .forEach { add(it) }
                         })
                     add(
                         "corrections",
                         JsonArray().apply {
-                          AI.parseFieldThresholds(AI.matomoFieldThresholdsCorrections, "1,3,10")
+                          AI.parseFieldThresholds(
+                              AiSystemConfigProvider.matomoThresholdsCorrectionsFor(
+                                  AiSystemConfigProvider.currentMandantId()),
+                              "1,3,10")
                               .forEach { add(it) }
                         })
                   })
@@ -3765,9 +3813,20 @@ class AICodBiAssistant : IPluginServletAction {
   }
 
   private fun handleRun(params: IPluginServletActionParams): IPluginServletActionRetVal {
+    if (!AiSystemConfigProvider.aiAvailableFor(params)) {
+      return jsonResponse("""{"error":"AI service not available"}""")
+    }
     val modelId =
         params.headerMap.entries.find { it.key.equals("X-Model", ignoreCase = true) }?.value
             ?: return jsonResponse("""{"error":"Missing X-Model header"}""")
+    val mandantId = AiSystemConfigProvider.resolveMandantId(params)
+    if (Standard.instance?.isModelAllowed(mandantId, modelId) != true) {
+      logger.warn(
+          "[AICodBiAssistant] Run rejected: model '{}' is not allowed for mandant {}",
+          modelId,
+          mandantId)
+      return jsonResponse("""{"error":"AI model not available for this mandant"}""")
+    }
 
     // Start a fresh trip list for THIS run (the collector is thread-local; a prefix left over from
     // a
@@ -5458,14 +5517,20 @@ class AICodBiAssistant : IPluginServletAction {
         LinkedHashSet<String>()
             .apply {
               formChanges?.let {
-                addAll(AiAssistantLog.usedSensitiveElements(it, AI.logSensitiveElements))
+                addAll(
+                    AiAssistantLog.usedSensitiveElements(
+                        it,
+                        AiSystemConfigProvider.logSensitiveElementsFor(
+                            AiSystemConfigProvider.currentMandantId())))
               }
               // FORMCYCLE workflow nodes are sensitive too: a configured node type (FC_EMAIL,
               // FC_SQL_STATEMENT, ...), a custom trigger type or a node name marks the change log
               // with the same red border + verification checkbox as a sensitive CodBi element.
               addAll(
                   AiAssistantLog.usedSensitiveWorkflowElements(
-                      workflowNodes, AI.logSensitiveElements))
+                      workflowNodes,
+                      AiSystemConfigProvider.logSensitiveElementsFor(
+                          AiSystemConfigProvider.currentMandantId())))
             }
             .sorted()
     // Destructive SQL statements the AI generated that were blocked by the backend sanitizer. Like
@@ -7038,11 +7103,11 @@ class AICodBiAssistant : IPluginServletAction {
         when {
           modelId.startsWith("ext-specialist:") ->
               specialistMaxFormReruns[modelId.removePrefix("ext-specialist:").lowercase()]
-                  ?: maxFormReruns
+                  ?: AiSystemConfigProvider.maxFormRerunsFor(AiSystemConfigProvider.currentMandantId())
           modelId.startsWith("specialist:") ->
               specialistMaxFormReruns[modelId.removePrefix("specialist:").lowercase()]
-                  ?: maxFormReruns
-          else -> maxFormReruns
+                  ?: AiSystemConfigProvider.maxFormRerunsFor(AiSystemConfigProvider.currentMandantId())
+          else -> AiSystemConfigProvider.maxFormRerunsFor(AiSystemConfigProvider.currentMandantId())
         }
 
     fun rerunWithCodbiDetails(
@@ -17586,10 +17651,12 @@ class AICodBiAssistant : IPluginServletAction {
     // instanceIds) with the rest as preview. Fail-open: at or under the cap (or cap <= 0) the full
     // block is used unchanged — byte-identical behaviour. The cap comparison happens on the FULL
     // structure so the decision is stable across the passes.
+    val effectiveWorkflowCap =
+        AiSystemConfigProvider.workflowExistingStructureCapFor(AiSystemConfigProvider.currentMandantId())
     val structureBounded =
-        workflowExistingStructureCap > 0 &&
+        effectiveWorkflowCap > 0 &&
             existingWorkflowStructure != null &&
-            existingWorkflowStructure.length > workflowExistingStructureCap
+            existingWorkflowStructure.length > effectiveWorkflowCap
     // The lean pass-1 preview is computed lazily and reused as the fallback for pass-2 when the
     // model did NOT demand node ids (see below).
     var pass1PreviewStructure: String? = null
@@ -17599,7 +17666,7 @@ class AICodBiAssistant : IPluginServletAction {
       logger.info(
           "[AICodBiAssistant] runWorkflowCreation: existing structure bounded — pass-1 uses preview ({} chars, cap={})",
           pass1PreviewStructure?.length ?: 0,
-          workflowExistingStructureCap)
+          effectiveWorkflowCap)
     }
     // The structure string + its bounded flag actually injected on the CURRENT pass. Kept mutable
     // so
@@ -20857,7 +20924,7 @@ class AICodBiAssistant : IPluginServletAction {
           chatContext?.length ?: 0,
           changeHistoryContext?.length ?: 0,
           formVariables?.length ?: 0,
-          workflowExistingStructureCap)
+          AiSystemConfigProvider.workflowExistingStructureCapFor(AiSystemConfigProvider.currentMandantId()))
       // When the workflow is being MODIFIED (nodes already exist), give the AI the FULL current
       // content of those nodes (customParameters — incl. an existing
       // FC_WRITE_FORM_RECORD_ATTRIBUTES
@@ -21057,7 +21124,9 @@ class AICodBiAssistant : IPluginServletAction {
    */
   private fun addCustomParametersPreview(node: JsonObject, custom: String?) {
     if (custom.isNullOrBlank()) return
-    val previewLen = workflowExistingStructurePreview
+    val previewLen =
+        AiSystemConfigProvider.workflowExistingStructurePreviewFor(
+            AiSystemConfigProvider.currentMandantId())
     node.addProperty(
         "customParameters",
         if (previewLen <= 0) "...[body omitted - demand-load full by node id]..."
@@ -31583,7 +31652,7 @@ class AICodBiAssistant : IPluginServletAction {
    */
   private fun buildSpecialistContext(modelId: String): String {
     val std = Standard.instance ?: return ""
-    val specialists = std.configuredSpecialists()
+    val specialists = std.configuredSpecialists(std.currentMandantId())
     val hasDefaultModel = std.hasDefaultModel()
     if (specialists.isEmpty()) return ""
 
@@ -34819,6 +34888,10 @@ When NO configured specialist sensibly matches the user's request:
      * run's selected model. Pure and side-effect free — it can never perturb [initialize].
      */
     internal fun parseAuxModels(properties: java.util.Properties): Map<AuxRole, String> {
+      // The global `AI_Assistant_AuxModel` applies to every role; the per-role
+      // `AI_Assistant_AuxModel_<role>` wins over it. A role missing from the returned map stays on
+      // the run's selected model. The per-mandant global is added as a LAST resort in [auxModelFor]
+      // (when neither a per-role nor the deployment-wide global is configured).
       val global =
           properties.getProperty("AI_Assistant_AuxModel")?.trim()?.takeIf { it.isNotBlank() }
       val out = LinkedHashMap<AuxRole, String>()

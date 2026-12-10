@@ -1,6 +1,9 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiMatomoConfigServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSpecialistsServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigServletAction
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianConfigServletAction
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianHoneypotServletAction
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeData
@@ -24,7 +27,7 @@ import org.slf4j.LoggerFactory
  * Menu structure:
  *
  * ```
- * CodBi            (folder, target type PARENT, Font-Awesome cube + label "CodBi")
+ * CodBi            (folder, target type PARENT, Font-Awesome Brands glyph + label "CodBi")
  * └── Guardian     (folder, target type PARENT, Font-Awesome shield + label "Guardian")
  *     └── Friendly Captcha   (leaf → opens the protected portal XHTML page)
  * ```
@@ -37,14 +40,15 @@ import org.slf4j.LoggerFactory
  * A raw servlet target (`plugin?name=...`) would replace the whole backend page and hide all
  * FORMCYCLE menus/toolbars, which is exactly the bug this setup fixes.
  *
- * **Icons** use real Font-Awesome glyph classes (`fa-cube` / `fa-shield-alt` / `fa-gear`), because the
- * backend menu `IPluginMenuEntry.getIcon()` only renders icon-**font** classes — it emits
- * `<i class="fa <icon>">` for `fa-*` strings and drops every other string verbatim into
- * `<i class="material-icons">` (ligature text). SVG asset URLs therefore render as literal text and
- * cannot be used here; the CodBi logo / guardian node SVGs remain in use in the form designer
- * palette, where a real SVG-inlining mechanism exists.
+ * **Icons** use real Font-Awesome glyph classes (`fab fa-buffer` / `fa-shield-alt` / `fa-gear`),
+ * because the backend menu `IPluginMenuEntry.getIcon()` only renders icon-**font** classes: the
+ * Serenity menu renderer (`SerenityMenuRendererExtension#encodeItemIcon`) emits
+ * `<i class="fa <icon>">` for `fa-*` strings, passes `fas`/`far`/`fal`/`fab` class strings through
+ * verbatim, and drops every other string into `<i class="material-icons">` (ligature text). SVG asset
+ * URLs therefore render as literal text and cannot be used here; the CodBi logo / guardian node SVGs
+ * remain in use in the form designer palette, where a real SVG-inlining mechanism exists.
  *
- * - CodBi root    → `fa-cube` (Font Awesome, always renders)           + label "CodBi"
+ * - CodBi root    → `fab fa-buffer` (Font Awesome Brands glyph, passed through verbatim) + label "CodBi"
  * - Guardian      → `fa-shield-alt` (Font Awesome shield, always renders) + label "Guardian"
  * - Friendly Captcha leaf → `fa-gear` (still a class, no dedicated SVG)   + label "Friendly Captcha"
  *
@@ -89,11 +93,11 @@ class CodBiMenuEntries : IPluginMenuEntries, IPluginPortal {
   private fun menuRoot(): IPluginMenuEntry =
       MenuEntry(
           textKey = "codbi.menu.title",
-          icon = "fa-cube",
+          icon = "fab fa-buffer",
           iconOnly = false,
           targetType = EPluginMenuTargetType.PARENT,
           targetUrl = "",
-          children = listOf(guardianFolder()))
+          children = listOf(guardianFolder(), aiFolder(), trackingFolder()))
 
   /**
    * The "Guardian" folder item holding the "Friendly Captcha" config leaf.
@@ -104,6 +108,10 @@ class CodBiMenuEntries : IPluginMenuEntries, IPluginPortal {
    * request to the third-level leaf URL is not recognised as a web endpoint and is redirected to
    * `not-found`. Because this entry has children, FORMCYCLE still renders it as an expandable
    * submenu and ignores its target URL — it only serves to register the endpoint.
+   *
+   * IMPORTANT: the endpoint match is on the **exact target-URL string**. Every child leaf must
+   * use the *identical* `targetUrl` as this folder (no `#fragment`, no query string), otherwise
+   * the leaf URL is not recognised and renders "page not found".
    */
   private fun guardianFolder(): IPluginMenuEntry =
       MenuEntry(
@@ -113,6 +121,92 @@ class CodBiMenuEntries : IPluginMenuEntries, IPluginPortal {
           targetType = EPluginMenuTargetType.PORTAL,
           targetUrl = GuardianConfigServletAction.PAGE_TARGET_URL,
           children = listOf(friendlyCaptchaConfigLeaf(), honeypotConfigLeaf()))
+
+  /**
+   * The "AI" config category folder, a sibling of "Guardian" under the "CodBi" root. It holds the
+   * "System" and "Specialists" config leaves. As for Guardian, the folder itself carries the same
+   * PORTAL target as its leaves, because FORMCYCLE registers web endpoints only for top-level entries
+   * and their direct children — the leaf URLs are only resolvable when this folder first registers the
+   * endpoint. Both leaves therefore use the same page (`protected/ai-system-config.xhtml`), which
+   * provides a "System"/"Specialists" tab bar; each leaf appends its tab as a URL fragment
+   * (`#system` / `#specialists`), which only selects the tab client-side and is never sent to the
+   * server, so the endpoint registration is unaffected.
+   */
+  private fun aiFolder(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.ai",
+          icon = "fa-microchip",
+          iconOnly = false,
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = AiSystemConfigServletAction.PAGE_TARGET_URL,
+          children =
+              listOf(
+                  aiSystemConfigLeaf(),
+                  aiSpecialistsLeaf(),
+                  aiFormAssistantLeaf(),
+                  aiFrontendLeaf()))
+
+  /** The "System" leaf that opens the per-mandant AI / System configuration page. */
+  private fun aiSystemConfigLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.ai.system",
+          icon = "fa-gear",
+          targetType = EPluginMenuTargetType.PORTAL,
+          // Same page as [aiFolder] (for endpoint registration); the fragment selects the
+          // "System" tab on load.
+          targetUrl = AiSystemConfigServletAction.PAGE_TARGET_URL + "#system")
+
+  /** The "Specialists" leaf that opens the AI specialist management page. */
+  private fun aiSpecialistsLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.ai.specialists",
+          icon = "fa-robot",
+          targetType = EPluginMenuTargetType.PORTAL,
+          // Same page as [aiFolder] (for endpoint registration); the fragment selects the
+          // "Specialists" tab on load.
+          targetUrl = AiSpecialistsServletAction.PAGE_TARGET_URL + "#specialists")
+
+  /** The "Form Assistant" leaf (label intentionally NOT localized). */
+  private fun aiFormAssistantLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "",
+          text = "Form Assistant",
+          icon = "fa-sliders-h",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = AiSystemConfigServletAction.PAGE_TARGET_URL + "#formassistant")
+
+  /** The "Matomo" leaf, the single module under the "Tracking" category. */
+  private fun trackingMatomoLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "",
+          text = "Matomo",
+          icon = "fa-chart-simple",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = AiMatomoConfigServletAction.PAGE_TARGET_URL)
+
+  /**
+   * The "Tracking" config category folder (label intentionally NOT localized), a sibling of
+   * "Guardian"/"AI" under the "CodBi" root. Holds the single "Matomo" module. Like the other folders
+   * it carries the same PORTAL target as its leaf so FORMCYCLE registers the endpoint for it.
+   */
+  private fun trackingFolder(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "",
+          text = "Tracking",
+          icon = "fa-chart-line",
+          iconOnly = false,
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = AiMatomoConfigServletAction.PAGE_TARGET_URL,
+          children = listOf(trackingMatomoLeaf()))
+
+  /** The "Frontend" leaf. */
+  private fun aiFrontendLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "",
+          text = "Frontend",
+          icon = "fa-desktop",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = AiSystemConfigServletAction.PAGE_TARGET_URL + "#frontend")
 
   /** The "Friendly Captcha" leaf that opens the per-mandant configuration page. */
   private fun friendlyCaptchaConfigLeaf(): IPluginMenuEntry =
@@ -155,10 +249,11 @@ class CodBiMenuEntries : IPluginMenuEntries, IPluginPortal {
       private val targetUrl: String,
       private val children: List<IPluginMenuEntry> = emptyList(),
       private val clientScopeOnly: Boolean = false,
+      private val text: String? = null,
   ) : IPluginMenuEntry {
 
     override fun getText(locale: Locale?): String =
-        if (iconOnly) "" else localize(textKey, locale ?: Locale.ENGLISH)
+        if (iconOnly) "" else text ?: localize(textKey, locale ?: Locale.ENGLISH)
 
     override fun getIcon(): String = icon
 

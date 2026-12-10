@@ -4,6 +4,8 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.ll
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodBi.LogLevel
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiEntities
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AI
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSpecialistsStore
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigProvider
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.BraveSearch
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.MailBridge
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.UrlFetcher
@@ -162,12 +164,37 @@ class Standard : LLAMA() {
     @JvmStatic
     var availableModels: List<ModelEntry> = emptyList()
       private set
+
+    /**
+     * Re-applies the persisted config-page specialists to the RUNNING instance (see
+     * [refreshSpecialistsInternal]). Called by the *CodBi → AI → Specialists* page after a save,
+     * toggle or delete so a new/re-enabled specialist is selectable in the assistant without
+     * restarting the plugin.
+     */
+    @JvmStatic
+    fun refreshSpecialists() {
+      instance?.refreshSpecialistsInternal()
+    }
+
+    private val currentMandant = ThreadLocal.withInitial { 0L }
+
+    /** Sets the request mandant for prompt-building helpers that have no direct request context. */
+    @JvmStatic
+    fun withMandantId(mandantId: Long) {
+      currentMandant.set(mandantId)
+    }
+
+    /** Clears the request mandant (called after the request completes). */
+    @JvmStatic
+    fun clearMandantId() {
+      currentMandant.remove()
+    }
   }
 
   // endregion Constants
   // region Fields
-  /** Immutable configuration parsed from plugin properties. */
-  private lateinit var config: StandardConfig
+  /** Immutable configuration parsed from plugin properties (volatile: replaced on refresh). */
+  @Volatile private lateinit var config: StandardConfig
   /**
    * Whether this component runs in external-only mode (the `external` keyword in `Active_AI`). In
    * this mode no local engine/server is started — only external standard models and external
@@ -194,6 +221,14 @@ class Standard : LLAMA() {
   private val specialistServers = ConcurrentHashMap<String, SpecialistServerManager>()
   /** External AI clients for external specialists, keyed by lowercase specialist name. */
   private val externalSpecialistClients = ConcurrentHashMap<String, ExternalAiClient>()
+  /**
+   * Specialist maps parsed from the plugin properties ONLY (without config-page rows). Retained so
+   * [refreshSpecialistsInternal] can re-merge persisted page changes without re-reading the plugin
+   * options.
+   */
+  private var propertyLocalSpecialists: Map<String, StandardConfig.SpecialistEntry> = emptyMap()
+  private var propertyExternalSpecialists: Map<String, StandardConfig.ExternalSpecialistEntry> =
+      emptyMap()
   /** Whether all specialist servers have been processed (started or failed). */
   @Volatile private var specialistsReady = false
   // endregion Specialist model state
@@ -422,11 +457,7 @@ class Standard : LLAMA() {
         ?.toIntOrNull()
         ?.takeIf { it > 0 }
         ?.let { MailBridge.maxMailsPerSession = it }
-    props
-        .getProperty("AI_Mail_Disclaimer")
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?.let { MailBridge.aiDisclaimer = it }
+    MailBridge.aiDisclaimer = MailBridge.normalizeDisclaimer(props.getProperty("AI_Mail_Disclaimer"))
     // MailBridge reads CodbiEntities.entityManagerFactory lazily at send time
     log(
         LogLevel.INFO,
@@ -437,6 +468,32 @@ class Standard : LLAMA() {
     val noPromptRaw = props.getProperty("${PROP_PREFIX}_ExternalNoPrompt")?.trim()?.lowercase()
     val customModelUrl = str("ModelUrl")
     val modelUrl = customModelUrl ?: DEFAULT_MODEL_URL
+    // Merge the specialists defined on the CodBi → AI → Specialists page into the plugin-property
+    // specialists: config-page specialists are added and disabled specialists are removed, so the
+    // on/off switches take effect. Defensive: a missing database leaves the parsed maps unchanged.
+    // Keep the pristine property maps so a later page save/toggle can re-merge them (see
+    // refreshSpecialistsInternal).
+    propertyLocalSpecialists = parseSpecialists(props)
+    propertyExternalSpecialists = parseExternalSpecialists(props)
+    log(
+        LogLevel.INFO,
+        "Specialist sources: configData local=${propertyLocalSpecialists.keys} " +
+            "external=${propertyExternalSpecialists.keys}; " +
+            "provider=${AiSystemConfigProvider.configuredSpecialists.map { it.name + if (it.external) "(ext)" else "(local)" }}")
+    val mergedSpecialists =
+        runCatching {
+              AiSpecialistsStore.mergeRuntimeSpecialists(
+                  effectiveLocalSpecialists(),
+                  effectiveExternalSpecialists(),
+                  AiSpecialistsStore.SYSTEM_MANDANT_ID)
+            }
+            .getOrElse { e ->
+              log(
+                  LogLevel.WARNING,
+                  "Failed to merge config-page AI specialists — using plugin properties only: " +
+                      e.message)
+              propertyLocalSpecialists to propertyExternalSpecialists
+            }
     return StandardConfig(
         modelUrl = modelUrl,
         mmprojUrl = str("MmprojUrl") ?: if (customModelUrl == null) DEFAULT_MMPROJ_URL else null,
@@ -468,8 +525,8 @@ class Standard : LLAMA() {
         ipGeolocationDomain = str("IpGeolocationDomain") ?: DEFAULT_IP_GEOLOCATION_DOMAIN,
         maxSearchRoundTrips = int("MaxSearchRoundTrips")?.takeIf { it in 1..10 } ?: 2,
         forcedLanguage = str("Language")?.trim()?.takeIf { it.length == 2 },
-        specialists = parseSpecialists(props),
-        externalSpecialists = parseExternalSpecialists(props),
+        specialists = mergedSpecialists.first,
+        externalSpecialists = mergedSpecialists.second,
         maxConcurrent = int("ENGINE_MaxConcurrent")?.takeIf { it > 0 } ?: 2,
         extraParamsJson = parseExtraParams(str("ExtraParams")),
         priceCurrency = str("PriceCurrency")?.trim()?.takeIf { it.isNotEmpty() },
@@ -675,7 +732,12 @@ class Standard : LLAMA() {
     // Check activation: "llama_std" (local) or "external" (external-only), case-insensitive.
     val activeAiRaw = configData.properties.getProperty("Active_AI") ?: ""
     val activeAi = activeAiRaw.lowercase()
-    externalOnly = activeAi.contains("external")
+    // External-only mode may come from the `external` keyword in Active_AI OR from the per-mandant
+    // CodBi → AI → System switch (see AiSystemConfigProvider.externalActive()). Honour the property
+    // directly as well: the provider cache is seeded by the form-resources plugin and may not be
+    // populated yet when this instance initializes, which would otherwise skip initialization (and
+    // leave the assistant without any model at all).
+    externalOnly = activeAi.contains("external") || AiSystemConfigProvider.externalActive()
 
     if (!activeAi.contains("llama_std") && !externalOnly) {
       log(LogLevel.INFO, "Standard initialization skipped because Active_AI='$activeAiRaw'")
@@ -838,30 +900,13 @@ class Standard : LLAMA() {
         "Update check: every ${config.checkIntervalHours}h" +
             (if (config.checkIntervalHours == 0L) " (disabled)" else ""))
 
-    // Create external specialist clients (no downloads needed — instant)
-    for ((name, entry) in config.externalSpecialists) {
-      val client = ExternalAiClient(entry.url, entry.apiKey, entry.model, logFn, entry.extraParams)
-      externalSpecialistClients[name.lowercase()] = client
-      log(LogLevel.INFO, "External specialist '$name' client created for ${entry.url}")
-    }
+    // Create external specialist clients for EVERY definition (system + every mandant), so a
+    // tenant-private specialist can be routed as soon as the tenant is allowed to use it.
+    syncRuntimeClients()
 
     // Register instance and available models for AI Form Assistance
     instance = this
-    availableModels = buildList {
-      if (config.isExternalMode) {
-        add(ModelEntry("standard", "External (${config.externalModel ?: "default"})"))
-      } else if (!externalOnly) {
-        // Local mode: standard + optional thinking + local specialists
-        add(ModelEntry("standard", "Standard (local)"))
-      }
-      // externalOnly without AI_LLAMA_STD_ExternalUrl: no local standard/thinking model is
-      // usable, so only the (external) specialists are registered below.
-      if (config.hasThinkingModel && !externalOnly) add(ModelEntry("thinking", "Thinking (local)"))
-      for (name in config.specialists.keys) add(
-          ModelEntry("specialist:${name.lowercase()}", "Specialist: $name"))
-      for (name in config.externalSpecialists.keys) add(
-          ModelEntry("ext-specialist:${name.lowercase()}", "External: $name"))
-    }
+    availableModels = buildAvailableModels()
 
     if (config.isExternalMode || externalOnly) {
       if (config.isExternalMode) {
@@ -1171,10 +1216,17 @@ class Standard : LLAMA() {
       }
     }
     // region Design-time web access (Brave Search). Disabled without an API key or when the
-    // `AI_FormAssistant_WebAccess` plugin property turns it off for the assistant passes.
-    if (!BraveSearch.isAvailable || !webAccessEnabled) {
+    // effective Brave Search switch (per-mandant override > system default > auto-from-key) is off
+    // for the assistant passes.
+    val webAccessMandantId = AiSystemConfigProvider.currentMandantId()
+    if (!AiSystemConfigProvider.hasBraveSearchApiKey(webAccessMandantId) ||
+        !AiSystemConfigProvider.braveSearchEnabledFor(webAccessMandantId)) {
       return callFormAssistModel(svc, modelId, messagesJson, ::accumulateAssistUsage)
     }
+    // Apply the effective per-mandant Brave Search settings (override > system > plugin) for the
+    // requests issued during this web-access round-trip.
+    BraveSearch.maxResults = AiSystemConfigProvider.braveSearchMaxResultsFor(webAccessMandantId)
+    BraveSearch.filterResults = AiSystemConfigProvider.braveSearchFilterResultsFor(webAccessMandantId)
     var roundMessages = injectWebAccessInstruction(messagesJson)
     var answer = callFormAssistModel(svc, modelId, roundMessages, ::accumulateAssistUsage)
     for (round in 1..maxWebAccessRoundTrips) {
@@ -1261,7 +1313,7 @@ class Standard : LLAMA() {
    */
   internal fun configuredReasoningEffort(modelId: String): String? =
       specialistNameForReasoning(modelId)?.let { specialistReasoningEffort[it] }
-          ?: globalReasoningEffort
+          ?: AiSystemConfigProvider.reasoningEffortFor(AiSystemConfigProvider.currentMandantId())
 
   /**
    * Resolves the reasoning budget for a form-assist call to [modelId], applying the precedence
@@ -1564,6 +1616,178 @@ class Standard : LLAMA() {
   }
 
   /**
+   * Re-reads the persisted specialists and applies them to the RUNNING configuration: re-merges the
+   * plugin-property specialists with the config-page rows, recreates the external specialist clients
+   * and rebuilds [availableModels]. A no-op until [initialize] has parsed the properties.
+   */
+  private fun refreshSpecialistsInternal() {
+    if (!::config.isInitialized) return
+    runCatching { syncRuntimeClients() }
+        .onFailure { e ->
+          log(LogLevel.WARNING, "Failed to refresh config-page AI specialists: ${e.message}")
+        }
+  }
+
+  /**
+   * Rebuilds the global specialist definitions and external clients from the union of plugin
+   * properties and all config-page rows, then rebuilds [availableModels] (the system-agnostic list;
+   * per-request model lists are produced by [effectiveModels]).
+   */
+  private fun syncRuntimeClients() {
+    val definitions =
+        AiSpecialistsStore.runtimeDefinitions(
+            effectiveLocalSpecialists(), effectiveExternalSpecialists())
+    config = config.copy(specialists = definitions.first, externalSpecialists = definitions.second)
+    rebuildExternalSpecialistClients()
+    availableModels = buildAvailableModels()
+    log(
+        LogLevel.INFO,
+        "AI specialists synced: local=${config.specialists.keys} " +
+            "external=${config.externalSpecialists.keys} -> models=${availableModels.map { it.id }}")
+  }
+
+  /**
+   * The local (GGUF) specialists for the runtime: union of the instance's own property parse and
+   * the deployment specialists cached by [AiSystemConfigProvider]. The provider snapshot is seeded
+   * from the full plugin properties, so it also works when this instance's `configData` did not
+   * carry the specialist keys.
+   */
+  private fun effectiveLocalSpecialists(): Map<String, StandardConfig.SpecialistEntry> {
+    val result = LinkedHashMap<String, StandardConfig.SpecialistEntry>()
+    for (p in AiSystemConfigProvider.configuredSpecialists) {
+      if (p.external) continue
+      val url = p.url?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+      result[p.name] =
+          StandardConfig.SpecialistEntry(
+              modelUrl = url,
+              mmprojUrl = p.mmprojUrl?.trim()?.takeIf { it.isNotEmpty() },
+              currency = p.currency?.trim()?.takeIf { it.isNotEmpty() },
+              pricePerMInput = p.pricePerMInput?.takeIf { it >= 0.0 },
+              pricePerMOutput = p.pricePerMOutput?.takeIf { it >= 0.0 },
+              pricePerMCachedInput = p.pricePerMCachedInput?.takeIf { it >= 0.0 })
+    }
+    for ((name, entry) in propertyLocalSpecialists) result.putIfAbsent(name, entry)
+    return result
+  }
+
+  /**
+   * The external (OpenAI-compatible) specialists for the runtime: union of the instance's own
+   * property parse and the deployment specialists cached by [AiSystemConfigProvider].
+   */
+  private fun effectiveExternalSpecialists(): Map<String, StandardConfig.ExternalSpecialistEntry> {
+    val result = LinkedHashMap<String, StandardConfig.ExternalSpecialistEntry>()
+    for (p in AiSystemConfigProvider.configuredSpecialists) {
+      if (!p.external) continue
+      val url = p.url?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: continue
+      result[p.name] =
+          StandardConfig.ExternalSpecialistEntry(
+              url = url,
+              apiKey = p.apiKey?.trim()?.takeIf { it.isNotEmpty() },
+              model = p.model?.trim()?.takeIf { it.isNotEmpty() },
+              maxTokens = p.maxTokens?.takeIf { it > 0 },
+              extraParams = p.extraParams?.trim()?.takeIf { it.isNotEmpty() },
+              currency = p.currency?.trim()?.takeIf { it.isNotEmpty() },
+              pricePerMInput = p.pricePerMInput?.takeIf { it >= 0.0 },
+              pricePerMOutput = p.pricePerMOutput?.takeIf { it >= 0.0 },
+              pricePerMCachedInput = p.pricePerMCachedInput?.takeIf { it >= 0.0 })
+    }
+    for ((name, entry) in propertyExternalSpecialists) result.putIfAbsent(name, entry)
+    return result
+  }
+
+  /** Recreates the [ExternalAiClient] of every external specialist in the current [config]. */
+  private fun rebuildExternalSpecialistClients() {
+    val wanted = config.externalSpecialists.keys.map { it.lowercase() }.toSet()
+    externalSpecialistClients.keys.retainAll(wanted)
+    for ((name, entry) in config.externalSpecialists) {
+      externalSpecialistClients[name.lowercase()] =
+          ExternalAiClient(
+              entry.url,
+              entry.apiKey,
+              entry.model,
+              { level, msg -> log(level, msg) },
+              entry.extraParams)
+    }
+  }
+
+  /** Builds the assistant model list from the CURRENT [config] (standard, thinking, specialists). */
+  private fun buildAvailableModels(): List<ModelEntry> =
+      buildModelList(config.specialists, config.externalSpecialists)
+
+  /** Builds a model list from explicit specialist maps (standard, thinking, specialists). */
+  private fun buildModelList(
+      local: Map<String, StandardConfig.SpecialistEntry>,
+      external: Map<String, StandardConfig.ExternalSpecialistEntry>
+  ): List<ModelEntry> =
+      buildList {
+        if (config.isExternalMode) {
+          add(ModelEntry("standard", "External (${config.externalModel ?: "default"})"))
+        } else if (!externalOnly) {
+          // Local mode: standard + optional thinking + local specialists
+          add(ModelEntry("standard", "Standard (local)"))
+        }
+        // externalOnly without AI_LLAMA_STD_ExternalUrl: no local standard/thinking model is
+        // usable, so only the (external) specialists are registered below.
+        if (config.hasThinkingModel && !externalOnly) {
+          add(ModelEntry("thinking", "Thinking (local)"))
+        }
+        for (name in local.keys) {
+          add(ModelEntry("specialist:${name.lowercase()}", "Specialist: $name"))
+        }
+        for (name in external.keys) {
+          add(ModelEntry("ext-specialist:${name.lowercase()}", "External: $name"))
+        }
+      }
+
+  /**
+   * The model list available to [mandantId]: standard/thinking plus the specialists the mandant is
+   * actually allowed to use (system-wide + private, with per-mandant enable switches applied).
+   */
+  fun effectiveModels(mandantId: Long): List<ModelEntry> {
+    val (local, external) = effectiveSpecialists(mandantId)
+    return buildModelList(local, external)
+  }
+
+  /** Whether [modelId] is usable for [mandantId] (used to reject cross-tenant specialist access). */
+  fun isModelAllowed(mandantId: Long, modelId: String): Boolean =
+      when {
+        modelId == "standard" -> config.isExternalMode || !externalOnly
+        modelId == "thinking" -> config.hasThinkingModel && !externalOnly
+        modelId.startsWith("specialist:") || modelId.startsWith("ext-specialist:") ->
+            effectiveModels(mandantId).any { it.id.equals(modelId, ignoreCase = true) }
+        else -> false
+      }
+
+  /** The specialist names visible to [mandantId] (for `data-cb-Specialist` prompt context). */
+  fun configuredSpecialists(mandantId: Long): List<SpecialistInfo> {
+    val (local, external) = effectiveSpecialists(mandantId)
+    return buildList {
+      for (name in local.keys) add(SpecialistInfo(name, external = false))
+      for (name in external.keys) add(SpecialistInfo(name, external = true))
+    }
+  }
+
+  /** Resolves the effective specialist maps for [mandantId]. */
+  private fun effectiveSpecialists(
+      mandantId: Long
+  ): Pair<
+      Map<String, StandardConfig.SpecialistEntry>,
+      Map<String, StandardConfig.ExternalSpecialistEntry>> =
+      runCatching {
+            AiSpecialistsStore.mergeRuntimeSpecialists(
+                effectiveLocalSpecialists(), effectiveExternalSpecialists(), mandantId)
+          }
+          .getOrElse { e ->
+            log(
+                LogLevel.WARNING,
+                "Failed to resolve specialists for mandant $mandantId: ${e.message}")
+            effectiveLocalSpecialists() to effectiveExternalSpecialists()
+          }
+
+  /** The request mandant set via [withMandantId], for prompt-building helpers without request context. */
+  fun currentMandantId(): Long = currentMandant.get()
+
+  /**
    * Whether a default/main model (the `standard` routing id) is available for AI Form Assistance.
    * `false` in external-only mode without an external URL, where only external specialists are
    * usable.
@@ -1590,6 +1814,7 @@ class Standard : LLAMA() {
    * @throws FCPluginException If request handling fails unexpectedly.
    */
   override fun execute(params: IPluginServletActionParams): IPluginServletActionRetVal {
+    withMandantId(AiSystemConfigProvider.resolveMandantId(params))
     try {
       val pollId =
           params.headerMap.entries.find { it.key.equals("X-Stream-Poll", ignoreCase = true) }?.value
@@ -1615,6 +1840,8 @@ class Standard : LLAMA() {
       throw e
     } catch (e: Exception) {
       throw FCPluginException("Unexpected error in CodBi AI LLAMA STD: ${e.message}", e)
+    } finally {
+      clearMandantId()
     }
   }
 
@@ -1683,7 +1910,9 @@ class Standard : LLAMA() {
     // Read live queue size so the badge actualizes on every poll (subtract 1 to exclude own
     // ticket).
     val qPos = if (session.queuePosition > 0) (AI.queueTickets.size - 1).takeIf { it > 0 } else null
-    val qBadge = if (qPos != null) true else AI.queueBadgeEnabled.takeIf { it }
+    val qBadge =
+        if (qPos != null) true
+        else AiSystemConfigProvider.queueBadgeEnabledFor(AiSystemConfigProvider.currentMandantId()).takeIf { it }
     val qWait = if (qPos != null) AI.estimateWaitMs(session.queueTicket) else null
 
     val response =
@@ -1782,7 +2011,7 @@ class Standard : LLAMA() {
               stripModelSuffix(config.modelUrl.substringAfterLast("/"))
             }
 
-    val badgeFlag = AI.queueBadgeEnabled.takeIf { it }
+    val badgeFlag = AiSystemConfigProvider.queueBadgeEnabledFor(AiSystemConfigProvider.currentMandantId()).takeIf { it }
 
     // In external mode (default or specialist), thinking is handled by the external model itself —
     // there is no separate local thinking server to announce.
@@ -2669,7 +2898,7 @@ class Standard : LLAMA() {
               mutableMapOf<String, Any?>(
                   "queued" to true,
                   "position" to pos,
-                  "queueBadge" to AI.queueBadgeEnabled,
+                  "queueBadge" to AiSystemConfigProvider.queueBadgeEnabledFor(AiSystemConfigProvider.currentMandantId()),
                   "queueTicket" to ticket)
           if (waitMs != null) response["estimatedWaitMs"] = waitMs
           return gsonResponse(response)

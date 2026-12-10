@@ -523,6 +523,17 @@
             <span class="cb-ai-codbi-switch__label">CodBi</span>
             <label
                 class="cb-ai-askall-switch"
+                [title]="resumeSwitchTitle">
+                <input
+                    type="checkbox"
+                    [(ngModel)]="resumeEnabled"
+                    (ngModelChange)="onResumeChange($event)"
+                    [disabled]="loading || !dbAvailable" />
+                <span class="cb-ai-askall-switch__slider"></span>
+            </label>
+            <span class="cb-ai-askall-switch__label">{{ resumeSwitchLabel }}</span>
+            <label
+                class="cb-ai-askall-switch"
                 [title]="askAllSwitchTitle">
                 <input type="checkbox" [(ngModel)]="askAllQuestions" [disabled]="loading || !dbAvailable" />
                 <span class="cb-ai-askall-switch__slider"></span>

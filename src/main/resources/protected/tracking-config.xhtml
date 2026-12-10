@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+  xmlns:h="http://xmlns.jcp.org/jsf/html"
+  xmlns:f="http://xmlns.jcp.org/jsf/core"
+  xmlns:ui="http://xmlns.jcp.org/jsf/facelets"
+  template="portal-layout.xhtml">
+
+  <!--
+    Backend page for the CodBi **Tracking** category. It holds a single module — Matomo — so there is
+    no tab bar; the module form (served by `CodBi_AiMatomoConfig`) is embedded directly.
+
+    FORMCYCLE registers a plugin menu PORTAL target only for the plugin's top-level entries and their
+    direct children. The "Tracking" folder is a direct child of the top-level "CodBi" root and carries
+    this page as its PORTAL target, which registers the endpoint; its single "Matomo" leaf uses the
+    identical target URL so it resolves to this page.
+  -->
+  <ui:define name="portal-content">
+    <style>
+      .codbi-tab-frame {
+        display:block; width:100%; height:calc(100vh - 120px); min-height:640px;
+        border:0; background:transparent;
+      }
+    </style>
+
+    <iframe
+      id="codbiTrackingMatomoFrame"
+      class="codbi-tab-frame"
+      src="#{request.contextPath}/plugin?name=CodBi_AiMatomoConfig&amp;embed=1"
+      title="CodBi / Tracking / Matomo">
+    </iframe>
+  </ui:define>
+
+</ui:composition>

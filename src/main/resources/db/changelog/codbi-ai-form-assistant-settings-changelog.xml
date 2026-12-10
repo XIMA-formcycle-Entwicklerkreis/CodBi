@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!--
+      Per-mandant CodBi AI / Form Assistant configuration. One row per mandant; all setting columns
+      are nullable so a NULL means "inherit from the system-wide row / plugin property".
+    -->
+    <changeSet id="codbi-ai-form-assistant-settings-1" author="codbi">
+        <comment>
+            Create the per-mandant CodBi AI / Form Assistant configuration table (form-assistant
+            behaviour, workflow and sensitive-elements settings).
+        </comment>
+        <createTable tableName="codbi_ai_form_assistant_settings">
+            <column name="mandant_id" type="BIGINT">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="web_access_enabled" type="BOOLEAN"/>
+            <column name="max_form_reruns" type="INT"/>
+            <column name="reasoning_effort" type="VARCHAR(32)"/>
+            <column name="aux_model" type="VARCHAR(255)"/>
+            <column name="prompt_caching" type="VARCHAR(16)"/>
+            <column name="workflow_existing_structure_cap" type="INT"/>
+            <column name="workflow_existing_structure_preview" type="INT"/>
+            <column name="workflow_default_from_email" type="VARCHAR(255)"/>
+            <column name="log_sensitive_elements" type="VARCHAR(4000)"/>
+        </createTable>
+        <rollback>
+            <dropTable tableName="codbi_ai_form_assistant_settings"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="codbi-ai-form-assistant-settings-2" author="codbi">
+        <comment>
+            Add the nullable Brave Search columns (tenant overrides) to the per-mandant AI / Form
+            Assistant settings table. A NULL value means "not set at this level" and inherits from the
+            system-wide row / plugin property. The API key is an optional override and is never echoed
+            back to any config page.
+        </comment>
+        <addColumn tableName="codbi_ai_form_assistant_settings">
+            <column name="brave_search_enabled" type="BOOLEAN"/>
+            <column name="brave_search_api_key" type="VARCHAR(512)"/>
+            <column name="brave_search_max_results" type="INT"/>
+            <column name="brave_search_filter_results" type="BOOLEAN"/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="brave_search_filter_results"/>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="brave_search_max_results"/>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="brave_search_api_key"/>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="brave_search_enabled"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="codbi-ai-form-assistant-settings-3" author="codbi">
+        <comment>
+            Add the explicit empty-list override flag for the sensitive-elements field. When true, this
+            scope enforces an empty sensitive-elements list even if the system/plugin config defines some.
+        </comment>
+        <addColumn tableName="codbi_ai_form_assistant_settings">
+            <column name="log_sensitive_elements_empty" type="BOOLEAN"/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="log_sensitive_elements_empty"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

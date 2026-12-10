@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!--
+      NOTE: Formcycle's Liquibase validates this file against a strict schema that only allows the
+      standard changeSet children (comment, createTable, addColumn, rollback, ...). Do NOT add
+      preConditions or validCheckSum elements here — they abort the whole plugin migration.
+
+      The table stores ONE row per mandant/client with the CodBi AI / System configuration. It maps
+      the `external` keyword of the deployment-wide `Active_AI` plugin property onto a per-mandant
+      switch; the plugin property survives only as a read-only fallback (exactly like the Guardian
+      `Guardian_Sitekey`/`Guardian_Secret`/`Guardian_Scope` properties).
+    -->
+    <changeSet id="codbi-ai-system-settings-1" author="codbi">
+        <comment>
+            Create the per-mandant CodBi AI / System configuration table. Keyed by the numeric formcycle
+            mandant id; holds the external-AI switch that maps onto the `external` keyword of `Active_AI`.
+        </comment>
+        <createTable tableName="codbi_ai_system_settings">
+            <column name="mandant_id" type="BIGINT">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="external_enabled" type="BOOLEAN" defaultValueBoolean="true">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <rollback>
+            <dropTable tableName="codbi_ai_system_settings"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="codbi-ai-system-settings-2" author="codbi">
+        <comment>
+            Add the nullable Mail Bridge columns to the per-mandant AI / System settings table. A NULL
+            value means "not set at this level" and inherits from the system-wide row / plugin property.
+        </comment>
+        <addColumn tableName="codbi_ai_system_settings">
+            <column name="mail_enabled" type="BOOLEAN"/>
+            <column name="mail_allowed_recipients" type="VARCHAR(255)"/>
+            <column name="mail_max_per_hour" type="INT"/>
+            <column name="mail_max_per_session" type="INT"/>
+            <column name="mail_disclaimer" type="VARCHAR(4000)"/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="mail_disclaimer"/>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="mail_max_per_session"/>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="mail_max_per_hour"/>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="mail_allowed_recipients"/>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="mail_enabled"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="codbi-ai-system-settings-3" author="codbi">
+        <comment>
+            Add the nullable Brave Search columns to the per-mandant AI / System settings table (system-wide
+            defaults). A NULL value means "not set at this level" and inherits from the plugin property.
+            The API key is stored as an optional override and is never echoed back to any config page.
+        </comment>
+        <addColumn tableName="codbi_ai_system_settings">
+            <column name="brave_search_enabled" type="BOOLEAN"/>
+            <column name="brave_search_api_key" type="VARCHAR(512)"/>
+            <column name="brave_search_max_results" type="INT"/>
+            <column name="brave_search_filter_results" type="BOOLEAN"/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="brave_search_filter_results"/>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="brave_search_max_results"/>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="brave_search_api_key"/>
+            <dropColumn tableName="codbi_ai_system_settings" columnName="brave_search_enabled"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

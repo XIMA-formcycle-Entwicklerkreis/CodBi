@@ -393,7 +393,10 @@ object AiAssistantLog {
                       val parsed = JsonParser.parseString(text)
                       if (parsed.isJsonObject) {
                         used.addAll(
-                            usedSensitiveElements(parsed.asJsonObject, AI.logSensitiveElements))
+                            usedSensitiveElements(
+                                parsed.asJsonObject,
+                                AiSystemConfigProvider.logSensitiveElementsFor(
+                                    AiSystemConfigProvider.currentMandantId())))
                       }
                     }
                 entry.workflowChanges
@@ -403,7 +406,9 @@ object AiAssistantLog {
                       if (parsed.isJsonArray) {
                         used.addAll(
                             usedSensitiveWorkflowElements(
-                                parsed.asJsonArray, AI.logSensitiveElements))
+                                parsed.asJsonArray,
+                                AiSystemConfigProvider.logSensitiveElementsFor(
+                                    AiSystemConfigProvider.currentMandantId())))
                       }
                     }
                 // HARDCODED review requirement: an entry of the intent
@@ -643,7 +648,11 @@ object AiAssistantLog {
         // It is read fresh on every request so configuration changes take effect the next time the
         // change log is opened (the set is re-read from the plugin properties on
         // re-initialization).
-        root.add("sensitiveElements", gson.toJsonTree(AI.logSensitiveElements.sorted()))
+        root.add(
+            "sensitiveElements",
+            gson.toJsonTree(
+                AiSystemConfigProvider.logSensitiveElementsFor(AiSystemConfigProvider.currentMandantId())
+                    .sorted()))
         // The sensitive-element dismiss checks made by the requesting user. The frontend uses them
         // to keep already-checked nodes unmarked for this user.
         root.add("sensitiveChecks", loadSensitiveChecks(em, out, username))

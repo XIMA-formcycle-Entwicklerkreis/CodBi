@@ -11,6 +11,7 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai
 // endregion Tesseract
 // region Java
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AI
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigProvider
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.commons.DpiUtil
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.commons.ImagePreprocessor
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.commons.ImageTransformer
@@ -176,7 +177,7 @@ class TesseractAction : AI() {
       val preprocess = options["preprocess"]?.lowercase() in listOf("true", "1")
       if (!AI.inferenceSemaphore.tryAcquire()) {
         val pos = AI.queueTickets.size
-        val badge = AI.queueBadgeEnabled
+        val badge = AiSystemConfigProvider.queueBadgeEnabledFor(AiSystemConfigProvider.currentMandantId())
         val waitMs = AI.estimateWaitMs(null)
         val waitField = if (waitMs != null) ",\"estimatedWaitMs\":$waitMs" else ""
         return """{"queued":true,"position":$pos,"queueBadge":$badge$waitField}"""
@@ -950,7 +951,7 @@ class TesseractAction : AI() {
       AI.queueTickets[ticket] = System.currentTimeMillis()
       AI.ticketModelTypes[ticket] = "tesseract"
       val pos = (AI.queueTickets.size - 1).coerceAtLeast(1)
-      val badge = AI.queueBadgeEnabled
+      val badge = AiSystemConfigProvider.queueBadgeEnabledFor(AiSystemConfigProvider.currentMandantId())
       val waitMs = AI.estimateWaitMs(ticket)
       val waitField = if (waitMs != null) ",\"estimatedWaitMs\":$waitMs" else ""
       return PluginServletActionRetVal(

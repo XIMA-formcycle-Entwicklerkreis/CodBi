@@ -225,7 +225,8 @@ class GuardianConfigServletAction : IPluginServletAction {
       append(".codbi-config .sub { color:#616e7c; margin-bottom: 24px; }")
       append(".codbi-config .flash { background:#d1fae5; border:1px solid #34d399; color:#065f46; padding:10px 14px; border-radius:6px; margin-bottom:16px; }")
       // Brand row: title (scope hint 1em below it) on the left, CodBi logo on the right.
-      append(".codbi-config .brand { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0; }")
+      append(".codbi-config .brand { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0; position:sticky; top:0; z-index:10; background:#fff; padding:8px 0; }")
+      append(".codbi-config .brand::after { content:\"\"; position:absolute; left:0; right:0; bottom:-18px; height:18px; background:linear-gradient(to bottom, #fff 0%, rgba(255,255,255,0) 100%); pointer-events:none; }")
       append(".codbi-config .brand-text { min-width:0; }")
       append(".codbi-config .brand-title { display:block; font-size:30px; font-weight:600; color:#1f2933; line-height:1.2; animation:codbiHeaderIn 1s ease-out both; }")
       append(".codbi-config .brand img { display:block; width:140px; height:auto; flex:0 0 auto; animation:codbiLogoIn .5s ease-out both; }")
@@ -238,6 +239,7 @@ class GuardianConfigServletAction : IPluginServletAction {
       append("@keyframes codbiRise { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:translateY(0); } }")
       append("@media (prefers-reduced-motion: reduce) { .codbi-config .anim-row, .codbi-config .brand-title, .codbi-config .brand img { animation:none; opacity:1; transform:none; } }")
       append(".codbi-config label { display:block; font-weight:600; margin:18px 0 6px; }")
+      append(".codbi-config .req { color:darkorange; }")
       append(".codbi-config .check label { display:inline; margin:0; }")
       // All editable fields use a dark-orange border (incl. the TinyMCE wrapper).
       append(".codbi-config input[type=text], .codbi-config input[type=number], .codbi-config textarea, .codbi-config select { width:100%; box-sizing:border-box; padding:8px 10px; border:2px solid darkorange; border-radius:6px; font:inherit; }")
@@ -502,14 +504,14 @@ class GuardianConfigServletAction : IPluginServletAction {
       // To / From side by side
       append("<div class=\"row\">")
       append("<div>")
-      append("<label for=\"alertTo\">").append(escapeHtml(localize("codbi.config.alertTo", locale))).append("</label>")
-      append("<input class=\"mail-field\" type=\"text\" id=\"alertTo\" name=\"alertTo\"")
+      append("<label for=\"alertTo\">").append(escapeHtml(localize("codbi.config.alertTo", locale))).append("<span class=\"req\">*</span></label>")
+      append("<input class=\"mail-field\" type=\"text\" id=\"alertTo\" name=\"alertTo\" required")
           .append(mailDisabled)
           .append(" value=\"").append(escapeHtml(settings.alertTo)).append("\">")
       append("</div>")
       append("<div>")
-      append("<label for=\"alertFrom\">").append(escapeHtml(localize("codbi.config.alertFrom", locale))).append("</label>")
-      append("<input class=\"mail-field\" type=\"text\" id=\"alertFrom\" name=\"alertFrom\"")
+      append("<label for=\"alertFrom\">").append(escapeHtml(localize("codbi.config.alertFrom", locale))).append("<span class=\"req\">*</span></label>")
+      append("<input class=\"mail-field\" type=\"text\" id=\"alertFrom\" name=\"alertFrom\" required")
           .append(mailDisabled)
           .append(" value=\"").append(escapeHtml(settings.alertFrom)).append("\">")
       append("</div>")
@@ -517,8 +519,8 @@ class GuardianConfigServletAction : IPluginServletAction {
 
       // Subject
       append("<div>")
-      append("<label for=\"alertSubject\">").append(escapeHtml(localize("codbi.config.alertSubject", locale))).append("</label>")
-      append("<input class=\"mail-field\" type=\"text\" id=\"alertSubject\" name=\"alertSubject\"")
+      append("<label for=\"alertSubject\">").append(escapeHtml(localize("codbi.config.alertSubject", locale))).append("<span class=\"req\">*</span></label>")
+      append("<input class=\"mail-field\" type=\"text\" id=\"alertSubject\" name=\"alertSubject\" required")
           .append(mailDisabled)
           .append(" value=\"").append(escapeHtml(settings.alertSubject)).append("\">")
       append("</div>")

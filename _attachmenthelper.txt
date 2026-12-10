@@ -1,0 +1,658 @@
+﻿Compiled from "AttachmentHelper.java"
+public class de.xima.fc.form.helper.AttachmentHelper {
+  private static final org.slf4j.Logger LOG;
+
+  public de.xima.fc.form.helper.AttachmentHelper();
+    Code:
+         0: aload_0
+         1: invokespecial #1                  // Method java/lang/Object."<init>":()V
+         4: return
+
+  public static boolean hanldeFormUploads(de.xima.fc.interfaces.form.IFormRequestContext, de.xima.fc.form.common.models.IXForm, de.xima.fc.entities.Vorgang);
+    Code:
+         0: aload_0
+         1: invokeinterface #2,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUploadParameters:()Lde/xima/fc/mdl/request/UploadParameters;
+         6: invokevirtual #3                  // Method de/xima/fc/mdl/request/UploadParameters.getAttachmentsMap:()Ljava/util/HashMap;
+         9: astore_3
+        10: aload_2
+        11: invokevirtual #4                  // Method de/xima/fc/entities/Vorgang.isLoeschbar:()Z
+        14: ifeq          133
+        17: getstatic     #5                  // Field de/xima/fc/api/APIProvider.ATTACHMENT:Lde/xima/fc/api/entity/AttachmentAPI;
+        20: aload_0
+        21: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+        26: aload_2
+        27: invokevirtual #7                  // Method de/xima/fc/entities/Vorgang.getProzessId:()Ljava/lang/String;
+        30: getstatic     #8                  // Field de/xima/fc/mdl/enums/EAttachmentSource.FORM_UPLOAD:Lde/xima/fc/mdl/enums/EAttachmentSource;
+        33: invokevirtual #9                  // Method de/xima/fc/api/entity/AttachmentAPI.getAttachmentListByType:(Lde/xima/fc/user/UserContext;Ljava/lang/String;Lde/xima/fc/mdl/enums/EAttachmentSource;)Ljava/util/List;
+        36: astore        4
+        38: aload         4
+        40: invokeinterface #10,  1           // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+        45: astore        5
+        47: aload         5
+        49: invokeinterface #11,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+        54: ifeq          133
+        57: aload         5
+        59: invokeinterface #12,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+        64: checkcast     #13                 // class de/xima/fc/entities/Attachment
+        67: astore        6
+        69: aload_0
+        70: invokeinterface #14,  1           // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getFormData:()Lde/xima/fc/interfaces/form/IFormDataAdapter;
+        75: invokeinterface #15,  1           // InterfaceMethod de/xima/fc/interfaces/form/IFormDataAdapter.getSendElements:()Ljava/util/Set;
+        80: aload         6
+        82: invokevirtual #16                 // Method de/xima/fc/entities/Attachment.getElementName:()Ljava/lang/String;
+        85: invokeinterface #17,  2           // InterfaceMethod java/util/Set.contains:(Ljava/lang/Object;)Z
+        90: ifeq          130
+        93: aload_0
+        94: invokeinterface #18,  1           // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getValueParameters:()Lde/xima/fc/mdl/request/ValueParameters;
+        99: invokevirtual #19                 // Method de/xima/fc/mdl/request/ValueParameters.getAttachmentsUuidSet:()Ljava/util/Set;
+       102: aload         6
+       104: invokevirtual #20                 // Method de/xima/fc/entities/Attachment.getUUID:()Ljava/lang/String;
+       107: invokeinterface #17,  2           // InterfaceMethod java/util/Set.contains:(Ljava/lang/Object;)Z
+       112: ifne          130
+       115: getstatic     #5                  // Field de/xima/fc/api/APIProvider.ATTACHMENT:Lde/xima/fc/api/entity/AttachmentAPI;
+       118: aload_0
+       119: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+       124: aload         6
+       126: invokevirtual #21                 // Method de/xima/fc/api/entity/AttachmentAPI.delete:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/interfaces/ITransferableEntity;)Ljava/lang/Boolean;
+       129: pop
+       130: goto          47
+       133: aload_3
+       134: invokeinterface #22,  1           // InterfaceMethod java/util/Map.isEmpty:()Z
+       139: ifeq          144
+       142: iconst_1
+       143: ireturn
+       144: aload_0
+       145: invokeinterface #23,  1           // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserModel:()Lde/xima/fc/interfaces/user/IUser;
+       150: ifnull        167
+       153: aload_0
+       154: invokeinterface #23,  1           // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserModel:()Lde/xima/fc/interfaces/user/IUser;
+       159: invokeinterface #24,  1           // InterfaceMethod de/xima/fc/interfaces/user/IUser.getDisplayName:()Ljava/lang/String;
+       164: goto          169
+       167: ldc           #25                 // String
+       169: astore        4
+       171: aload_3
+       172: invokeinterface #26,  1           // InterfaceMethod java/util/Map.entrySet:()Ljava/util/Set;
+       177: invokeinterface #27,  1           // InterfaceMethod java/util/Set.iterator:()Ljava/util/Iterator;
+       182: astore        5
+       184: aload         5
+       186: invokeinterface #11,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+       191: ifeq          462
+       194: aload         5
+       196: invokeinterface #12,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+       201: checkcast     #28                 // class java/util/Map$Entry
+       204: astore        6
+       206: aload         6
+       208: invokeinterface #29,  1           // InterfaceMethod java/util/Map$Entry.getValue:()Ljava/lang/Object;
+       213: checkcast     #30                 // class java/util/List
+       216: astore        7
+       218: aload         7
+       220: invokeinterface #10,  1           // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+       225: astore        8
+       227: aload         8
+       229: invokeinterface #11,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+       234: ifeq          459
+       237: aload         8
+       239: invokeinterface #12,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+       244: checkcast     #31                 // class de/xima/fc/mdl/request/AttachmentData
+       247: astore        9
+       249: aload         6
+       251: invokeinterface #32,  1           // InterfaceMethod java/util/Map$Entry.getKey:()Ljava/lang/Object;
+       256: checkcast     #33                 // class java/lang/String
+       259: astore        10
+       261: ldc           #35                 // String (.*)_dyn_(.*)_(\\d+)$
+       263: invokestatic  #36                 // Method java/util/regex/Pattern.compile:(Ljava/lang/String;)Ljava/util/regex/Pattern;
+       266: aload         10
+       268: invokevirtual #37                 // Method java/util/regex/Pattern.matcher:(Ljava/lang/CharSequence;)Ljava/util/regex/Matcher;
+       271: astore        11
+       273: aload         11
+       275: invokevirtual #38                 // Method java/util/regex/Matcher.find:()Z
+       278: ifeq          289
+       281: aload         11
+       283: iconst_1
+       284: invokevirtual #39                 // Method java/util/regex/Matcher.group:(I)Ljava/lang/String;
+       287: astore        10
+       289: aconst_null
+       290: astore        12
+       292: aload_1
+       293: invokeinterface #40,  1           // InterfaceMethod de/xima/fc/form/common/models/IXForm.getXItems:()Ljava/util/Map;
+       298: invokeinterface #41,  1           // InterfaceMethod java/util/Map.values:()Ljava/util/Collection;
+       303: invokeinterface #42,  1           // InterfaceMethod java/util/Collection.iterator:()Ljava/util/Iterator;
+       308: astore        13
+       310: aload         13
+       312: invokeinterface #11,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+       317: ifeq          377
+       320: aload         13
+       322: invokeinterface #12,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+       327: checkcast     #43                 // class de/xima/fc/form/common/items/XItem
+       330: astore        14
+       332: aload         14
+       334: invokevirtual #44                 // Method de/xima/fc/form/common/items/XItem.getClassName:()Ljava/lang/String;
+       337: ldc           #45                 // class de/xima/fc/form/common/items/XUpload
+       339: invokevirtual #46                 // Method java/lang/Class.getSimpleName:()Ljava/lang/String;
+       342: invokevirtual #47                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+       345: ifeq          374
+       348: aload         14
+       350: invokevirtual #48                 // Method de/xima/fc/form/common/items/XItem.getName:()Ljava/lang/String;
+       353: aload         10
+       355: invokevirtual #47                 // Method java/lang/String.equals:(Ljava/lang/Object;)Z
+       358: ifeq          374
+       361: aload         14
+       363: getstatic     #49                 // Field de/xima/fc/form/common/XPropertyEnum.fileoutputalias:Lde/xima/fc/form/common/XPropertyEnum;
+       366: invokevirtual #50                 // Method de/xima/fc/form/common/items/XItem.get:(Lde/xima/fc/form/common/XPropertyEnum;)Lde/xima/fc/form/common/models/XPropertyValue;
+       369: invokevirtual #51                 // Method de/xima/fc/form/common/models/XPropertyValue.getString:()Ljava/lang/String;
+       372: astore        12
+       374: goto          310
+       377: aload         9
+       379: invokevirtual #52                 // Method de/xima/fc/mdl/request/AttachmentData.isUpdate:()Z
+       382: ifeq          401
+       385: aload         9
+       387: aload_2
+       388: aload         12
+       390: aload         4
+       392: aload_0
+       393: aload         10
+       395: invokestatic  #53                 // Method mergeFormUploads:(Lde/xima/fc/mdl/request/AttachmentData;Lde/xima/fc/entities/Vorgang;Ljava/lang/String;Ljava/lang/String;Lde/xima/fc/interfaces/form/IFormRequestContext;Ljava/lang/String;)V
+       398: goto          456
+       401: aload         9
+       403: invokevirtual #54                 // Method de/xima/fc/mdl/request/AttachmentData.getItems:()Ljava/util/List;
+       406: invokeinterface #10,  1           // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+       411: astore        13
+       413: aload         13
+       415: invokeinterface #11,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+       420: ifeq          456
+       423: aload         13
+       425: invokeinterface #12,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+       430: checkcast     #55                 // class org/apache/commons/fileupload/FileItem
+       433: astore        14
+       435: aload         14
+       437: aload_2
+       438: aload         12
+       440: aload         4
+       442: aload_0
+       443: aload         10
+       445: aload         9
+       447: invokevirtual #56                 // Method de/xima/fc/mdl/request/AttachmentData.getUuid:()Ljava/lang/String;
+       450: invokestatic  #57                 // Method createFormUpload:(Lorg/apache/commons/fileupload/FileItem;Lde/xima/fc/entities/Vorgang;Ljava/lang/String;Ljava/lang/String;Lde/xima/fc/interfaces/form/IFormRequestContext;Ljava/lang/String;Ljava/lang/String;)V
+       453: goto          413
+       456: goto          227
+       459: goto          184
+       462: iconst_1
+       463: ireturn
+
+  private static void mergeFormUploads(de.xima.fc.mdl.request.AttachmentData, de.xima.fc.entities.Vorgang, java.lang.String, java.lang.String, de.xima.fc.interfaces.form.IFormRequestContext, java.lang.String);
+    Code:
+         0: getstatic     #5                  // Field de/xima/fc/api/APIProvider.ATTACHMENT:Lde/xima/fc/api/entity/AttachmentAPI;
+         3: aload         4
+         5: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+        10: aload_1
+        11: getstatic     #8                  // Field de/xima/fc/mdl/enums/EAttachmentSource.FORM_UPLOAD:Lde/xima/fc/mdl/enums/EAttachmentSource;
+        14: aload_0
+        15: invokevirtual #56                 // Method de/xima/fc/mdl/request/AttachmentData.getUuid:()Ljava/lang/String;
+        18: invokevirtual #58                 // Method de/xima/fc/api/entity/AttachmentAPI.getAllBy:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/mdl/enums/EAttachmentSource;Ljava/lang/String;)Ljava/util/List;
+        21: astore        6
+        23: aload_0
+        24: invokevirtual #54                 // Method de/xima/fc/mdl/request/AttachmentData.getItems:()Ljava/util/List;
+        27: astore        7
+        29: iconst_0
+        30: istore        8
+        32: iload         8
+        34: aload         7
+        36: invokeinterface #59,  1           // InterfaceMethod java/util/List.size:()I
+        41: if_icmpge     260
+        44: aload         7
+        46: iload         8
+        48: invokeinterface #60,  2           // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+        53: checkcast     #55                 // class org/apache/commons/fileupload/FileItem
+        56: astore        9
+        58: aconst_null
+        59: astore        10
+        61: aload         6
+        63: invokeinterface #59,  1           // InterfaceMethod java/util/List.size:()I
+        68: ifle          94
+        71: aload         6
+        73: iconst_0
+        74: invokeinterface #60,  2           // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+        79: checkcast     #13                 // class de/xima/fc/entities/Attachment
+        82: astore        10
+        84: aload         6
+        86: aload         10
+        88: invokeinterface #61,  2           // InterfaceMethod java/util/List.remove:(Ljava/lang/Object;)Z
+        93: pop
+        94: aload         10
+        96: ifnonnull     118
+        99: aload         9
+       101: aload_1
+       102: aload_2
+       103: aload_3
+       104: aload         4
+       106: aload         5
+       108: aload_0
+       109: invokevirtual #56                 // Method de/xima/fc/mdl/request/AttachmentData.getUuid:()Ljava/lang/String;
+       112: invokestatic  #57                 // Method createFormUpload:(Lorg/apache/commons/fileupload/FileItem;Lde/xima/fc/entities/Vorgang;Ljava/lang/String;Ljava/lang/String;Lde/xima/fc/interfaces/form/IFormRequestContext;Ljava/lang/String;Ljava/lang/String;)V
+       115: goto          254
+       118: aconst_null
+       119: astore        11
+       121: aload         9
+       123: invokeinterface #62,  1           // InterfaceMethod org/apache/commons/fileupload/FileItem.getInputStream:()Ljava/io/InputStream;
+       128: astore        11
+       130: aload         11
+       132: invokestatic  #63                 // Method org/apache/commons/io/IOUtils.toByteArray:(Ljava/io/InputStream;)[B
+       135: astore        12
+       137: aload         10
+       139: ifnonnull     161
+       142: aload         12
+       144: aload_3
+       145: aload         9
+       147: aload_1
+       148: invokevirtual #64                 // Method de/xima/fc/entities/Vorgang.getMandant:()Lde/xima/fc/entities/Mandant;
+       151: aload_1
+       152: getstatic     #8                  // Field de/xima/fc/mdl/enums/EAttachmentSource.FORM_UPLOAD:Lde/xima/fc/mdl/enums/EAttachmentSource;
+       155: invokestatic  #65                 // Method createAttachmentBody:([BLjava/lang/String;Lorg/apache/commons/fileupload/FileItem;Lde/xima/fc/entities/Mandant;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/mdl/enums/EAttachmentSource;)Lde/xima/fc/entities/Attachment;
+       158: goto          179
+       161: aload         4
+       163: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+       168: aload         10
+       170: aload         12
+       172: aload_3
+       173: aload         9
+       175: aload_1
+       176: invokestatic  #66                 // Method updateAttachmentBody:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Attachment;[BLjava/lang/String;Lorg/apache/commons/fileupload/FileItem;Lde/xima/fc/entities/Vorgang;)Lde/xima/fc/entities/Attachment;
+       179: astore        13
+       181: getstatic     #5                  // Field de/xima/fc/api/APIProvider.ATTACHMENT:Lde/xima/fc/api/entity/AttachmentAPI;
+       184: aload         4
+       186: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+       191: aload         13
+       193: invokevirtual #67                 // Method de/xima/fc/api/entity/AttachmentAPI.update:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/interfaces/ITransferableEntity;)Lde/xima/fc/entities/interfaces/ITransferableEntity;
+       196: pop
+       197: getstatic     #68                 // Field de/xima/fc/api/APIProvider.VORGANG:Lde/xima/fc/api/entity/VorgangAPI;
+       200: aload         4
+       202: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+       207: aload_1
+       208: aload         13
+       210: invokevirtual #69                 // Method de/xima/fc/api/entity/VorgangAPI.addAttachment:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/entities/Attachment;)Lde/xima/fc/entities/Vorgang;
+       213: astore_1
+       214: aload         11
+       216: invokestatic  #70                 // Method org/apache/commons/io/IOUtils.closeQuietly:(Ljava/io/InputStream;)V
+       219: goto          254
+       222: astore        12
+       224: getstatic     #72                 // Field LOG:Lorg/slf4j/Logger;
+       227: ldc           #73                 // String Failed to upload an attachment!
+       229: aload         12
+       231: invokeinterface #74,  3           // InterfaceMethod org/slf4j/Logger.error:(Ljava/lang/String;Ljava/lang/Throwable;)V
+       236: aload         11
+       238: invokestatic  #70                 // Method org/apache/commons/io/IOUtils.closeQuietly:(Ljava/io/InputStream;)V
+       241: goto          254
+       244: astore        14
+       246: aload         11
+       248: invokestatic  #70                 // Method org/apache/commons/io/IOUtils.closeQuietly:(Ljava/io/InputStream;)V
+       251: aload         14
+       253: athrow
+       254: iinc          8, 1
+       257: goto          32
+       260: aload         6
+       262: ifnull        325
+       265: aload         6
+       267: invokeinterface #59,  1           // InterfaceMethod java/util/List.size:()I
+       272: ifle          325
+       275: aload         6
+       277: invokeinterface #10,  1           // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+       282: astore        8
+       284: aload         8
+       286: invokeinterface #11,  1           // InterfaceMethod java/util/Iterator.hasNext:()Z
+       291: ifeq          325
+       294: aload         8
+       296: invokeinterface #12,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+       301: checkcast     #13                 // class de/xima/fc/entities/Attachment
+       304: astore        9
+       306: getstatic     #5                  // Field de/xima/fc/api/APIProvider.ATTACHMENT:Lde/xima/fc/api/entity/AttachmentAPI;
+       309: aload         4
+       311: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+       316: aload         9
+       318: invokevirtual #21                 // Method de/xima/fc/api/entity/AttachmentAPI.delete:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/interfaces/ITransferableEntity;)Ljava/lang/Boolean;
+       321: pop
+       322: goto          284
+       325: return
+      Exception table:
+         from    to  target type
+           121   214   222   Class java/io/IOException
+           121   214   244   any
+           222   236   244   any
+           244   246   244   any
+
+  private static void createFormUpload(org.apache.commons.fileupload.FileItem, de.xima.fc.entities.Vorgang, java.lang.String, java.lang.String, de.xima.fc.interfaces.form.IFormRequestContext, java.lang.String, java.lang.String);
+    Code:
+         0: aconst_null
+         1: astore        7
+         3: aload_0
+         4: invokeinterface #62,  1           // InterfaceMethod org/apache/commons/fileupload/FileItem.getInputStream:()Ljava/io/InputStream;
+         9: astore        7
+        11: aload         7
+        13: invokestatic  #63                 // Method org/apache/commons/io/IOUtils.toByteArray:(Ljava/io/InputStream;)[B
+        16: astore        8
+        18: aload         8
+        20: aload_3
+        21: aload_0
+        22: aload_1
+        23: invokevirtual #64                 // Method de/xima/fc/entities/Vorgang.getMandant:()Lde/xima/fc/entities/Mandant;
+        26: aload_1
+        27: getstatic     #8                  // Field de/xima/fc/mdl/enums/EAttachmentSource.FORM_UPLOAD:Lde/xima/fc/mdl/enums/EAttachmentSource;
+        30: invokestatic  #65                 // Method createAttachmentBody:([BLjava/lang/String;Lorg/apache/commons/fileupload/FileItem;Lde/xima/fc/entities/Mandant;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/mdl/enums/EAttachmentSource;)Lde/xima/fc/entities/Attachment;
+        33: astore        9
+        35: aload         9
+        37: aload         5
+        39: invokevirtual #75                 // Method de/xima/fc/entities/Attachment.setElementName:(Ljava/lang/String;)V
+        42: aload         9
+        44: aload         6
+        46: invokevirtual #76                 // Method de/xima/fc/entities/Attachment.setUUID:(Ljava/lang/String;)V
+        49: getstatic     #5                  // Field de/xima/fc/api/APIProvider.ATTACHMENT:Lde/xima/fc/api/entity/AttachmentAPI;
+        52: aload         4
+        54: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+        59: aload         9
+        61: invokevirtual #77                 // Method de/xima/fc/api/entity/AttachmentAPI.create:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/interfaces/ITransferableEntity;)Lde/xima/fc/entities/interfaces/ITransferableEntity;
+        64: checkcast     #13                 // class de/xima/fc/entities/Attachment
+        67: astore        9
+        69: getstatic     #68                 // Field de/xima/fc/api/APIProvider.VORGANG:Lde/xima/fc/api/entity/VorgangAPI;
+        72: aload         4
+        74: invokeinterface #6,  1            // InterfaceMethod de/xima/fc/interfaces/form/IFormRequestContext.getUserContext:()Lde/xima/fc/user/UserContext;
+        79: aload_1
+        80: aload         9
+        82: invokevirtual #69                 // Method de/xima/fc/api/entity/VorgangAPI.addAttachment:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/entities/Attachment;)Lde/xima/fc/entities/Vorgang;
+        85: pop
+        86: aload         7
+        88: invokestatic  #70                 // Method org/apache/commons/io/IOUtils.closeQuietly:(Ljava/io/InputStream;)V
+        91: goto          126
+        94: astore        8
+        96: getstatic     #72                 // Field LOG:Lorg/slf4j/Logger;
+        99: ldc           #73                 // String Failed to upload an attachment!
+       101: aload         8
+       103: invokeinterface #74,  3           // InterfaceMethod org/slf4j/Logger.error:(Ljava/lang/String;Ljava/lang/Throwable;)V
+       108: aload         7
+       110: invokestatic  #70                 // Method org/apache/commons/io/IOUtils.closeQuietly:(Ljava/io/InputStream;)V
+       113: goto          126
+       116: astore        10
+       118: aload         7
+       120: invokestatic  #70                 // Method org/apache/commons/io/IOUtils.closeQuietly:(Ljava/io/InputStream;)V
+       123: aload         10
+       125: athrow
+       126: return
+      Exception table:
+         from    to  target type
+             3    86    94   Class java/io/IOException
+             3    86   116   any
+            94   108   116   any
+           116   118   116   any
+
+  public static de.xima.fc.entities.Attachment updateAttachmentBody(de.xima.fc.user.UserContext, de.xima.fc.entities.Attachment, byte[], java.lang.String, org.apache.commons.fileupload.FileItem, de.xima.fc.entities.Vorgang);
+    Code:
+         0: aload_1
+         1: invokevirtual #78                 // Method de/xima/fc/entities/Attachment.getFileEntity:()Lde/xima/fc/entities/AttachmentDatei;
+         4: ifnonnull     18
+         7: aload_1
+         8: new           #79                 // class de/xima/fc/entities/AttachmentDatei
+        11: dup
+        12: invokespecial #80                 // Method de/xima/fc/entities/AttachmentDatei."<init>":()V
+        15: invokevirtual #81                 // Method de/xima/fc/entities/Attachment.setFileEntity:(Lde/xima/fc/entities/AttachmentDatei;)V
+        18: aload         4
+        20: invokestatic  #82                 // Method getFileName:(Lorg/apache/commons/fileupload/FileItem;)Ljava/lang/String;
+        23: astore        6
+        25: aload_1
+        26: invokevirtual #78                 // Method de/xima/fc/entities/Attachment.getFileEntity:()Lde/xima/fc/entities/AttachmentDatei;
+        29: astore        7
+        31: getstatic     #83                 // Field de/xima/fc/api/APIProvider.FILE:Lde/xima/fc/api/file/FileAPI;
+        34: aload_0
+        35: aload         7
+        37: aload_2
+        38: invokevirtual #84                 // Method de/xima/fc/api/file/FileAPI.updateFileData:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/interfaces/IFileEntity;[B)Lde/xima/fc/entities/interfaces/IFileEntity;
+        41: checkcast     #79                 // class de/xima/fc/entities/AttachmentDatei
+        44: astore        7
+        46: aload         7
+        48: aload         6
+        50: invokevirtual #85                 // Method de/xima/fc/entities/AttachmentDatei.setDateiname:(Ljava/lang/String;)V
+        53: aload         7
+        55: aload_3
+        56: invokevirtual #86                 // Method de/xima/fc/entities/AttachmentDatei.setBenutzer_geaendert:(Ljava/lang/String;)V
+        59: aload         7
+        61: new           #87                 // class java/util/Date
+        64: dup
+        65: invokespecial #88                 // Method java/util/Date."<init>":()V
+        68: invokevirtual #89                 // Method de/xima/fc/entities/AttachmentDatei.setAenderungsdatum:(Ljava/util/Date;)V
+        71: aload_1
+        72: aload         7
+        74: invokevirtual #81                 // Method de/xima/fc/entities/Attachment.setFileEntity:(Lde/xima/fc/entities/AttachmentDatei;)V
+        77: aload_1
+        78: areturn
+
+  public static de.xima.fc.entities.Attachment createAttachmentBody(byte[], java.lang.String, java.lang.String, de.xima.fc.entities.Mandant, de.xima.fc.entities.Vorgang, de.xima.fc.mdl.enums.EAttachmentSource);
+    Code:
+         0: new           #13                 // class de/xima/fc/entities/Attachment
+         3: dup
+         4: invokespecial #90                 // Method de/xima/fc/entities/Attachment."<init>":()V
+         7: astore        6
+         9: new           #79                 // class de/xima/fc/entities/AttachmentDatei
+        12: dup
+        13: invokespecial #80                 // Method de/xima/fc/entities/AttachmentDatei."<init>":()V
+        16: astore        7
+        18: aload         7
+        20: aload_0
+        21: invokevirtual #91                 // Method de/xima/fc/entities/AttachmentDatei.setNewData:([B)V
+        24: aload         7
+        26: aload_2
+        27: invokevirtual #85                 // Method de/xima/fc/entities/AttachmentDatei.setDateiname:(Ljava/lang/String;)V
+        30: aload         7
+        32: aload_1
+        33: invokevirtual #92                 // Method de/xima/fc/entities/AttachmentDatei.setBenutzer_erstellt:(Ljava/lang/String;)V
+        36: aload         7
+        38: aload_1
+        39: invokevirtual #86                 // Method de/xima/fc/entities/AttachmentDatei.setBenutzer_geaendert:(Ljava/lang/String;)V
+        42: aload         6
+        44: aload         4
+        46: invokevirtual #93                 // Method de/xima/fc/entities/Attachment.setVorgang:(Lde/xima/fc/entities/Vorgang;)V
+        49: aload         4
+        51: ifnull        83
+        54: aload         4
+        56: invokevirtual #94                 // Method de/xima/fc/entities/Vorgang.getCurrentFormeingang:()Lde/xima/fc/entities/FormEingang;
+        59: ifnull        83
+        62: aload         4
+        64: invokevirtual #94                 // Method de/xima/fc/entities/Vorgang.getCurrentFormeingang:()Lde/xima/fc/entities/FormEingang;
+        67: invokevirtual #95                 // Method de/xima/fc/entities/FormEingang.isPersisted:()Z
+        70: ifeq          83
+        73: aload         6
+        75: aload         4
+        77: invokevirtual #94                 // Method de/xima/fc/entities/Vorgang.getCurrentFormeingang:()Lde/xima/fc/entities/FormEingang;
+        80: invokevirtual #96                 // Method de/xima/fc/entities/Attachment.setFormEingang:(Lde/xima/fc/entities/FormEingang;)V
+        83: aload         6
+        85: aload         7
+        87: invokevirtual #81                 // Method de/xima/fc/entities/Attachment.setFileEntity:(Lde/xima/fc/entities/AttachmentDatei;)V
+        90: aload         6
+        92: aload         5
+        94: invokevirtual #97                 // Method de/xima/fc/entities/Attachment.setSource:(Lde/xima/fc/mdl/enums/EAttachmentSource;)V
+        97: aload         6
+        99: areturn
+
+  public static java.lang.String getFileName(org.apache.commons.fileupload.FileItem);
+    Code:
+         0: new           #98                 // class java/io/File
+         3: dup
+         4: aload_0
+         5: invokeinterface #99,  1           // InterfaceMethod org/apache/commons/fileupload/FileItem.getName:()Ljava/lang/String;
+        10: invokespecial #100                // Method java/io/File."<init>":(Ljava/lang/String;)V
+        13: invokevirtual #101                // Method java/io/File.getName:()Ljava/lang/String;
+        16: areturn
+
+  public static java.lang.String getUUIDFieldName(java.lang.String);
+    Code:
+         0: aload_0
+         1: ldc           #102                // String _dyn_
+         3: invokevirtual #103                // Method java/lang/String.contains:(Ljava/lang/CharSequence;)Z
+         6: ifeq          20
+         9: aload_0
+        10: ldc           #102                // String _dyn_
+        12: ldc           #104                // String .uuid_dyn_
+        14: invokevirtual #105                // Method java/lang/String.replaceFirst:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+        17: goto          26
+        20: aload_0
+        21: invokedynamic #106,  0            // InvokeDynamic #0:makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;
+        26: areturn
+
+  public static de.xima.fc.mdl.fdv.form.ParsedFieldName getUUIDFieldName(de.xima.fc.mdl.fdv.form.ParsedFieldName);
+    Code:
+         0: aload_0
+         1: ldc           #107                // String .uuid
+         3: iconst_1
+         4: invokevirtual #108                // Method de/xima/fc/mdl/fdv/form/ParsedFieldName.withSuffix:(Ljava/lang/String;Z)Lde/xima/fc/mdl/fdv/form/ParsedFieldName;
+         7: areturn
+
+  public static de.xima.fc.entities.Attachment createAttachmentBody(byte[], java.lang.String, org.apache.commons.fileupload.FileItem, de.xima.fc.entities.Mandant, de.xima.fc.entities.Vorgang, de.xima.fc.mdl.enums.EAttachmentSource);
+    Code:
+         0: aload_2
+         1: invokestatic  #82                 // Method getFileName:(Lorg/apache/commons/fileupload/FileItem;)Ljava/lang/String;
+         4: astore        6
+         6: aload_0
+         7: aload_1
+         8: aload         6
+        10: aload_3
+        11: aload         4
+        13: aload         5
+        15: invokestatic  #109                // Method createAttachmentBody:([BLjava/lang/String;Ljava/lang/String;Lde/xima/fc/entities/Mandant;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/mdl/enums/EAttachmentSource;)Lde/xima/fc/entities/Attachment;
+        18: areturn
+
+  public static de.xima.fc.entities.Attachment createAttachment(de.xima.fc.user.UserContext, de.xima.fc.entities.Mandant, de.xima.fc.interfaces.user.IUser, de.xima.fc.entities.Vorgang, java.lang.String, de.xima.fc.mdl.enums.EAttachmentSource, java.io.InputStream) throws java.io.IOException;
+    Code:
+         0: aload_0
+         1: aload_1
+         2: aload_2
+         3: invokeinterface #24,  1           // InterfaceMethod de/xima/fc/interfaces/user/IUser.getDisplayName:()Ljava/lang/String;
+         8: aload_3
+         9: aload         4
+        11: aload         5
+        13: aload         6
+        15: invokestatic  #110                // Method createAttachment:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Mandant;Ljava/lang/String;Lde/xima/fc/entities/Vorgang;Ljava/lang/String;Lde/xima/fc/mdl/enums/EAttachmentSource;Ljava/io/InputStream;)Lde/xima/fc/entities/Attachment;
+        18: areturn
+
+  private static de.xima.fc.entities.Attachment createAttachment(de.xima.fc.user.UserContext, de.xima.fc.entities.Mandant, java.lang.String, de.xima.fc.entities.Vorgang, java.lang.String, de.xima.fc.mdl.enums.EAttachmentSource, java.io.InputStream) throws java.io.IOException;
+    Code:
+         0: aload         6
+         2: invokestatic  #111                // Method de/xima/cmn/utils/XIOUtils.toByteArray:(Ljava/io/InputStream;)[B
+         5: astore        7
+         7: aload         7
+         9: aload_2
+        10: aload         4
+        12: aload_1
+        13: aload_3
+        14: aload         5
+        16: invokestatic  #109                // Method createAttachmentBody:([BLjava/lang/String;Ljava/lang/String;Lde/xima/fc/entities/Mandant;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/mdl/enums/EAttachmentSource;)Lde/xima/fc/entities/Attachment;
+        19: astore        8
+        21: getstatic     #5                  // Field de/xima/fc/api/APIProvider.ATTACHMENT:Lde/xima/fc/api/entity/AttachmentAPI;
+        24: aload_0
+        25: aload         8
+        27: invokevirtual #77                 // Method de/xima/fc/api/entity/AttachmentAPI.create:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/interfaces/ITransferableEntity;)Lde/xima/fc/entities/interfaces/ITransferableEntity;
+        30: checkcast     #13                 // class de/xima/fc/entities/Attachment
+        33: astore        8
+        35: getstatic     #68                 // Field de/xima/fc/api/APIProvider.VORGANG:Lde/xima/fc/api/entity/VorgangAPI;
+        38: aload_0
+        39: aload_3
+        40: aload         8
+        42: invokevirtual #69                 // Method de/xima/fc/api/entity/VorgangAPI.addAttachment:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Vorgang;Lde/xima/fc/entities/Attachment;)Lde/xima/fc/entities/Vorgang;
+        45: pop
+        46: aload         8
+        48: astore        9
+        50: aload         6
+        52: invokestatic  #112                // Method de/xima/cmn/utils/XIOUtils.closeQuietly:(Ljava/io/InputStream;)V
+        55: aload         9
+        57: areturn
+        58: astore        10
+        60: aload         6
+        62: invokestatic  #112                // Method de/xima/cmn/utils/XIOUtils.closeQuietly:(Ljava/io/InputStream;)V
+        65: aload         10
+        67: athrow
+      Exception table:
+         from    to  target type
+             0    50    58   any
+            58    60    58   any
+
+  public static java.lang.String getAjaxUUIDFieldName(java.lang.String);
+    Code:
+         0: aload_0
+         1: invokestatic  #113                // Method de/xima/fc/mdl/fdv/form/ParsedFieldName.forFieldName:(Ljava/lang/String;)Lde/xima/fc/mdl/fdv/form/ParsedFieldName;
+         4: astore_1
+         5: aload_1
+         6: invokevirtual #114                // Method de/xima/fc/mdl/fdv/form/ParsedFieldName.getElementName:()Ljava/lang/String;
+         9: astore_2
+        10: aload_0
+        11: aload_2
+        12: invokevirtual #115                // Method java/lang/String.length:()I
+        15: invokestatic  #116                // Method de/xima/cmn/utils/XStringUtils.substring:(Ljava/lang/String;I)Ljava/lang/String;
+        18: astore_3
+        19: aload_2
+        20: aload_3
+        21: invokedynamic #117,  0            // InvokeDynamic #1:makeConcatWithConstants:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+        26: areturn
+
+  public static de.xima.fc.mdl.fdv.form.ParsedFieldName getAjaxUUIDFieldName(de.xima.fc.mdl.fdv.form.ParsedFieldName);
+    Code:
+         0: aload_0
+         1: ldc           #118                // String .ajaxuuid
+         3: iconst_1
+         4: invokevirtual #108                // Method de/xima/fc/mdl/fdv/form/ParsedFieldName.withSuffix:(Ljava/lang/String;Z)Lde/xima/fc/mdl/fdv/form/ParsedFieldName;
+         7: areturn
+
+  public static de.xima.fc.entities.Attachment createAttachment(de.xima.fc.user.UserContext, de.xima.fc.entities.Mandant, de.xima.fc.entities.Benutzer, de.xima.fc.entities.Vorgang, java.lang.String, de.xima.fc.mdl.enums.EAttachmentSource, java.io.InputStream) throws java.io.IOException;
+    Code:
+         0: aload_0
+         1: aload_1
+         2: aload_2
+         3: invokevirtual #119                // Method de/xima/fc/entities/Benutzer.getFullName:()Ljava/lang/String;
+         6: aload_3
+         7: aload         4
+         9: aload         5
+        11: aload         6
+        13: invokestatic  #110                // Method createAttachment:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Mandant;Ljava/lang/String;Lde/xima/fc/entities/Vorgang;Ljava/lang/String;Lde/xima/fc/mdl/enums/EAttachmentSource;Ljava/io/InputStream;)Lde/xima/fc/entities/Attachment;
+        16: areturn
+
+  public static de.xima.fc.entities.Attachment createAttachment(de.xima.fc.user.UserContext, de.xima.fc.entities.Mandant, de.xima.fc.entities.Benutzer, de.xima.fc.entities.Vorgang, org.apache.commons.fileupload.FileItem, de.xima.fc.mdl.enums.EAttachmentSource) throws java.io.IOException;
+    Code:
+         0: aload         4
+         2: invokestatic  #82                 // Method getFileName:(Lorg/apache/commons/fileupload/FileItem;)Ljava/lang/String;
+         5: astore        6
+         7: aload         4
+         9: invokeinterface #62,  1           // InterfaceMethod org/apache/commons/fileupload/FileItem.getInputStream:()Ljava/io/InputStream;
+        14: astore        7
+        16: aload_0
+        17: aload_1
+        18: aload_2
+        19: aload_3
+        20: aload         6
+        22: aload         5
+        24: aload         7
+        26: invokestatic  #120                // Method createAttachment:(Lde/xima/fc/user/UserContext;Lde/xima/fc/entities/Mandant;Lde/xima/fc/entities/Benutzer;Lde/xima/fc/entities/Vorgang;Ljava/lang/String;Lde/xima/fc/mdl/enums/EAttachmentSource;Ljava/io/InputStream;)Lde/xima/fc/entities/Attachment;
+        29: astore        8
+        31: aload         7
+        33: ifnull        41
+        36: aload         7
+        38: invokevirtual #121                // Method java/io/InputStream.close:()V
+        41: aload         8
+        43: areturn
+        44: astore        8
+        46: aload         7
+        48: ifnull        68
+        51: aload         7
+        53: invokevirtual #121                // Method java/io/InputStream.close:()V
+        56: goto          68
+        59: astore        9
+        61: aload         8
+        63: aload         9
+        65: invokevirtual #123                // Method java/lang/Throwable.addSuppressed:(Ljava/lang/Throwable;)V
+        68: aload         8
+        70: athrow
+      Exception table:
+         from    to  target type
+            16    31    44   Class java/lang/Throwable
+            51    56    59   Class java/lang/Throwable
+
+  static {};
+    Code:
+         0: ldc           #124                // class de/xima/fc/form/helper/AttachmentHelper
+         2: invokestatic  #125                // Method org/slf4j/LoggerFactory.getLogger:(Ljava/lang/Class;)Lorg/slf4j/Logger;
+         5: putstatic     #72                 // Field LOG:Lorg/slf4j/Logger;
+         8: return
+}

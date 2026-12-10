@@ -962,6 +962,9 @@ export class AiAssistant implements OnInit, OnDestroy {
    *  that are NOT installed on this system. When OFF (default), only the elements the user
    *  explicitly allowed (see the element picker dialog) are transmitted to the AI. */
   allowUninstalledElements = false;
+  /** When true (default), the AI generates a résumé explaining what it just did after every
+   *  inference and presents it in the chat popup, where the user can place follow-up prompts. */
+  resumeEnabled = true;
   /** Whether the element-picker dialog is open. */
   elementSettingsVisible = false;
   /** True while the element catalog (widgets/nodes/triggers + availability) is being loaded. */
@@ -1093,6 +1096,8 @@ export class AiAssistant implements OnInit, OnDestroy {
   private readonly USE_BUERGERSERVICE_NAMING_KEY = "codbi-ai-use-buergerservice-naming";
   /** localStorage key remembering the "Nicht installierte Elemente erstellen" switch state. */
   private readonly ALLOW_UNINSTALLED_KEY = "codbi-ai-allow-uninstalled";
+  /** localStorage key remembering the "Résumé" (post-inference résumé) switch state. */
+  private readonly USE_RESUME_KEY = "codbi-ai-use-resume";
   /** localStorage key remembering the user's allowed-widget checks. */
   private readonly ALLOWED_WIDGETS_KEY = "codbi-ai-allowed-widgets";
   /** localStorage key remembering the user's allowed-workflow-node checks. */
@@ -2315,6 +2320,12 @@ export class AiAssistant implements OnInit, OnDestroy {
   /** sessionStorage key caching the loaded AI model list so a re-bootstrapped host (the Angular
    *  custom element is re-created on reopen) does not have to re-fetch it with a 2-3s AJAX call. */
   private static readonly MODELS_CACHE_KEY = "codbi-models-cache";
+  /**
+   * How long a restored model list is trusted before the Models endpoint is queried again. Kept
+   * short so specialists added/toggled on the CodBi AI config page show up in the dropdown without
+   * needing a new browser tab (the page persists them immediately, but the list is cached here).
+   */
+  private static readonly MODELS_CACHE_TTL_MS = 2 * 60_000;
   /** Cleanup for the custom header-drag handlers (re-enabled on every dialog show). */
   private dragCleanup: (() => void) | null = null;
   /** Remembered clarification popup position, persisted across reloads. */
@@ -3629,6 +3640,16 @@ export class AiAssistant implements OnInit, OnDestroy {
     } catch {
       // ignore storage errors
     }
+    // Restore the persisted "Résumé" switch state (defaults ON per the property initializer, so an
+    // absent key keeps it enabled).
+    try {
+      const savedResume = localStorage.getItem(this.USE_RESUME_KEY);
+      if (savedResume !== null) {
+        this.resumeEnabled = savedResume === "1" || savedResume === "true";
+      }
+    } catch {
+      // ignore storage errors
+    }
     this.restoreAllowedElementSets();
     // The switch defaults OFF, so the element filter is active from the start: load the catalog
     // (with availability) once and establish the baseline checks (installed only) so the very first
@@ -4392,6 +4413,44 @@ export class AiAssistant implements OnInit, OnDestroy {
     }
   }
 
+  /** Persists the "Résumé" post-inference switch state when the user toggles it. */
+  onResumeChange(use: boolean): void {
+    this.resumeEnabled = use;
+    try {
+      localStorage.setItem(this.USE_RESUME_KEY, use ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  /** Localized label for the "Résumé" post-inference switch. */
+  get resumeSwitchLabel(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Résumé";
+      case "it":
+        return "Riepilogo";
+      case "nl":
+        return "Samenvatting";
+      default:
+        return "Résumé";
+    }
+  }
+
+  /** Localized tooltip for the "Résumé" post-inference switch. */
+  get resumeSwitchTitle(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Nach jeder Ausführung ein Résumé erstellen, das erklärt, was die KI gerade gemacht hat. An (Standard) = die Zusammenfassung wird im Chat-Popup angezeigt, in dem du Folgefragen stellen kannst.";
+      case "it":
+        return "Crea un riepilogo dopo ogni esecuzione che spieghi cosa ha appena fatto l'IA. On (predefinito) = il riepilogo viene mostrato nel popup di chat, dove puoi porre domande di follow-up.";
+      case "nl":
+        return "Maak na elke uitvoering een samenvatting die uitlegt wat de AI zojuist heeft gedaan. Aan (standaard) = de samenvatting wordt getoond in de chat-popup, waar je vervolgvragen kunt stellen.";
+      default:
+        return "After every inference, generate a résumé explaining what the AI just did. On (default) = the summary appears in the chat popup, where you can place follow-up prompts.";
+    }
+  }
+
   /** Toast text shown after a single clarification question was copied. */
   get questionCopiedToast(): string {
     switch (this.uiLang) {
@@ -4866,7 +4925,10 @@ export class AiAssistant implements OnInit, OnDestroy {
       this.restoreCachedModels();
     }
     if (this.models.length > 0) {
-      this.selectedModel = this.loadModelCookie() ?? this.models[0]?.id ?? null;
+      // Keep the persisted selection only while the model is still offered (a specialist may have
+      // been disabled on the CodBi AI config page).
+      const saved = this.loadModelCookie();
+      this.selectedModel = saved && this.models.some((m) => m.id === saved) ? saved : (this.models[0]?.id ?? null);
       // Do not re-open the dialog when the user dismissed it while the request was in flight.
       if (!this.dialogDismissed) {
         this.visible = true;
@@ -4933,24 +4995,68 @@ export class AiAssistant implements OnInit, OnDestroy {
       const raw = sessionStorage.getItem(AiAssistant.MODELS_CACHE_KEY);
       if (!raw) return false;
       const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) return false;
-      const list = parsed.filter(
+      // Only the timestamped format is trusted. A legacy bare-array cache has no age and is
+      // treated as stale, so it is refreshed through the Models endpoint.
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const entry = parsed as { t?: unknown; models?: unknown };
+      const writtenAt = typeof entry.t === "number" ? entry.t : 0;
+      if (Date.now() - writtenAt > AiAssistant.MODELS_CACHE_TTL_MS) return false;
+      if (!Array.isArray(entry.models)) return false;
+      const list = entry.models.filter(
         (m): m is AiModel => !!m && typeof m === "object" && typeof (m as { id?: unknown }).id === "string",
       );
       if (list.length === 0) return false;
       this.models = list;
       const saved = this.loadModelCookie();
       this.selectedModel = saved && list.some((m) => m.id === saved) ? saved : (list[0]?.id ?? null);
+      // The cached list is only a fast first paint: refresh it from the backend right away so
+      // specialists saved/toggled on the config page are visible after a simple form reload.
+      this.refreshModelsInBackground();
       return true;
     } catch {
       return false;
     }
   }
 
+  /**
+   * Fetches the current model list from the backend WITHOUT opening the dialog and swaps it in when
+   * it arrives. Used after a sessionStorage restore so a config-page change is reflected on the next
+   * form reload instead of only after a plugin reload.
+   */
+  private refreshModelsInBackground(): void {
+    if (this.modelsLoading) return;
+    this.modelsLoading = true;
+    getJQuery().ajax({
+      url: `${this.baseUrl}plugin?name=CodBi_AICodBiAssistant`,
+      type: "GET",
+      headers: { "X-Action": "Models" },
+      success: (response: unknown) => {
+        this.modelsLoading = false;
+        if (!Array.isArray(response)) return;
+        const list = response as AiModel[];
+        this.models = list;
+        this.cacheModels();
+        const saved = this.loadModelCookie();
+        const currentStillOffered =
+          this.selectedModel != null && list.some((m) => m.id === this.selectedModel);
+        if (!currentStillOffered) {
+          this.selectedModel = saved && list.some((m) => m.id === saved) ? saved : (list[0]?.id ?? null);
+        }
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        this.modelsLoading = false;
+      },
+    });
+  }
+
   /** Saves the loaded AI model list to sessionStorage for the next host bootstrap. */
   private cacheModels(): void {
     try {
-      sessionStorage.setItem(AiAssistant.MODELS_CACHE_KEY, JSON.stringify(this.models));
+      sessionStorage.setItem(
+        AiAssistant.MODELS_CACHE_KEY,
+        JSON.stringify({ t: Date.now(), models: this.models }),
+      );
     } catch {
       // ignore storage errors
     }
@@ -4968,7 +5074,8 @@ export class AiAssistant implements OnInit, OnDestroy {
       return;
     }
     if (this.models.length > 0) {
-      this.selectedModel = this.loadModelCookie() ?? this.models[0]?.id ?? null;
+      const saved = this.loadModelCookie();
+      this.selectedModel = saved && this.models.some((m) => m.id === saved) ? saved : (this.models[0]?.id ?? null);
       onLoaded?.();
       return;
     }
@@ -8374,6 +8481,45 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.runPhase2(message, modelId, "both", [], { chatMode: true, chatHistory: history });
   }
 
+  /**
+   * Generates a RÉSUMÉ of a just-finished inference: asks the AI (in a chat turn) to explain what
+   * it just did and presents the answer in the chat popup, so the user can place follow-up prompts.
+   * Only runs when the "Résumé" switch is ON and the run was NOT itself a chat turn (to avoid
+   * recursing). A refusal to run is silently ignored — the assistant simply stays closed.
+   */
+  private generateResume(isChatTurn: boolean): void {
+    if (isChatTurn) return;
+    if (!this.resumeEnabled) return;
+    if (this.chatLoading) return;
+    const modelId = this.selectedModel;
+    if (!modelId) return;
+    // The user bubble pairs with the assistant's résumé reply (the backend history pairing relies on
+    // user → assistant turns). The user didn't type anything — this is a system-generated reminder.
+    const request = this.resumeRequestText();
+    this.chatMessages.push({ role: "user", text: request });
+    this.chatVisible = true;
+    this.chatLoading = true;
+    this.persistChatSession();
+    this.scrollChatToBottom();
+    this.cdr.markForCheck();
+    const history = this.chatHistoryPayload();
+    this.runPhase2(request, modelId, "both", [], { chatMode: true, chatHistory: history });
+  }
+
+  /** Localized user-facing request that asks the AI to résumé what it just did. */
+  private resumeRequestText(): string {
+    switch (this.uiLang) {
+      case "de":
+        return "Fasse bitte kurz zusammen, was du gerade am Formular geändert hast.";
+      case "it":
+        return "Riassumi brevemente ciò che hai appena modificato nel modulo.";
+      case "nl":
+        return "Vat kort samen wat je zojuist in het formulier hebt gewijzigd.";
+      default:
+        return "Please briefly summarise what you just changed in the form.";
+    }
+  }
+
   /** Persists the chat conversation so the chat popup re-opens after a workflow-triggered reload.
    *  Only persists while the chat is actually open — a chat the user closed must NOT reappear on
    *  the next reload. */
@@ -11505,6 +11651,10 @@ export class AiAssistant implements OnInit, OnDestroy {
               if (sensitive.length > 0 || blockedSql.length > 0) {
                 this.openLog(sensitive);
               }
+              // RÉSUMÉ: after the form changes are applied and the assistant closes, ask the AI to
+              // explain what it just did and show the answer in the chat popup (only for a normal
+              // prompt run — never for a chat turn, which would recurse).
+              this.generateResume(chatOptions?.chatMode === true);
             };
             if (typeof dSave["publish"] === "function") {
               (dSave["publish"] as () => Promise<void>).call(designer).then(afterSave).catch(afterSave);

@@ -3,6 +3,7 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiEntities
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.Resource
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigProvider
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.PromptLoader
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.TinyMCEUpdater
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianConfigProvider
@@ -221,6 +222,16 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
       GuardianConfigProvider.apply(initData?.properties ?: Properties())
     } catch (_: Exception) {
       // Ignore: an unreadable configuration simply leaves the guardian disabled.
+    }
+
+    // Seed the AI / System configuration (the `Active_AI` value and the "local AI stack configured"
+    // marker) into a static holder. A request-time config-page servlet has no access to the plugin
+    // properties, so this snapshot is cached here on every plugin start/hot deploy and consumed by
+    // the CodBi → AI → System page (AiSystemConfigServletAction).
+    try {
+      AiSystemConfigProvider.apply(initData?.properties ?: Properties())
+    } catch (_: Exception) {
+      // Ignore: an unreadable configuration simply leaves the AI System page with its defaults.
     }
 
     // #region TinyMCE Auto-Update

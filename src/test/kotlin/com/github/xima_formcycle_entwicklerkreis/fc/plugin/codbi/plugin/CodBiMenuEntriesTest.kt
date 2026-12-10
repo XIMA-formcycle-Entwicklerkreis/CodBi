@@ -28,8 +28,9 @@ class CodBiMenuEntriesTest {
     assertEquals(1, entries.size)
 
     val root = entries.first()
-    // Real Font-Awesome glyph class (the menu SPI renders only icon-font classes, not SVGs).
-    assertEquals("fa-cube", root.getIcon())
+    // Font-Awesome class string: the renderer passes `fab`-prefixed strings through verbatim,
+    // producing <i class="fab fa-buffer"> (the menu SPI renders only icon-font classes, not SVGs).
+    assertEquals("fab fa-buffer", root.getIcon())
     // Label restored: "CodBi" in both locales.
     assertEquals("CodBi", root.getText(Locale.ENGLISH))
     assertEquals("CodBi", root.getText(Locale.GERMAN))

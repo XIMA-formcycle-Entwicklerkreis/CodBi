@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!--
+      Per-mandant CodBi AI / Matomo configuration. One row per mandant; all setting columns are
+      nullable so a NULL means "inherit from the system-wide row / plugin property".
+    -->
+    <changeSet id="codbi-ai-matomo-settings-1" author="codbi">
+        <comment>
+            Create the per-mandant CodBi AI / Matomo configuration table.
+        </comment>
+        <createTable tableName="codbi_ai_matomo_settings">
+            <column name="mandant_id" type="BIGINT">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="matomo_url" type="VARCHAR(1024)"/>
+            <column name="matomo_api_key" type="VARCHAR(512)"/>
+            <column name="matomo_site_id" type="VARCHAR(64)"/>
+            <column name="matomo_thresholds_usage" type="VARCHAR(128)"/>
+            <column name="matomo_thresholds_dwell" type="VARCHAR(128)"/>
+            <column name="matomo_thresholds_corrections" type="VARCHAR(128)"/>
+        </createTable>
+        <rollback>
+            <dropTable tableName="codbi_ai_matomo_settings"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

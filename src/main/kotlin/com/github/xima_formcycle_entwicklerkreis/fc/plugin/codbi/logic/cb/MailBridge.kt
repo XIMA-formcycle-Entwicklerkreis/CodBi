@@ -40,6 +40,12 @@ object MailBridge : CodBi() {
   /** Default global hourly cap. */
   private const val GLOBAL_MAX_MAILS_PER_HOUR = 10
 
+  /** Disclaimer used when the configured disclaimer is missing or too short. */
+  const val DEFAULT_DISCLAIMER: String = "AI-Generated"
+
+  /** Minimum length (in characters) a configured disclaimer must satisfy to be used. */
+  const val MIN_DISCLAIMER_LENGTH: Int = 2
+
   // endregion Constants
 
   // region Configuration (set during plugin initialisation)
@@ -86,6 +92,14 @@ object MailBridge : CodBi() {
    */
   fun cleanEmail(raw: String): String = raw.replace(Regex("[\\s\\p{So}\\p{Cn}]"), "").trim()
 
+  /**
+   * Applies the disclaimer rule: a configured disclaimer is only used when it has at least
+   * [MIN_DISCLAIMER_LENGTH] characters after trimming; otherwise the standard [DEFAULT_DISCLAIMER]
+   * is returned.
+   */
+  fun normalizeDisclaimer(value: String?): String =
+      value?.trim()?.takeIf { it.length >= MIN_DISCLAIMER_LENGTH } ?: DEFAULT_DISCLAIMER
+
   // endregion Constants
 
   // region Rate Limiting State
@@ -127,7 +141,8 @@ object MailBridge : CodBi() {
       clientIP: String = "unknown",
       html: Boolean = false
   ): MailResult {
-    if (!enabled) {
+    val config = AiSystemConfigProvider.mailConfigFor(AiSystemConfigProvider.currentMandantId())
+    if (!config.enabled) {
       log(
           LogLevel.WARNING,
           "Mail bridge is DISABLED (AI_Mail_Enabled=false) - refusing to send mail")
@@ -135,7 +150,7 @@ object MailBridge : CodBi() {
     }
 
     // Validate recipient against whitelist
-    val pattern = allowedRecipientPattern
+    val pattern = config.allowedRecipients?.let { Regex(it, RegexOption.IGNORE_CASE) }
     if (pattern != null && !pattern.matches(to)) {
       log(LogLevel.WARNING, "Blocked mail to '$to' — does not match allowed recipient pattern")
       return MailResult(success = false, error = "\uD83D\uDEAB $to \u2192 ${pattern.pattern}")
@@ -148,12 +163,13 @@ object MailBridge : CodBi() {
 
     // Per-session rate limit
     val sessionCount = sessionMailCounts.computeIfAbsent(sessionId) { AtomicInteger(0) }
-    if (sessionCount.get() >= maxMailsPerSession) {
+    if (sessionCount.get() >= config.maxPerSession) {
       log(
           LogLevel.WARNING,
-          "Session $sessionId exceeded per-session mail limit ($maxMailsPerSession)")
+          "Session $sessionId exceeded per-session mail limit (${config.maxPerSession})")
       return MailResult(
-          success = false, error = "\uD83D\uDEAB $maxMailsPerSession/$maxMailsPerSession")
+          success = false,
+          error = "\uD83D\uDEAB ${config.maxPerSession}/${config.maxPerSession}")
     }
 
     // Global hourly rate limit
@@ -164,8 +180,8 @@ object MailBridge : CodBi() {
       val oldest = globalMailTimestamps.peek() ?: break
       if (oldest < oneHourAgo) globalMailTimestamps.poll() else break
     }
-    if (globalMailTimestamps.size >= maxMailsPerHour) {
-      log(LogLevel.WARNING, "Global hourly mail limit reached ($maxMailsPerHour/hour)")
+    if (globalMailTimestamps.size >= config.maxPerHour) {
+      log(LogLevel.WARNING, "Global hourly mail limit reached (${config.maxPerHour}/hour)")
       return MailResult(success = false, error = "\uD83D\uDEAB\u23F3")
     }
 
@@ -181,9 +197,9 @@ object MailBridge : CodBi() {
         if (html) {
           "<html><body style=\"font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; font-size: 14px; color: #1f2937;\">" +
               (body.take(50_000).ifBlank { "<p></p>" }) +
-              "<br /><p style=\"color:#6b7280; font-size:12px;\">\u2728 $aiDisclaimer</p></body></html>"
+              "<br /><p style=\"color:#6b7280; font-size:12px;\">\u2728 ${config.disclaimer}</p></body></html>"
         } else {
-          body.take(50_000) + "\n\n\u2728 $aiDisclaimer"
+          body.take(50_000) + "\n\n\u2728 ${config.disclaimer}"
         }
 
     return try {

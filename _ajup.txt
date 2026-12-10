@@ -1,0 +1,824 @@
+﻿Compiled from "AjaxUploadManager.java"
+public final class de.xima.fc.form.upload.AjaxUploadManager {
+  private static final org.slf4j.Logger LOG;
+
+  private de.xima.fc.form.upload.AjaxUploadManager();
+    Code:
+         0: aload_0
+         1: invokespecial #1                  // Method java/lang/Object."<init>":()V
+         4: return
+
+  public static void addAllTo(de.xima.fc.session.FRQSession, de.xima.fc.form.upload.IParameterContext);
+    Code:
+         0: aload_0
+         1: invokestatic  #2                  // Method getSortedUploadEntries:(Lde/xima/fc/session/FRQSession;)Ljava/util/List;
+         4: astore_2
+         5: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+         8: ldc           #4                  // String [AJAX upload] Processing {} AJAX upload entries
+        10: aload_2
+        11: invokeinterface #5,  1            // InterfaceMethod java/util/List.size:()I
+        16: invokestatic  #6                  // Method java/lang/Integer.valueOf:(I)Ljava/lang/Integer;
+        19: invokeinterface #7,  3            // InterfaceMethod org/slf4j/Logger.debug:(Ljava/lang/String;Ljava/lang/Object;)V
+        24: aload_2
+        25: invokeinterface #8,  1            // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+        30: astore_3
+        31: aload_3
+        32: invokeinterface #9,  1            // InterfaceMethod java/util/Iterator.hasNext:()Z
+        37: ifeq          280
+        40: aload_3
+        41: invokeinterface #10,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+        46: checkcast     #11                 // class java/util/Map$Entry
+        49: astore        4
+        51: aload         4
+        53: invokeinterface #12,  1           // InterfaceMethod java/util/Map$Entry.getValue:()Ljava/lang/Object;
+        58: checkcast     #13                 // class de/xima/fc/form/upload/AjaxUploadRequest
+        61: astore        5
+        63: aload         5
+        65: ifnull        76
+        68: aload         5
+        70: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        73: goto          77
+        76: aconst_null
+        77: astore        6
+        79: aload         6
+        81: ifnonnull     114
+        84: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+        87: ldc           #15                 // String [AJAX upload] Discarding AJAX upload from {} since it contains no file (anymore)
+        89: aload         5
+        91: ifnull        102
+        94: aload         5
+        96: invokevirtual #16                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getTime:()J
+        99: goto          103
+       102: lconst_0
+       103: invokestatic  #17                 // Method java/lang/Long.valueOf:(J)Ljava/lang/Long;
+       106: invokeinterface #7,  3            // InterfaceMethod org/slf4j/Logger.debug:(Ljava/lang/String;Ljava/lang/Object;)V
+       111: goto          31
+       114: aload         6
+       116: invokevirtual #18                 // Method de/xima/fc/form/upload/AjaxUpload.getIdFieldName:()Ljava/lang/String;
+       119: astore        7
+       121: aload_1
+       122: aload         7
+       124: invokeinterface #19,  2           // InterfaceMethod de/xima/fc/form/upload/IParameterContext.getFormFieldValues:(Ljava/lang/String;)Ljava/lang/Iterable;
+       129: invokestatic  #20                 // Method first:(Ljava/lang/Iterable;)Ljava/lang/String;
+       132: astore        8
+       134: aload         8
+       136: aload         6
+       138: invokevirtual #21                 // Method de/xima/fc/form/upload/AjaxUpload.getId:()Ljava/lang/String;
+       141: invokestatic  #22                 // Method java/util/Objects.equals:(Ljava/lang/Object;Ljava/lang/Object;)Z
+       144: ifeq          197
+       147: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+       150: ldc           #23                 // String [AJAX upload] Merging upload with ID \'{}\' for field \'{}\' into request data
+       152: aload         8
+       154: aload         6
+       156: invokevirtual #24                 // Method de/xima/fc/form/upload/AjaxUpload.getFieldName:()Ljava/lang/String;
+       159: invokeinterface #25,  4           // InterfaceMethod org/slf4j/Logger.debug:(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+       164: aload         6
+       166: invokevirtual #26                 // Method de/xima/fc/form/upload/AjaxUpload.assertIntegrity:()V
+       169: aload         6
+       171: invokevirtual #27                 // Method de/xima/fc/form/upload/AjaxUpload.getFileItem:()Lorg/apache/commons/fileupload/FileItem;
+       174: astore        9
+       176: aload_1
+       177: aload         4
+       179: invokeinterface #28,  1           // InterfaceMethod java/util/Map$Entry.getKey:()Ljava/lang/Object;
+       184: checkcast     #29                 // class java/lang/String
+       187: aload         9
+       189: invokeinterface #30,  3           // InterfaceMethod de/xima/fc/form/upload/IParameterContext.addFile:(Ljava/lang/String;Lorg/apache/commons/fileupload/FileItem;)V
+       194: goto          214
+       197: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+       200: ldc           #31                 // String [AJAX upload] Discarding upload with ID \'{}\' for field \'{}\', submitted client ID does not match ID of the file registered on the server
+       202: aload         8
+       204: aload         6
+       206: invokevirtual #24                 // Method de/xima/fc/form/upload/AjaxUpload.getFieldName:()Ljava/lang/String;
+       209: invokeinterface #32,  4           // InterfaceMethod org/slf4j/Logger.info:(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+       214: goto          277
+       217: astore        7
+       219: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+       222: ldc           #34                 // String [AJAX upload] Could not add upload item to parameters wrapper: {}
+       224: aload         7
+       226: invokevirtual #35                 // Method java/lang/Exception.getMessage:()Ljava/lang/String;
+       229: invokeinterface #36,  3           // InterfaceMethod org/slf4j/Logger.warn:(Ljava/lang/String;Ljava/lang/Object;)V
+       234: aload_1
+       235: aload         4
+       237: invokeinterface #28,  1           // InterfaceMethod java/util/Map$Entry.getKey:()Ljava/lang/Object;
+       242: checkcast     #29                 // class java/lang/String
+       245: new           #37                 // class de/xima/fc/form/upload/AjaxEmptyFileItem
+       248: dup
+       249: aload         4
+       251: invokeinterface #28,  1           // InterfaceMethod java/util/Map$Entry.getKey:()Ljava/lang/Object;
+       256: checkcast     #29                 // class java/lang/String
+       259: aload         6
+       261: invokevirtual #38                 // Method de/xima/fc/form/upload/AjaxUpload.getFileName:()Ljava/lang/String;
+       264: aload         6
+       266: invokevirtual #39                 // Method de/xima/fc/form/upload/AjaxUpload.getContentType:()Ljava/lang/String;
+       269: invokespecial #40                 // Method de/xima/fc/form/upload/AjaxEmptyFileItem."<init>":(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+       272: invokeinterface #30,  3           // InterfaceMethod de/xima/fc/form/upload/IParameterContext.addFile:(Ljava/lang/String;Lorg/apache/commons/fileupload/FileItem;)V
+       277: goto          31
+       280: return
+      Exception table:
+         from    to  target type
+           114   214   217   Class java/lang/Exception
+
+  public static void addAllToParametersWrapper(de.xima.fc.session.FRQSession, de.xima.fc.mdl.request.ParameterWrapper);
+    Code:
+         0: aload_0
+         1: new           #41                 // class de/xima/fc/form/upload/ParameterWrapperContext
+         4: dup
+         5: aload_1
+         6: invokespecial #42                 // Method de/xima/fc/form/upload/ParameterWrapperContext."<init>":(Lde/xima/fc/mdl/request/ParameterWrapper;)V
+         9: invokestatic  #43                 // Method addAllTo:(Lde/xima/fc/session/FRQSession;Lde/xima/fc/form/upload/IParameterContext;)V
+        12: return
+
+  public static void addUpload(javax.servlet.http.HttpSession, de.xima.fc.session.FRQSession, java.lang.String, de.xima.fc.form.upload.AjaxUploadDetails, java.io.InputStream) throws de.xima.fc.exceptions.AjaxUploadException;
+    Code:
+         0: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+         3: ldc           #44                 // String [AJAX upload] Adding upload with ID \'{}\' for field \'{}\'
+         5: aload_2
+         6: aload_3
+         7: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+        10: invokeinterface #32,  4           // InterfaceMethod org/slf4j/Logger.info:(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+        15: aload_0
+        16: aload_1
+        17: aload_2
+        18: aload_3
+        19: aload         4
+        21: invokestatic  #46                 // Method storeUpload:(Ljavax/servlet/http/HttpSession;Lde/xima/fc/session/FRQSession;Ljava/lang/String;Lde/xima/fc/form/upload/AjaxUploadDetails;Ljava/io/InputStream;)Lde/xima/fc/form/upload/AjaxUpload;
+        24: astore        5
+        26: aload_1
+        27: invokestatic  #47                 // Method getOrCreateUploadMap:(Lde/xima/fc/session/FRQSession;)Ljava/util/Map;
+        30: aload_3
+        31: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+        34: aload_3
+        35: aload         5
+        37: aload_2
+        38: invokedynamic #48,  0             // InvokeDynamic #0:apply:(Lde/xima/fc/form/upload/AjaxUploadDetails;Lde/xima/fc/form/upload/AjaxUpload;Ljava/lang/String;)Ljava/util/function/BiFunction;
+        43: invokeinterface #49,  3           // InterfaceMethod java/util/Map.compute:(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;
+        48: pop
+        49: goto          130
+        52: astore        5
+        54: aload_1
+        55: aload_3
+        56: invokevirtual #51                 // Method de/xima/fc/form/upload/AjaxUploadDetails.time:()J
+        59: aload_3
+        60: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+        63: invokestatic  #52                 // Method removeUpload:(Lde/xima/fc/session/FRQSession;JLjava/lang/String;)V
+        66: goto          78
+        69: astore        6
+        71: aload         5
+        73: aload         6
+        75: invokevirtual #53                 // Method de/xima/fc/exceptions/AjaxUploadException.addSuppressed:(Ljava/lang/Throwable;)V
+        78: aload         5
+        80: athrow
+        81: astore        5
+        83: aload_1
+        84: aload_3
+        85: invokevirtual #51                 // Method de/xima/fc/form/upload/AjaxUploadDetails.time:()J
+        88: aload_3
+        89: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+        92: invokestatic  #52                 // Method removeUpload:(Lde/xima/fc/session/FRQSession;JLjava/lang/String;)V
+        95: goto          107
+        98: astore        6
+       100: aload         5
+       102: aload         6
+       104: invokevirtual #54                 // Method java/lang/Exception.addSuppressed:(Ljava/lang/Throwable;)V
+       107: new           #50                 // class de/xima/fc/exceptions/AjaxUploadException
+       110: dup
+       111: aload_3
+       112: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+       115: invokedynamic #55,  0             // InvokeDynamic #1:makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;
+       120: aload         5
+       122: ldc           #57                 // String servlet.err.ajax_upload_invalid_file
+       124: ldc           #58                 // String uploadWithZeroBytes
+       126: invokespecial #59                 // Method de/xima/fc/exceptions/AjaxUploadException."<init>":(Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V
+       129: athrow
+       130: return
+      Exception table:
+         from    to  target type
+             0    49    52   Class de/xima/fc/exceptions/AjaxUploadException
+            54    66    69   Class java/lang/Exception
+             0    49    81   Class java/lang/Exception
+            83    95    98   Class java/lang/Exception
+
+  public static de.xima.fc.form.upload.FetchUploadDataResult fetchUploadData(de.xima.fc.session.FRQSession, java.lang.String, java.lang.String) throws java.io.IOException;
+    Code:
+         0: aload_0
+         1: invokestatic  #60                 // Method getUploadMap:(Lde/xima/fc/session/FRQSession;)Ljava/util/Map;
+         4: invokestatic  #61                 // Method org/apache/commons/collections4/MapUtils.emptyIfNull:(Ljava/util/Map;)Ljava/util/Map;
+         7: astore_3
+         8: aload_3
+         9: aload_2
+        10: invokeinterface #62,  2           // InterfaceMethod java/util/Map.get:(Ljava/lang/Object;)Ljava/lang/Object;
+        15: checkcast     #13                 // class de/xima/fc/form/upload/AjaxUploadRequest
+        18: astore        4
+        20: aload         4
+        22: ifnull        33
+        25: aload         4
+        27: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        30: ifnonnull     47
+        33: new           #63                 // class java/io/IOException
+        36: dup
+        37: aload_2
+        38: invokedynamic #64,  0             // InvokeDynamic #2:makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;
+        43: invokespecial #65                 // Method java/io/IOException."<init>":(Ljava/lang/String;)V
+        46: athrow
+        47: aload_1
+        48: aload         4
+        50: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        53: invokevirtual #21                 // Method de/xima/fc/form/upload/AjaxUpload.getId:()Ljava/lang/String;
+        56: invokestatic  #22                 // Method java/util/Objects.equals:(Ljava/lang/Object;Ljava/lang/Object;)Z
+        59: ifne          84
+        62: new           #63                 // class java/io/IOException
+        65: dup
+        66: aload_1
+        67: aload         4
+        69: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        72: invokevirtual #21                 // Method de/xima/fc/form/upload/AjaxUpload.getId:()Ljava/lang/String;
+        75: invokedynamic #66,  0             // InvokeDynamic #3:makeConcatWithConstants:(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+        80: invokespecial #65                 // Method java/io/IOException."<init>":(Ljava/lang/String;)V
+        83: athrow
+        84: aload         4
+        86: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        89: invokevirtual #27                 // Method de/xima/fc/form/upload/AjaxUpload.getFileItem:()Lorg/apache/commons/fileupload/FileItem;
+        92: invokeinterface #67,  1           // InterfaceMethod org/apache/commons/fileupload/FileItem.getInputStream:()Ljava/io/InputStream;
+        97: astore        5
+        99: aload         5
+       101: invokevirtual #68                 // Method java/io/InputStream.readAllBytes:()[B
+       104: astore        6
+       106: new           #69                 // class de/xima/fc/form/upload/FetchUploadDataResult
+       109: dup
+       110: aload         6
+       112: aload         4
+       114: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+       117: invokevirtual #39                 // Method de/xima/fc/form/upload/AjaxUpload.getContentType:()Ljava/lang/String;
+       120: invokespecial #70                 // Method de/xima/fc/form/upload/FetchUploadDataResult."<init>":([BLjava/lang/String;)V
+       123: astore        7
+       125: aload         5
+       127: ifnull        135
+       130: aload         5
+       132: invokevirtual #71                 // Method java/io/InputStream.close:()V
+       135: aload         7
+       137: areturn
+       138: astore        6
+       140: aload         5
+       142: ifnull        162
+       145: aload         5
+       147: invokevirtual #71                 // Method java/io/InputStream.close:()V
+       150: goto          162
+       153: astore        7
+       155: aload         6
+       157: aload         7
+       159: invokevirtual #73                 // Method java/lang/Throwable.addSuppressed:(Ljava/lang/Throwable;)V
+       162: aload         6
+       164: athrow
+      Exception table:
+         from    to  target type
+            99   125   138   Class java/lang/Throwable
+           145   150   153   Class java/lang/Throwable
+
+  public static java.util.Map<java.lang.String, de.xima.fc.form.common.models.UploadFileMeta> getUploadFileMeta(de.xima.fc.session.FRQSession);
+    Code:
+         0: aload_0
+         1: invokestatic  #60                 // Method getUploadMap:(Lde/xima/fc/session/FRQSession;)Ljava/util/Map;
+         4: astore_1
+         5: new           #74                 // class java/util/HashMap
+         8: dup
+         9: invokespecial #75                 // Method java/util/HashMap."<init>":()V
+        12: astore_2
+        13: aload_1
+        14: invokestatic  #61                 // Method org/apache/commons/collections4/MapUtils.emptyIfNull:(Ljava/util/Map;)Ljava/util/Map;
+        17: invokeinterface #76,  1           // InterfaceMethod java/util/Map.values:()Ljava/util/Collection;
+        22: invokeinterface #77,  1           // InterfaceMethod java/util/Collection.iterator:()Ljava/util/Iterator;
+        27: astore_3
+        28: aload_3
+        29: invokeinterface #9,  1            // InterfaceMethod java/util/Iterator.hasNext:()Z
+        34: ifeq          111
+        37: aload_3
+        38: invokeinterface #10,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+        43: checkcast     #13                 // class de/xima/fc/form/upload/AjaxUploadRequest
+        46: astore        4
+        48: aload         4
+        50: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        53: ifnull        108
+        56: aload_2
+        57: aload         4
+        59: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        62: invokevirtual #21                 // Method de/xima/fc/form/upload/AjaxUpload.getId:()Ljava/lang/String;
+        65: new           #78                 // class de/xima/fc/form/common/models/UploadFileMeta
+        68: dup
+        69: aload         4
+        71: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        74: invokevirtual #24                 // Method de/xima/fc/form/upload/AjaxUpload.getFieldName:()Ljava/lang/String;
+        77: aload         4
+        79: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        82: invokevirtual #38                 // Method de/xima/fc/form/upload/AjaxUpload.getFileName:()Ljava/lang/String;
+        85: aload         4
+        87: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        90: invokevirtual #79                 // Method de/xima/fc/form/upload/AjaxUpload.getFileSize:()J
+        93: aload         4
+        95: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        98: invokevirtual #39                 // Method de/xima/fc/form/upload/AjaxUpload.getContentType:()Ljava/lang/String;
+       101: invokespecial #80                 // Method de/xima/fc/form/common/models/UploadFileMeta."<init>":(Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)V
+       104: invokevirtual #81                 // Method java/util/HashMap.put:(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+       107: pop
+       108: goto          28
+       111: aload_2
+       112: areturn
+
+  public static void removeUpload(de.xima.fc.session.FRQSession, long, java.lang.String);
+    Code:
+         0: aload_0
+         1: invokestatic  #60                 // Method getUploadMap:(Lde/xima/fc/session/FRQSession;)Ljava/util/Map;
+         4: astore        4
+         6: aload         4
+         8: ifnull        27
+        11: aload         4
+        13: aload_3
+        14: lload_1
+        15: aload_3
+        16: invokedynamic #82,  0             // InvokeDynamic #4:apply:(JLjava/lang/String;)Ljava/util/function/BiFunction;
+        21: invokeinterface #49,  3           // InterfaceMethod java/util/Map.compute:(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;
+        26: pop
+        27: return
+
+  private static void addMalwareProtocolEntry(de.xima.fc.interfaces.user.IUser, long, long, java.lang.String, java.lang.String, de.xima.fc.security.malware.MalwareScanReport);
+    Code:
+         0: ldc           #83                 // String ProjectID=%d,UploadField=%s,FileName=%s
+         2: iconst_3
+         3: anewarray     #84                 // class java/lang/Object
+         6: dup
+         7: iconst_0
+         8: lload_3
+         9: invokestatic  #17                 // Method java/lang/Long.valueOf:(J)Ljava/lang/Long;
+        12: aastore
+        13: dup
+        14: iconst_1
+        15: aload         5
+        17: aastore
+        18: dup
+        19: iconst_2
+        20: aload         6
+        22: aastore
+        23: invokestatic  #85                 // Method java/lang/String.format:(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;
+        26: astore        8
+        28: aload_0
+        29: ifnull        39
+        32: aload_0
+        33: invokestatic  #86                 // Method de/xima/fc/user/UserContextFactory.forUser:(Lde/xima/fc/interfaces/user/IUser;)Lde/xima/fc/user/UserContext;
+        36: goto          42
+        39: invokestatic  #87                 // Method de/xima/fc/user/UserContextFactory.forSystem:()Lde/xima/fc/user/UserContext;
+        42: astore        9
+        44: getstatic     #88                 // Field de/xima/fc/api/APIProvider.MANDANT:Lde/xima/fc/api/entity/MandantAPI;
+        47: aload         9
+        49: lload_1
+        50: invokestatic  #17                 // Method java/lang/Long.valueOf:(J)Ljava/lang/Long;
+        53: invokevirtual #89                 // Method de/xima/fc/api/entity/MandantAPI.getById:(Lde/xima/fc/user/UserContext;Ljava/lang/Long;)Lde/xima/fc/entities/interfaces/ITransferableEntity;
+        56: checkcast     #90                 // class de/xima/fc/entities/Mandant
+        59: astore        10
+        61: getstatic     #91                 // Field de/xima/fc/api/APIProvider.PROTOKOLL:Lde/xima/fc/api/entity/ProtokollAPI;
+        64: aload         9
+        66: aload         8
+        68: aload         7
+        70: aload         10
+        72: invokevirtual #92                 // Method de/xima/fc/api/entity/ProtokollAPI.addMalwareDetectedProtocolEntry:(Lde/xima/fc/user/UserContext;Ljava/lang/String;Lde/xima/fc/security/malware/MalwareScanReport;Lde/xima/fc/entities/Mandant;)V
+        75: goto          94
+        78: astore        9
+        80: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+        83: ldc           #93                 // String Could not add protocol entry for malware detected in \'{}\'
+        85: aload         8
+        87: aload         9
+        89: invokeinterface #94,  4           // InterfaceMethod org/slf4j/Logger.error:(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+        94: return
+      Exception table:
+         from    to  target type
+            28    75    78   Class java/lang/Exception
+
+  private static java.lang.String first(java.lang.Iterable<java.lang.String>);
+    Code:
+         0: aload_0
+         1: ifnonnull     6
+         4: aconst_null
+         5: areturn
+         6: aload_0
+         7: instanceof    #95                 // class java/util/List
+        10: ifeq          43
+        13: aload_0
+        14: checkcast     #95                 // class java/util/List
+        17: invokeinterface #96,  1           // InterfaceMethod java/util/List.isEmpty:()Z
+        22: ifeq          29
+        25: aconst_null
+        26: goto          42
+        29: aload_0
+        30: checkcast     #95                 // class java/util/List
+        33: iconst_0
+        34: invokeinterface #97,  2           // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+        39: checkcast     #29                 // class java/lang/String
+        42: areturn
+        43: aload_0
+        44: invokeinterface #98,  1           // InterfaceMethod java/lang/Iterable.iterator:()Ljava/util/Iterator;
+        49: astore_1
+        50: aload_1
+        51: invokeinterface #9,  1            // InterfaceMethod java/util/Iterator.hasNext:()Z
+        56: ifeq          71
+        59: aload_1
+        60: invokeinterface #10,  1           // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+        65: checkcast     #29                 // class java/lang/String
+        68: goto          72
+        71: aconst_null
+        72: areturn
+
+  private static java.util.Map<java.lang.String, de.xima.fc.form.upload.AjaxUploadRequest> getOrCreateUploadMap(de.xima.fc.session.FRQSession);
+    Code:
+         0: aload_0
+         1: getstatic     #99                 // Field de/xima/fc/form/upload/AjaxUploadManager$EAjaxUploadSessionKey.UPLOAD_MAP:Lde/xima/fc/form/upload/AjaxUploadManager$EAjaxUploadSessionKey;
+         4: invokedynamic #100,  0            // InvokeDynamic #5:apply:()Ljava/util/function/Function;
+         9: invokevirtual #101                // Method de/xima/fc/session/FRQSession.computeIfAbsent:(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;
+        12: checkcast     #102                // class java/io/Serializable
+        15: astore_1
+        16: aload_1
+        17: checkcast     #103                // class java/util/Map
+        20: areturn
+
+  private static java.util.List<java.util.Map$Entry<java.lang.String, de.xima.fc.form.upload.AjaxUploadRequest>> getSortedUploadEntries(de.xima.fc.session.FRQSession);
+    Code:
+         0: aload_0
+         1: invokestatic  #60                 // Method getUploadMap:(Lde/xima/fc/session/FRQSession;)Ljava/util/Map;
+         4: astore_1
+         5: aload_1
+         6: invokestatic  #61                 // Method org/apache/commons/collections4/MapUtils.emptyIfNull:(Ljava/util/Map;)Ljava/util/Map;
+         9: invokeinterface #104,  1          // InterfaceMethod java/util/Map.entrySet:()Ljava/util/Set;
+        14: invokeinterface #105,  1          // InterfaceMethod java/util/Set.stream:()Ljava/util/stream/Stream;
+        19: invokedynamic #106,  0            // InvokeDynamic #6:compare:()Ljava/util/Comparator;
+        24: invokedynamic #107,  0            // InvokeDynamic #7:transform:()Lorg/apache/commons/collections4/Transformer;
+        29: invokestatic  #108                // Method org/apache/commons/collections4/ComparatorUtils.transformedComparator:(Ljava/util/Comparator;Lorg/apache/commons/collections4/Transformer;)Ljava/util/Comparator;
+        32: invokeinterface #109,  2          // InterfaceMethod java/util/stream/Stream.sorted:(Ljava/util/Comparator;)Ljava/util/stream/Stream;
+        37: invokestatic  #110                // Method java/util/stream/Collectors.toList:()Ljava/util/stream/Collector;
+        40: invokeinterface #111,  2          // InterfaceMethod java/util/stream/Stream.collect:(Ljava/util/stream/Collector;)Ljava/lang/Object;
+        45: checkcast     #95                 // class java/util/List
+        48: areturn
+
+  private static java.io.File getUploadDir(javax.servlet.http.HttpSession, de.xima.fc.session.FRQSession) throws java.io.IOException;
+    Code:
+         0: aload_1
+         1: getstatic     #112                // Field de/xima/fc/form/upload/AjaxUploadManager$EAjaxUploadSessionKey.UPLOAD_DIR:Lde/xima/fc/form/upload/AjaxUploadManager$EAjaxUploadSessionKey;
+         4: aload_0
+         5: invokedynamic #113,  0            // InvokeDynamic #8:apply:(Ljavax/servlet/http/HttpSession;)Ljava/util/function/Function;
+        10: invokevirtual #101                // Method de/xima/fc/session/FRQSession.computeIfAbsent:(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;
+        13: checkcast     #102                // class java/io/Serializable
+        16: astore_2
+        17: aload_2
+        18: checkcast     #114                // class de/xima/fc/form/upload/UploadDir
+        21: invokevirtual #115                // Method de/xima/fc/form/upload/UploadDir.getUploadDir:()Ljava/io/File;
+        24: areturn
+        25: astore_2
+        26: aload_2
+        27: invokevirtual #116                // Method java/lang/Exception.getCause:()Ljava/lang/Throwable;
+        30: instanceof    #63                 // class java/io/IOException
+        33: ifeq          44
+        36: aload_2
+        37: invokevirtual #116                // Method java/lang/Exception.getCause:()Ljava/lang/Throwable;
+        40: checkcast     #63                 // class java/io/IOException
+        43: athrow
+        44: aload_2
+        45: athrow
+      Exception table:
+         from    to  target type
+             0    24    25   Class java/lang/Exception
+
+  private static java.util.Map<java.lang.String, de.xima.fc.form.upload.AjaxUploadRequest> getUploadMap(de.xima.fc.session.FRQSession);
+    Code:
+         0: aload_0
+         1: getstatic     #99                 // Field de/xima/fc/form/upload/AjaxUploadManager$EAjaxUploadSessionKey.UPLOAD_MAP:Lde/xima/fc/form/upload/AjaxUploadManager$EAjaxUploadSessionKey;
+         4: invokevirtual #117                // Method de/xima/fc/session/FRQSession.get:(Ljava/lang/Object;)Ljava/lang/Object;
+         7: checkcast     #102                // class java/io/Serializable
+        10: astore_1
+        11: aload_1
+        12: checkcast     #103                // class java/util/Map
+        15: areturn
+
+  private static de.xima.fc.security.malware.MalwareScanReport scanUpload(de.xima.fc.session.FRQSession, java.io.File, java.lang.String);
+    Code:
+         0: invokestatic  #118                // Method javax/enterprise/inject/spi/CDI.current:()Ljavax/enterprise/inject/spi/CDI;
+         3: ldc           #119                // class javax/servlet/http/HttpServletRequest
+         5: iconst_1
+         6: anewarray     #120                // class java/lang/annotation/Annotation
+         9: dup
+        10: iconst_0
+        11: getstatic     #121                // Field de/xima/fc/annotations/request/Wrapped$Literal.INSTANCE:Lde/xima/fc/annotations/request/Wrapped$Literal;
+        14: aastore
+        15: invokevirtual #122                // Method javax/enterprise/inject/spi/CDI.select:(Ljava/lang/Class;[Ljava/lang/annotation/Annotation;)Ljavax/enterprise/inject/Instance;
+        18: invokeinterface #123,  1          // InterfaceMethod javax/enterprise/inject/Instance.get:()Ljava/lang/Object;
+        23: checkcast     #119                // class javax/servlet/http/HttpServletRequest
+        26: astore_3
+        27: aload_3
+        28: ifnull        137
+        31: aload_3
+        32: invokestatic  #124                // Method de/xima/fc/http/MultipartPreservingRequest.getCurrent:(Ljavax/servlet/http/HttpServletRequest;)Lde/xima/fc/http/MultipartPreservingRequest;
+        35: astore        4
+        37: aload         4
+        39: ifnull        137
+        42: aload         4
+        44: invokevirtual #125                // Method de/xima/fc/http/MultipartPreservingRequest.getFileItems:()Ljava/util/List;
+        47: invokestatic  #126                // Method org/apache/commons/collections4/CollectionUtils.emptyIfNull:(Ljava/util/Collection;)Ljava/util/Collection;
+        50: invokeinterface #127,  1          // InterfaceMethod java/util/Collection.stream:()Ljava/util/stream/Stream;
+        55: invokedynamic #128,  0            // InvokeDynamic #9:test:()Ljava/util/function/Predicate;
+        60: invokeinterface #129,  2          // InterfaceMethod java/util/stream/Stream.filter:(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;
+        65: invokedynamic #130,  0            // InvokeDynamic #10:test:()Ljava/util/function/Predicate;
+        70: invokeinterface #129,  2          // InterfaceMethod java/util/stream/Stream.filter:(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;
+        75: aload_2
+        76: invokedynamic #131,  0            // InvokeDynamic #11:test:(Ljava/lang/String;)Ljava/util/function/Predicate;
+        81: invokeinterface #129,  2          // InterfaceMethod java/util/stream/Stream.filter:(Ljava/util/function/Predicate;)Ljava/util/stream/Stream;
+        86: invokedynamic #132,  0            // InvokeDynamic #12:apply:()Ljava/util/function/Function;
+        91: invokeinterface #133,  2          // InterfaceMethod java/util/stream/Stream.map:(Ljava/util/function/Function;)Ljava/util/stream/Stream;
+        96: invokestatic  #110                // Method java/util/stream/Collectors.toList:()Ljava/util/stream/Collector;
+        99: invokeinterface #111,  2          // InterfaceMethod java/util/stream/Stream.collect:(Ljava/util/stream/Collector;)Ljava/lang/Object;
+       104: checkcast     #95                 // class java/util/List
+       107: astore        5
+       109: aload         5
+       111: invokeinterface #5,  1            // InterfaceMethod java/util/List.size:()I
+       116: iconst_1
+       117: if_icmpne     137
+       120: aload         5
+       122: iconst_0
+       123: invokeinterface #97,  2           // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+       128: checkcast     #134                // class de/xima/fc/interfaces/http/IScannedFileItem
+       131: invokeinterface #135,  1          // InterfaceMethod de/xima/fc/interfaces/http/IScannedFileItem.getMalwareScanReport:()Lde/xima/fc/security/malware/MalwareScanReport;
+       136: areturn
+       137: goto          152
+       140: astore_3
+       141: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+       144: ldc           #136                // String An error occurred while trying to retrieved the malware report from request!
+       146: aload_3
+       147: invokeinterface #137,  3          // InterfaceMethod org/slf4j/Logger.error:(Ljava/lang/String;Ljava/lang/Throwable;)V
+       152: aload_0
+       153: invokevirtual #138                // Method de/xima/fc/session/FRQSession.getClientUuid:()Ljava/util/UUID;
+       156: invokestatic  #139                // Method de/xima/fc/security/malware/MalwareScanner.forClientScope:(Ljava/util/UUID;)Lde/xima/fc/security/malware/MalwareScanner;
+       159: aload_1
+       160: iconst_1
+       161: invokevirtual #140                // Method de/xima/fc/security/malware/MalwareScanner.scanFile:(Ljava/io/File;Z)Lde/xima/fc/security/malware/MalwareScanReport;
+       164: areturn
+      Exception table:
+         from    to  target type
+             0   136   140   Class java/lang/Exception
+
+  private static de.xima.fc.form.upload.AjaxUpload storeUpload(javax.servlet.http.HttpSession, de.xima.fc.session.FRQSession, java.lang.String, de.xima.fc.form.upload.AjaxUploadDetails, java.io.InputStream) throws java.io.IOException, de.xima.fc.exceptions.AjaxUploadException;
+    Code:
+         0: aload_0
+         1: aload_1
+         2: invokestatic  #141                // Method getUploadDir:(Ljavax/servlet/http/HttpSession;Lde/xima/fc/session/FRQSession;)Ljava/io/File;
+         5: astore        5
+         7: ldc           #142                // String upload-
+         9: ldc           #143                // String
+        11: aload         5
+        13: invokestatic  #144                // Method java/io/File.createTempFile:(Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/io/File;
+        16: astore        6
+        18: new           #145                // class java/io/FileOutputStream
+        21: dup
+        22: aload         6
+        24: invokespecial #146                // Method java/io/FileOutputStream."<init>":(Ljava/io/File;)V
+        27: astore        7
+        29: aload         4
+        31: aload         7
+        33: invokestatic  #147                // Method de/xima/cmn/utils/XIOUtils.copy:(Ljava/io/InputStream;Ljava/io/OutputStream;)I
+        36: pop
+        37: aload         7
+        39: invokevirtual #148                // Method java/io/FileOutputStream.close:()V
+        42: goto          67
+        45: astore        8
+        47: aload         7
+        49: invokevirtual #148                // Method java/io/FileOutputStream.close:()V
+        52: goto          64
+        55: astore        9
+        57: aload         8
+        59: aload         9
+        61: invokevirtual #73                 // Method java/lang/Throwable.addSuppressed:(Ljava/lang/Throwable;)V
+        64: aload         8
+        66: athrow
+        67: aload_1
+        68: aload         6
+        70: aload_3
+        71: invokevirtual #149                // Method de/xima/fc/form/upload/AjaxUploadDetails.fileName:()Ljava/lang/String;
+        74: invokestatic  #150                // Method scanUpload:(Lde/xima/fc/session/FRQSession;Ljava/io/File;Ljava/lang/String;)Lde/xima/fc/security/malware/MalwareScanReport;
+        77: astore        7
+        79: aload         7
+        81: invokevirtual #151                // Method de/xima/fc/security/malware/MalwareScanReport.isUnsafe:()Z
+        84: ifeq          171
+        87: aload_1
+        88: invokevirtual #152                // Method de/xima/fc/session/FRQSession.getUserModel:()Lde/xima/fc/interfaces/user/IUser;
+        91: aload_1
+        92: invokevirtual #153                // Method de/xima/fc/session/FRQSession.getMandantId:()J
+        95: aload_1
+        96: invokevirtual #154                // Method de/xima/fc/session/FRQSession.getProjectId:()J
+        99: aload_3
+       100: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+       103: aload_3
+       104: invokevirtual #149                // Method de/xima/fc/form/upload/AjaxUploadDetails.fileName:()Ljava/lang/String;
+       107: aload         7
+       109: invokestatic  #155                // Method addMalwareProtocolEntry:(Lde/xima/fc/interfaces/user/IUser;JJLjava/lang/String;Ljava/lang/String;Lde/xima/fc/security/malware/MalwareScanReport;)V
+       112: aload_3
+       113: invokevirtual #149                // Method de/xima/fc/form/upload/AjaxUploadDetails.fileName:()Ljava/lang/String;
+       116: invokedynamic #156,  0            // InvokeDynamic #13:makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;
+       121: astore        8
+       123: aload         7
+       125: invokevirtual #157                // Method de/xima/fc/security/malware/MalwareScanReport.getError:()Ljava/util/Optional;
+       128: aload         8
+       130: invokedynamic #158,  0            // InvokeDynamic #14:apply:(Ljava/lang/String;)Ljava/util/function/Function;
+       135: invokevirtual #159                // Method java/util/Optional.map:(Ljava/util/function/Function;)Ljava/util/Optional;
+       138: new           #160                // class de/xima/fc/exceptions/MalwareDetectedException
+       141: dup
+       142: aload         8
+       144: invokespecial #161                // Method de/xima/fc/exceptions/MalwareDetectedException."<init>":(Ljava/lang/String;)V
+       147: invokevirtual #162                // Method java/util/Optional.orElse:(Ljava/lang/Object;)Ljava/lang/Object;
+       150: checkcast     #160                // class de/xima/fc/exceptions/MalwareDetectedException
+       153: astore        9
+       155: new           #50                 // class de/xima/fc/exceptions/AjaxUploadException
+       158: dup
+       159: aload         8
+       161: aload         9
+       163: ldc           #57                 // String servlet.err.ajax_upload_invalid_file
+       165: ldc           #58                 // String uploadWithZeroBytes
+       167: invokespecial #59                 // Method de/xima/fc/exceptions/AjaxUploadException."<init>":(Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V
+       170: athrow
+       171: aload_3
+       172: invokevirtual #149                // Method de/xima/fc/form/upload/AjaxUploadDetails.fileName:()Ljava/lang/String;
+       175: invokestatic  #163                // Method org/apache/commons/lang3/StringUtils.isEmpty:(Ljava/lang/CharSequence;)Z
+       178: ifeq          186
+       181: ldc           #164                // String file
+       183: goto          200
+       186: new           #165                // class java/io/File
+       189: dup
+       190: aload_3
+       191: invokevirtual #149                // Method de/xima/fc/form/upload/AjaxUploadDetails.fileName:()Ljava/lang/String;
+       194: invokespecial #166                // Method java/io/File."<init>":(Ljava/lang/String;)V
+       197: invokevirtual #167                // Method java/io/File.getName:()Ljava/lang/String;
+       200: astore        8
+       202: new           #168                // class de/xima/fc/form/upload/AjaxUpload
+       205: dup
+       206: aload         6
+       208: aload_3
+       209: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+       212: aload_2
+       213: aload_3
+       214: invokevirtual #169                // Method de/xima/fc/form/upload/AjaxUploadDetails.md5Sum:()Ljava/lang/String;
+       217: aload_3
+       218: invokevirtual #170                // Method de/xima/fc/form/upload/AjaxUploadDetails.contentType:()Ljava/lang/String;
+       221: aload         8
+       223: invokespecial #171                // Method de/xima/fc/form/upload/AjaxUpload."<init>":(Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+       226: astore        9
+       228: aload         9
+       230: invokevirtual #172                // Method de/xima/fc/form/upload/AjaxUpload.throwAndDeleteIfInvalid:()V
+       233: aload         9
+       235: areturn
+       236: astore        10
+       238: new           #50                 // class de/xima/fc/exceptions/AjaxUploadException
+       241: dup
+       242: aload         10
+       244: invokevirtual #173                // Method java/io/IOException.getMessage:()Ljava/lang/String;
+       247: aload         10
+       249: ldc           #57                 // String servlet.err.ajax_upload_invalid_file
+       251: ldc           #58                 // String uploadWithZeroBytes
+       253: invokespecial #59                 // Method de/xima/fc/exceptions/AjaxUploadException."<init>":(Ljava/lang/String;Ljava/lang/Throwable;Ljava/lang/String;Ljava/lang/String;)V
+       256: athrow
+      Exception table:
+         from    to  target type
+            29    37    45   Class java/lang/Throwable
+            47    52    55   Class java/lang/Throwable
+           228   235   236   Class java/io/IOException
+
+  private static de.xima.fc.exceptions.MalwareDetectedException lambda$storeUpload$8(java.lang.String, java.lang.Throwable);
+    Code:
+         0: aload_1
+         1: instanceof    #160                // class de/xima/fc/exceptions/MalwareDetectedException
+         4: ifeq          14
+         7: aload_1
+         8: checkcast     #160                // class de/xima/fc/exceptions/MalwareDetectedException
+        11: goto          23
+        14: new           #160                // class de/xima/fc/exceptions/MalwareDetectedException
+        17: dup
+        18: aload_0
+        19: aload_1
+        20: invokespecial #174                // Method de/xima/fc/exceptions/MalwareDetectedException."<init>":(Ljava/lang/String;Ljava/lang/Throwable;)V
+        23: areturn
+
+  private static de.xima.fc.interfaces.http.IScannedFileItem lambda$scanUpload$7(org.apache.commons.fileupload.FileItem);
+    Code:
+         0: aload_0
+         1: checkcast     #134                // class de/xima/fc/interfaces/http/IScannedFileItem
+         4: areturn
+
+  private static boolean lambda$scanUpload$6(java.lang.String, org.apache.commons.fileupload.FileItem);
+    Code:
+         0: aload_1
+         1: invokeinterface #175,  1          // InterfaceMethod org/apache/commons/fileupload/FileItem.getName:()Ljava/lang/String;
+         6: aload_0
+         7: invokestatic  #22                 // Method java/util/Objects.equals:(Ljava/lang/Object;Ljava/lang/Object;)Z
+        10: ireturn
+
+  private static boolean lambda$scanUpload$5(org.apache.commons.fileupload.FileItem);
+    Code:
+         0: aload_0
+         1: invokeinterface #176,  1          // InterfaceMethod org/apache/commons/fileupload/FileItem.isFormField:()Z
+         6: ifne          13
+         9: iconst_1
+        10: goto          14
+        13: iconst_0
+        14: ireturn
+
+  private static boolean lambda$scanUpload$4(org.apache.commons.fileupload.FileItem);
+    Code:
+         0: aload_0
+         1: instanceof    #134                // class de/xima/fc/interfaces/http/IScannedFileItem
+         4: ireturn
+
+  private static java.io.Serializable lambda$getUploadDir$3(javax.servlet.http.HttpSession, java.io.Serializable);
+    Code:
+         0: new           #114                // class de/xima/fc/form/upload/UploadDir
+         3: dup
+         4: aload_0
+         5: invokespecial #177                // Method de/xima/fc/form/upload/UploadDir."<init>":(Ljavax/servlet/http/HttpSession;)V
+         8: areturn
+
+  private static java.io.Serializable lambda$getOrCreateUploadMap$2(java.io.Serializable);
+    Code:
+         0: new           #178                // class java/util/concurrent/ConcurrentHashMap
+         3: dup
+         4: invokespecial #179                // Method java/util/concurrent/ConcurrentHashMap."<init>":()V
+         7: areturn
+
+  private static de.xima.fc.form.upload.AjaxUploadRequest lambda$removeUpload$1(long, java.lang.String, java.lang.String, de.xima.fc.form.upload.AjaxUploadRequest);
+    Code:
+         0: aload         4
+         2: ifnonnull     15
+         5: new           #13                 // class de/xima/fc/form/upload/AjaxUploadRequest
+         8: dup
+         9: aconst_null
+        10: lload_0
+        11: invokespecial #180                // Method de/xima/fc/form/upload/AjaxUploadRequest."<init>":(Lde/xima/fc/form/upload/AjaxUpload;J)V
+        14: areturn
+        15: lload_0
+        16: aload         4
+        18: invokevirtual #16                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getTime:()J
+        21: lcmp
+        22: ifle          70
+        25: aload         4
+        27: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        30: ifnull        60
+        33: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+        36: ldc           #181                // String [AJAX upload] Removing upload with ID {} for field \'{}\'
+        38: aload         4
+        40: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        43: invokevirtual #21                 // Method de/xima/fc/form/upload/AjaxUpload.getId:()Ljava/lang/String;
+        46: aload_2
+        47: invokeinterface #32,  4           // InterfaceMethod org/slf4j/Logger.info:(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+        52: aload         4
+        54: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        57: invokevirtual #182                // Method de/xima/fc/form/upload/AjaxUpload.delete:()V
+        60: new           #13                 // class de/xima/fc/form/upload/AjaxUploadRequest
+        63: dup
+        64: aconst_null
+        65: lload_0
+        66: invokespecial #180                // Method de/xima/fc/form/upload/AjaxUploadRequest."<init>":(Lde/xima/fc/form/upload/AjaxUpload;J)V
+        69: areturn
+        70: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+        73: ldc           #183                // String [AJAX upload] ID not matching, not removing upload with ID {} for field \'{}\'
+        75: aload         4
+        77: invokevirtual #14                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getUpload:()Lde/xima/fc/form/upload/AjaxUpload;
+        80: invokevirtual #21                 // Method de/xima/fc/form/upload/AjaxUpload.getId:()Ljava/lang/String;
+        83: aload_2
+        84: invokeinterface #25,  4           // InterfaceMethod org/slf4j/Logger.debug:(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+        89: aload         4
+        91: areturn
+
+  private static de.xima.fc.form.upload.AjaxUploadRequest lambda$addUpload$0(de.xima.fc.form.upload.AjaxUploadDetails, de.xima.fc.form.upload.AjaxUpload, java.lang.String, java.lang.String, de.xima.fc.form.upload.AjaxUploadRequest);
+    Code:
+         0: aload         4
+         2: ifnull        18
+         5: aload_0
+         6: invokevirtual #51                 // Method de/xima/fc/form/upload/AjaxUploadDetails.time:()J
+         9: aload         4
+        11: invokevirtual #16                 // Method de/xima/fc/form/upload/AjaxUploadRequest.getTime:()J
+        14: lcmp
+        15: ifle          31
+        18: new           #13                 // class de/xima/fc/form/upload/AjaxUploadRequest
+        21: dup
+        22: aload_1
+        23: aload_0
+        24: invokevirtual #51                 // Method de/xima/fc/form/upload/AjaxUploadDetails.time:()J
+        27: invokespecial #180                // Method de/xima/fc/form/upload/AjaxUploadRequest."<init>":(Lde/xima/fc/form/upload/AjaxUpload;J)V
+        30: areturn
+        31: getstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+        34: ldc           #184                // String [AJAX upload] Could not add upload with ID \'{}\' for field \'{}\', another upload may have started in the mean time
+        36: aload_2
+        37: aload_0
+        38: invokevirtual #45                 // Method de/xima/fc/form/upload/AjaxUploadDetails.fieldName:()Ljava/lang/String;
+        41: invokeinterface #32,  4           // InterfaceMethod org/slf4j/Logger.info:(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V
+        46: aload_1
+        47: invokevirtual #182                // Method de/xima/fc/form/upload/AjaxUpload.delete:()V
+        50: aload         4
+        52: areturn
+
+  static {};
+    Code:
+         0: ldc           #185                // class de/xima/fc/form/upload/AjaxUploadManager
+         2: invokestatic  #186                // Method org/slf4j/LoggerFactory.getLogger:(Ljava/lang/Class;)Lorg/slf4j/Logger;
+         5: putstatic     #3                  // Field LOG:Lorg/slf4j/Logger;
+         8: return
+}

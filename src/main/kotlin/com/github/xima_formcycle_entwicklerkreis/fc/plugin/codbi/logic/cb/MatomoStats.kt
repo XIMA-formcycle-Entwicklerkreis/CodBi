@@ -50,7 +50,11 @@ object MatomoStats {
 
   /** True when both the Matomo URL and the API key are configured. */
   @JvmStatic
-  fun isConfigured(): Boolean = !AI.matomoUrl.isNullOrBlank() && !AI.matomoApiKey.isNullOrBlank()
+  fun isConfigured(): Boolean {
+    val mandantId = AiSystemConfigProvider.currentMandantId()
+    return !AiSystemConfigProvider.matomoUrlFor(mandantId).isNullOrBlank() &&
+        !AiSystemConfigProvider.matomoApiKeyFor(mandantId).isNullOrBlank()
+  }
 
   /**
    * The Matomo idSite to query: the configured `AI_FormAssistant_Matomo_SiteID` when set, otherwise
@@ -58,7 +62,10 @@ object MatomoStats {
    * the dashboard's single-site view ("XIMA Formular-Matomo Tracking" is hard-coded to `idSite=7`).
    */
   private fun resolvedSiteId(): String =
-      AI.matomoSiteId?.trim()?.takeIf { it.isNotBlank() } ?: "all"
+      AiSystemConfigProvider.matomoSiteIdFor(AiSystemConfigProvider.currentMandantId())
+          ?.trim()
+          ?.takeIf { it.isNotBlank() }
+          ?: "all"
 
   /**
    * Queries the Matomo server for the statistics of the form whose title matches [formTitle],
@@ -77,8 +84,8 @@ object MatomoStats {
       dateTo: String? = null,
       focus: String? = null
   ): String? {
-    val baseUrl = AI.matomoUrl?.trim()?.trimEnd('/')
-    val token = AI.matomoApiKey?.trim()
+    val baseUrl = AiSystemConfigProvider.matomoUrlFor(AiSystemConfigProvider.currentMandantId())?.trim()?.trimEnd('/')
+    val token = AiSystemConfigProvider.matomoApiKeyFor(AiSystemConfigProvider.currentMandantId())?.trim()
     if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return null
     if (formTitle.isNullOrBlank()) return null
     val resolvedPeriod =
@@ -149,8 +156,8 @@ object MatomoStats {
       siteIdOverride: String? = null,
       part: String? = null
   ): String? {
-    val baseUrl = AI.matomoUrl?.trim()?.trimEnd('/')
-    val token = AI.matomoApiKey?.trim()
+    val baseUrl = AiSystemConfigProvider.matomoUrlFor(AiSystemConfigProvider.currentMandantId())?.trim()?.trimEnd('/')
+    val token = AiSystemConfigProvider.matomoApiKeyFor(AiSystemConfigProvider.currentMandantId())?.trim()
     if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return null
     if (formTitle.isNullOrBlank()) return null
     return try {

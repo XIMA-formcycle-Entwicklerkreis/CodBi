@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html class="no-js">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>GuardianRemoteSettings</title>
+    <link href="../../../images/logo-icon.svg" rel="icon" type="image/svg">
+    <script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js","js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+    if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+            document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+    } else {
+        const savedDarkMode = JSON.parse(storage)
+        if(savedDarkMode === true) {
+            document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+    }
+    </script>
+<script type="text/javascript" src="https://unpkg.com/kotlin-playground@1/dist/playground.min.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async="async"></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../styles/font-jb-sans-auto.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/clipboard.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer="defer"></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/symbol-parameters-wrapper_deferred.js" defer="defer"></script>
+</head>
+<body>
+    <div class="root">
+<nav class="navigation" id="navigation-wrapper">
+    <div class="navigation--inner">
+        <div class="navigation-title">
+            <button class="menu-toggle" id="menu-toggle" type="button">toggle menu</button>
+            <div class="library-name">
+                    <a class="library-name--link" href="../../../index.html">
+                            fc-plugin-codbi
+                    </a>
+            </div>
+            <div class="library-version">
+            </div>
+        </div>
+        <div class="filter-section" id="filter-section">
+                <button class="platform-tag platform-selector jvm-like" data-active="" data-filter="fc-plugin-codbi/JVM">JVM</button>
+        </div>
+    </div>
+    <div class="navigation-controls">
+        <button class="navigation-controls--btn navigation-controls--theme" id="theme-toggle-button" type="button">switch theme</button>
+        <div class="navigation-controls--btn navigation-controls--search" id="searchBar" role="button">search in API</div>
+    </div>
+</nav>
+        <div id="container">
+            <div class="sidebar" id="leftColumn">
+                <div class="sidebar--inner" id="sideMenu"></div>
+            </div>
+            <div id="main">
+<div class="main-content" data-page-type="classlike" id="content" pageIds="fc-plugin-codbi::com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard/GuardianRemoteSettings///PointingToDeclaration//967027945">
+  <div class="breadcrumbs"><a href="../../../index.html">fc-plugin-codbi</a><span class="delimiter">/</span><a href="../index.html">com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard</a><span class="delimiter">/</span><span class="current">GuardianRemoteSettings</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Guardian</span><wbr></wbr><span>Remote</span><wbr></wbr><span><span>Settings</span></span></h1>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable="fc-plugin-codbi/JVM"><div class="symbol monospace"><span class="token keyword">object </span><a href="index.html">GuardianRemoteSettings</a></div><p class="paragraph">Frontend-seitiger Abrufer für die Guardian-Einstellungen, die vom <strong>Master</strong> bereitgestellt werden (<a href="../-guardian-settings-servlet-action/index.html">GuardianSettingsServletAction</a>).</p><p class="paragraph">Ein FORMCYCLE-Frontend-Server (REMOTE) führt die CodBi-Migration „IPluginEntities“ möglicherweise nicht aus, daher ist dies nicht der Fall „EntityManagerFactory“ und kann die freigegebene Zeile „codbi_guardian_settings“ nicht lesen (<a href="../-guardian-settings-resolver/index.html">GuardianSettingsResolver</a> gibt dort „null“ zurück, was den Fall „settingsFound=false“ darstellt). Das Das Objekt holt die aufgelösten Einstellungen vom Master über die bestehende TLS-Verbindung und speichert sie zwischen kurzzeitig (ein HTTP-Aufruf pro Client pro <span data-unresolved-link="com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard/GuardianRemoteSettings/CACHE_TTL_MS/#/PointingToDeclaration/">CACHE_TTL_MS</span>), damit die Render- und Übermittlungspfade funktionieren das Frontend genau wie auf dem Master – sowohl für das Friendly Captcha als auch für das Honeypot-Modul.</p><p class="paragraph"><strong>Transportkonfiguration (kein Server-Token erforderlich):</strong> – Die <strong>Master-URL</strong> kann nicht von einer FORMCYCLE-API abgeleitet werden, daher wird sie in dieser Reihenfolge aufgelöst: Plugin-Eigenschaft „Guardian_MasterUrl“ → gebündelte Klassenpfadressource „guardian-transport.properties“. (<code class="lang-kotlin">master.url=…</code>) → JVM-Systemeigenschaft <code class="lang-kotlin">de.xima.fc.plugin.codbi.guardian.master_url</code>. Das gebündelte Die Ressource ist Teil des Plugin-JAR, sodass die Bereitstellung desselben Artefakts für Master und Frontend erfolgt Der Wert wird automatisch übernommen.</p><ul><li><p class="paragraph">Der <strong>Token</strong> ist FORMCYCLEs eigener <strong>Frontend-Server-Token</strong> (<code class="lang-kotlin">FrontendServer.getFstoken()</code>), den der Das Frontend weiß es bereits über „APIProvider.SETTINGS.getFServer()“ und der Master weiß es für alle registrierter Frontend-Server – ein integriertes gemeinsames Geheimnis, sodass nichts konfiguriert werden muss. A „Guardian_SyncToken“ / „sync.token“ / „-D…sync_token“ kann weiterhin angegeben werden und hat Vorrang.</p></li></ul><p class="paragraph">Der Cache speichert die vollständig analysierten <a href="../-guardian-settings/index.html">GuardianSettings</a> (einschließlich des Geheimnisses) nur im Speicher. A ist gescheitert fetch wird für das gleiche kurze Intervall als „null“ zwischengespeichert, um eine Überlastung des Masters zu vermeiden.</p><span class="kdoc-tag"><h4 class="">Since</h4><p class="paragraph">1.2.0</p></span></div></div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="PROPERTY">
+        <h2 class="">Properties</h2>
+        <div class="table"><a data-name="-1389908639%2FProperties%2F967027945" anchor-label="MS_KEY_MASTER_URL" id="-1389908639%2FProperties%2F967027945" data-filterable-set="fc-plugin-codbi/JVM"></a>
+          <div class="table-row" data-filterable-current="fc-plugin-codbi/JVM" data-filterable-set="fc-plugin-codbi/JVM">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-m-s_-k-e-y_-m-a-s-t-e-r_-u-r-l.html"><span><span>MS_KEY_MASTER_URL</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1389908639%2FProperties%2F967027945"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable="fc-plugin-codbi/JVM"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-m-s_-k-e-y_-m-a-s-t-e-r_-u-r-l.html">MS_KEY_MASTER_URL</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/latest/jvm/stdlib/kotlin-stdlib/kotlin/-string/index.html">String</a></div><div class="brief "><p class="paragraph">FORMCYCLE system-property key holding the master base URL (one value per installation).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1892315778%2FProperties%2F967027945" anchor-label="MS_KEY_SYNC_TOKEN" id="-1892315778%2FProperties%2F967027945" data-filterable-set="fc-plugin-codbi/JVM"></a>
+          <div class="table-row" data-filterable-current="fc-plugin-codbi/JVM" data-filterable-set="fc-plugin-codbi/JVM">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-m-s_-k-e-y_-s-y-n-c_-t-o-k-e-n.html"><span><span>MS_KEY_SYNC_TOKEN</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1892315778%2FProperties%2F967027945"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable="fc-plugin-codbi/JVM"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-m-s_-k-e-y_-s-y-n-c_-t-o-k-e-n.html">MS_KEY_SYNC_TOKEN</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/latest/jvm/stdlib/kotlin-stdlib/kotlin/-string/index.html">String</a></div><div class="brief "><p class="paragraph">Optional FORMCYCLE system-property key holding an explicit shared token.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="">Functions</h2>
+        <div class="table"><a data-name="-16868484%2FFunctions%2F967027945" anchor-label="fetch" id="-16868484%2FFunctions%2F967027945" data-filterable-set="fc-plugin-codbi/JVM"></a>
+          <div class="table-row" data-filterable-current="fc-plugin-codbi/JVM" data-filterable-set="fc-plugin-codbi/JVM">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="fetch.html"><span><span>fetch</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-16868484%2FFunctions%2F967027945"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable="fc-plugin-codbi/JVM"><div class="symbol monospace"><span class="token keyword">fun </span><a href="fetch.html"><span class="token function">fetch</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">clientId<span class="token operator">: </span><a href="https://kotlinlang.org/api/latest/jvm/stdlib/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">?</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../-guardian-settings/index.html">GuardianSettings</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Gibt die Guardian-Einstellungen für <a href="fetch.html">clientId</a> zurück und ruft sie vom Master ab, wenn dieser Server dies getan hat keine lokale Datenbank. Gibt „null“ zurück, wenn keine Master-URL aufgelöst werden kann, wenn der Abruf fehlschlägt oder wenn der Master keine Zeile für den Client hat.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      <div class="footer">
+        <span class="go-to-top-icon"><a href="#content" id="go-to-top-link"></a></span><span>© 2026 Copyright</span><span
+                class="pull-right"><span>Generated by </span><a
+                href="https://github.com/Kotlin/dokka"><span>dokka</span><span class="padded-icon"></span></a></span>
+      </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

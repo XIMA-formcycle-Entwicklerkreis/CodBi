@@ -11,7 +11,8 @@ import org.slf4j.LoggerFactory
  *
  * The *CodBi → AI → Specialists* page lists the union of three sources:
  *
- * 1. **plugin properties** — [AiSystemConfigProvider.configuredSpecialists] (read-only fields);
+ * 1. **plugin properties** — [AiSystemConfigProvider.configuredSpecialists] (read-only definition;
+ *    a per-mandant `ORIGIN_PLUGIN` row can persist the enabled switch and a reasoning override);
  * 2. **system-wide config-page specialists** — rows with `mandant_id = 0`, inherited by every
  *    mandant;
  * 3. **mandant-private config-page specialists** — rows with the current mandant id.
@@ -28,7 +29,16 @@ object AiSpecialistsStore {
   /** The system-wide (no mandant) specialist owner id. */
   const val SYSTEM_MANDANT_ID: Long = 0L
 
+  /** Short TTL of the per-inference reasoning-override lookup (page writes invalidate it). */
+  private const val REASONING_CACHE_TTL_MS: Long = 2_000L
+
   private val logger = LoggerFactory.getLogger(AiSpecialistsStore::class.java)
+
+  /** Cached specialist rows for [reasoningEffortFor]; `null` = reload on next lookup. */
+  @Volatile private var reasoningCache: List<CodbiAiSpecialist>? = null
+
+  /** Creation timestamp of [reasoningCache]. */
+  @Volatile private var reasoningCacheAt: Long = 0L
 
   /**
    * A specialist ready for rendering on the config page. [editable] is `true` only for
@@ -48,6 +58,10 @@ object AiSpecialistsStore {
       val apiKey: String? = null,
       val maxTokens: Int? = null,
       val extraParams: String? = null,
+      /** Per-specialist reasoning budget override from the page, or `null` when it inherits. */
+      val reasoningEffort: String? = null,
+      /** For plugin-property specialists: the reasoning budget from the plugin property. */
+      val propertyReasoningEffort: String? = null,
       val currency: String? = null,
       val pricePerMInput: Double? = null,
       val pricePerMOutput: Double? = null,
@@ -110,6 +124,7 @@ object AiSpecialistsStore {
    */
   fun persist(row: CodbiAiSpecialist) {
     row.updatedAt = Date()
+    reasoningCache = null
     val emf = CodbiEntities.entityManagerFactory ?: return
     val em = emf.createEntityManager()
     try {
@@ -128,6 +143,7 @@ object AiSpecialistsStore {
 
   /** Deletes the row for [mandantId]/[name]. Only config-page rows are meant to be deleted. */
   fun delete(mandantId: Long, name: String) {
+    reasoningCache = null
     val emf = CodbiEntities.entityManagerFactory ?: return
     val em = emf.createEntityManager()
     try {
@@ -174,6 +190,11 @@ object AiSpecialistsStore {
             ?: systemByName[name.lowercase()]?.enabled
             ?: true
 
+    /** The persisted reasoning override (mandant row > system row), if any. */
+    fun reasoningOverride(name: String): String? =
+        tenantByName[name.lowercase()]?.reasoningEffort?.trim()?.takeIf { it.isNotEmpty() }
+            ?: systemByName[name.lowercase()]?.reasoningEffort?.trim()?.takeIf { it.isNotEmpty() }
+
     val result = LinkedHashMap<String, View>()
 
     // 1) Plugin-property specialists, unless a config-page specialist overrides the name.
@@ -191,6 +212,8 @@ object AiSpecialistsStore {
               url = p.url,
               mmprojUrl = p.mmprojUrl,
               maxTokens = p.maxTokens,
+              reasoningEffort = reasoningOverride(p.name),
+              propertyReasoningEffort = p.reasoningEffort,
               currency = p.currency,
               pricePerMInput = p.pricePerMInput,
               pricePerMOutput = p.pricePerMOutput,
@@ -288,6 +311,40 @@ object AiSpecialistsStore {
     return localOut to externalOut
   }
 
+  /**
+   * The per-specialist reasoning budget override for [specialistName], resolved per mandant:
+   * mandant row > system-wide row (mandant 0), case-insensitively by name. `null` when neither row
+   * sets one, i.e. the plugin property / global value applies.
+   *
+   * The rows are cached briefly (and invalidated by [persist]/[delete]) because this is called on
+   * every inference path, while the page writes are rare.
+   */
+  fun reasoningEffortFor(mandantId: Long, specialistName: String): String? {
+    val wanted = specialistName.trim()
+    if (wanted.isEmpty()) return null
+    val rows = rowsForReasoning()
+    val tenant = rows.firstOrNull { it.mandantId == mandantId && it.name.equals(wanted, true) }
+    val system =
+        rows.firstOrNull { it.mandantId == SYSTEM_MANDANT_ID && it.name.equals(wanted, true) }
+    return tenant?.reasoningEffort?.trim()?.takeIf { it.isNotEmpty() }
+        ?: system?.reasoningEffort?.trim()?.takeIf { it.isNotEmpty() }
+  }
+
+  /** Drops the short-lived reasoning-override cache (called after page writes). */
+  fun invalidateCache() {
+    reasoningCache = null
+  }
+
+  private fun rowsForReasoning(): List<CodbiAiSpecialist> {
+    val now = System.currentTimeMillis()
+    val cached = reasoningCache
+    if (cached != null && now - reasoningCacheAt < REASONING_CACHE_TTL_MS) return cached
+    val rows = loadAll()
+    reasoningCache = rows
+    reasoningCacheAt = now
+    return rows
+  }
+
   // region Helpers
 
   private fun viewOf(row: CodbiAiSpecialist, editable: Boolean): View =
@@ -305,6 +362,7 @@ object AiSpecialistsStore {
           apiKey = row.apiKey,
           maxTokens = row.maxTokens,
           extraParams = row.extraParams,
+          reasoningEffort = row.reasoningEffort,
           currency = row.currency,
           pricePerMInput = row.pricePerMInput,
           pricePerMOutput = row.pricePerMOutput,

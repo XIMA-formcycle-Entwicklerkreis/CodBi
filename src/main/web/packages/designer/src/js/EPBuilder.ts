@@ -11,6 +11,14 @@ import { instance as getDesignerInstance } from "@de-xima/fc-form-designer";
 import { codbiDocsUrl } from "./CodbiDocs.js";
 import { getDesignerLanguage, i18n } from "./i18n.js";
 import {
+  FUNC_ATTRIBUTE,
+  PARAM_ATTRIBUTE,
+  VALUE_HINTS_ATTRIBUTE,
+  openParameterValueEditorFor,
+  supportsParameterValueEditor,
+  valueFieldTitle,
+} from "./ParameterValueEditor.js";
+import {
   collectEPIds,
   createEPNode,
   type EPNode,
@@ -1004,6 +1012,39 @@ function createLiteralControl(
   input.title = i18n("epBuilder.value");
   input.addEventListener("input", () => onChange(input.value));
 
+  // ALT+X opens the large, wrapping value editor for this literal — exactly like the parameter
+  // fields of the form-element CodBi config panel. The narrow input cannot show a long value, so the
+  // dialog lets the user read and edit the whole content; Tab walks through every literal value
+  // input of the builder body, in visual order. Date pickers are excluded (they cannot hold text).
+  if (supportsParameterValueEditor(input)) {
+    const valueLabel = i18n("epBuilder.value");
+    // ALT+E has no meaning inside the builder (it OPENS the builder), so only advertise ALT+X.
+    const valueHints = ["designer.widget.functionality.altX"];
+    // Tag the input so the shared value editor can find it (and its siblings) for Tab navigation.
+    input.setAttribute(PARAM_ATTRIBUTE, valueLabel);
+    input.setAttribute(FUNC_ATTRIBUTE, i18n("epBuilder.title"));
+    input.setAttribute(VALUE_HINTS_ATTRIBUTE, valueHints.join("|"));
+    input.title = valueFieldTitle(valueLabel, String(value ?? ""), valueHints);
+    // The value dialog persists edits through a `change` event, so keep the literal (and its tooltip,
+    // which must show the WHOLE current value) in sync with it.
+    input.addEventListener("change", () => {
+      onChange(input.value);
+      input.title = valueFieldTitle(valueLabel, input.value, valueHints);
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.altKey && event.key.toLowerCase() === "x") {
+        event.preventDefault();
+        event.stopPropagation();
+        const scope =
+          (input.closest(".codbi-epb__body") as HTMLElement | null) ??
+          (input.parentElement as HTMLElement | null);
+        if (scope) {
+          openParameterValueEditorFor(input, scope);
+        }
+      }
+    });
+  }
+
   if (!options || options.length === 0) {
     return input;
   }
@@ -1647,6 +1688,11 @@ export function openEPBuilder(options: EPBuilderOptions): EPBuilderController {
 
   const onKeydown = (event: KeyboardEvent): void => {
     if (event.key === "Escape") {
+      // While the ALT+X large value editor is open above the builder, Escape belongs to THAT dialog
+      // (it must close the dialog, not the whole builder).
+      if (doc.querySelector(".codbi-pve-overlay")) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       close();

@@ -51,7 +51,8 @@ class CodbiEntities : IPluginEntities {
           "db/changelog/codbi-ai-specialists-changelog.xml",
           "db/changelog/codbi-ai-form-assistant-settings-changelog.xml",
           "db/changelog/codbi-ai-matomo-settings-changelog.xml",
-          "db/changelog/codbi-ai-frontend-settings-changelog.xml")
+          "db/changelog/codbi-ai-frontend-settings-changelog.xml",
+          "db/changelog/codbi-settings-changelog.xml")
 
   @Throws(FCPluginException::class)
   override fun onDatabaseReady(params: IPluginEntitiesParams) {

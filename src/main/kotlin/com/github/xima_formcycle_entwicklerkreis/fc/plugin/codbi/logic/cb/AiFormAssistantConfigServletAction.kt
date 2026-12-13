@@ -1,6 +1,7 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ai.llama.Standard
 import de.xima.fc.interfaces.plugin.param.servlet.IPluginServletActionParams
 import de.xima.fc.interfaces.plugin.retval.servlet.IPluginServletActionRetVal
 import de.xima.fc.mdl.fdv.EResponseType
@@ -14,7 +15,8 @@ import java.util.Locale
  * Serves the **CodBi → AI → Form Assistant** configuration form (embedded in the backend frame via
  * `protected/ai-system-config.xhtml`).
  *
- * Three sections: **Form Assistant** behaviour, **Workflow** limits and **Sensitive elements**. The
+ * Four sections: **Form Assistant** behaviour, **Auxiliary models**, **Workflow** limits and
+ * **Sensitive elements**. The
  * page edits a per-mandant [CodbiAiFormAssistantSettings] row; the deployment plugin properties
  * survive only as a fallback (mandant row > system-wide row > plugin property > default).
  *
@@ -34,6 +36,14 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
         "show" -> renderPage(params, locale, saved = action == "", embedded = embedded)
         "save" -> {
           save(params)
+          redirectPage(params, embedded)
+        }
+        "saveforbiddenuser" -> {
+          saveForbiddenUser(params)
+          redirectPage(params, embedded)
+        }
+        "deleteforbiddenuser" -> {
+          deleteForbiddenUser(params)
           redirectPage(params, embedded)
         }
         else -> htmlResponse(
@@ -65,6 +75,10 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
     row.maxFormReruns = intOrNull(param("maxFormReruns"))
     row.reasoningEffort = blankToNull(param("reasoningEffort"))
     row.auxModel = blankToNull(param("auxModel"))
+    row.auxModelClassify = normalizeModelId(param("auxModelClassify"))
+    row.auxModelClarify = normalizeModelId(param("auxModelClarify"))
+    row.auxModelRepair = normalizeModelId(param("auxModelRepair"))
+    row.auxModelTranslate = normalizeModelId(param("auxModelTranslate"))
     row.promptCaching = blankToNull(param("promptCaching"))
     row.workflowExistingStructureCap = intOrNull(param("workflowExistingStructureCap"))
     row.workflowExistingStructurePreview = intOrNull(param("workflowExistingStructurePreview"))
@@ -84,6 +98,40 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
     }
 
     AiFormAssistantSettingsStore.persist(row)
+
+    // AI_FormAssistant_ForbiddenElements_NonSyncUsers: empty clears the override and restores the
+    // deployment plugin property. The per-user list is edited outside this form.
+    val nonSync = param("nonSyncUsers")?.trim().orEmpty()
+    if (nonSync.isEmpty()) {
+      CodbiSettingsStore.delete(mandantId, NON_SYNC_KEY)
+    } else {
+      CodbiSettingsStore.put(mandantId, NON_SYNC_KEY, nonSync)
+    }
+  }
+
+  /** Saves one per-user forbidden-elements entry (`AI_FormAssistant_ForbiddenElements_<username>`). */
+  private fun saveForbiddenUser(params: IPluginServletActionParams) {
+    val requestParams = params.requestParameters
+    val username =
+        requestParams["username"]?.firstOrNull()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            ?: return
+    if (username == NON_SYNC_SUFFIX.lowercase()) return
+    val elements = requestParams["elements"]?.firstOrNull()?.trim().orEmpty()
+    val mandantId = resolveMandantId(params)
+    CodbiSettingsStore.put(mandantId, PER_USER_PREFIX + username, elements)
+  }
+
+  /** Removes one per-user override, restoring the deployment plugin property for that user. */
+  private fun deleteForbiddenUser(params: IPluginServletActionParams) {
+    val username =
+        params.requestParameters["username"]
+            ?.firstOrNull()
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return
+    val mandantId = resolveMandantId(params)
+    CodbiSettingsStore.delete(mandantId, PER_USER_PREFIX + username)
   }
 
   /** Resolves the request's mandant id (same proven order as the other AI config pages). */
@@ -129,11 +177,43 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
     val effMaxReruns = AiSystemConfigProvider.maxFormRerunsFor(mandantId)
     val effReasoning = AiSystemConfigProvider.reasoningEffortFor(mandantId).orEmpty()
     val effAuxModel = AiSystemConfigProvider.auxModelFor(mandantId).orEmpty()
+    val auxModelOptions = auxModelOptions(mandantId)
+    val auxInherit = localize("codbi.ai.formAssistant.aux.inherit", locale)
+    /**
+     * The value a role dropdown shows: the explicit page override when one exists, otherwise the
+     * currently effective inherited value (system row or plugin property). This makes the inherited
+     * model visible as the selection instead of only in a hint.
+     */
+    fun auxSelected(ownValue: String?, role: String): String =
+        ownValue?.trim()?.takeIf { it.isNotEmpty() }
+            ?: AiSystemConfigProvider.auxModelForRole(mandantId, role)
+            ?: AiSystemConfigProvider.auxModelFor(mandantId).orEmpty()
+    fun auxOptions(current: String?): List<Pair<String, String>> {
+      val all = listOf("" to auxInherit) + auxModelOptions
+      val value = current?.trim().orEmpty()
+      return if (value.isEmpty() || all.any { it.first == value }) all
+      else all + (value to value)
+    }
+    val selectedClassify = auxSelected(own?.auxModelClassify, "classify")
+    val selectedClarify = auxSelected(own?.auxModelClarify, "clarify")
+    val selectedRepair = auxSelected(own?.auxModelRepair, "repair")
+    val selectedTranslate = auxSelected(own?.auxModelTranslate, "translate")
     val effPromptCaching = AiSystemConfigProvider.promptCachingFor(mandantId)
     val effWfCap = AiSystemConfigProvider.workflowExistingStructureCapFor(mandantId)
     val effWfPreview = AiSystemConfigProvider.workflowExistingStructurePreviewFor(mandantId)
     val effWfFromEmail = AiSystemConfigProvider.workflowDefaultFromEmailFor(mandantId).orEmpty()
     val effSensitive = AiSystemConfigProvider.logSensitiveElementsFor(mandantId).joinToString(", ")
+    val nonSyncStored = CodbiSettingsStore.get(mandantId, NON_SYNC_KEY)
+    val nonSyncSystem =
+        if (mandantId > 0L) {
+          CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, NON_SYNC_KEY)
+        } else {
+          null
+        }
+    val nonSyncEffective =
+        nonSyncStored
+            ?: nonSyncSystem
+            ?: CodBiElementAccess.pluginNonSyncForbiddenElements().orEmpty()
     fun str(selector: (CodbiAiFormAssistantSettings) -> String?): String =
         own?.let(selector).orEmpty()
 
@@ -206,6 +286,31 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
       hint(localize("codbi.ai.formAssistant.promptCaching.hint", locale))
       // endregion
 
+      // region Auxiliary models section
+      section(localize("codbi.ai.formAssistant.aux.section", locale))
+      hint(localize("codbi.ai.formAssistant.aux.hint", locale))
+      selectField(
+          "auxModelClassify",
+          selectedClassify,
+          auxOptions(selectedClassify),
+          localize("codbi.ai.formAssistant.aux.classify", locale))
+      selectField(
+          "auxModelClarify",
+          selectedClarify,
+          auxOptions(selectedClarify),
+          localize("codbi.ai.formAssistant.aux.clarify", locale))
+      selectField(
+          "auxModelRepair",
+          selectedRepair,
+          auxOptions(selectedRepair),
+          localize("codbi.ai.formAssistant.aux.repair", locale))
+      selectField(
+          "auxModelTranslate",
+          selectedTranslate,
+          auxOptions(selectedTranslate),
+          localize("codbi.ai.formAssistant.aux.translate", locale))
+      // endregion
+
       // region Workflow section
       section(localize("codbi.ai.formAssistant.section.workflow", locale))
       numberField(
@@ -264,12 +369,23 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
       append("</script>")
       // endregion
 
+      // region Element visibility section
+      section(localize("codbi.ai.formAssistant.section.visibility", locale))
+      textField(
+          "nonSyncUsers",
+          nonSyncStored.orEmpty(),
+          nonSyncEffective,
+          localize("codbi.ai.formAssistant.nonSyncUsers.label", locale))
+      hint(localize("codbi.ai.formAssistant.nonSyncUsers.hint", locale))
+      // endregion
+
       append("<div class=\"actions anim-row\" style=\"--i:3\">")
       append("<button type=\"submit\" class=\"save\">")
           .append(escapeHtml(localize("codbi.ai.save", locale)))
           .append("</button>")
       append("</div>")
       append("</form>")
+      append(renderForbiddenUsers(locale, embedded, mandantId))
       append("</div>")
       append("</body>")
       append("</html>")
@@ -278,6 +394,112 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
     val response = ServletResponse(EResponseType.HTML, html)
     response.encoding = StandardCharsets.UTF_8.name()
     return PluginServletActionRetVal(response)
+  }
+
+  /**
+   * Renders the per-user forbidden-element list (`AI_FormAssistant_ForbiddenElements_<username>`).
+   * Config-page rows are editable; plugin-property users are shown read-only until an override row
+   * is saved for them.
+   */
+  private fun renderForbiddenUsers(
+      locale: Locale,
+      embedded: Boolean,
+      mandantId: Long
+  ): String {
+    val tenantRows = CodbiSettingsStore.withPrefix(mandantId, PER_USER_PREFIX)
+    val systemRows =
+        if (mandantId > 0L) {
+          CodbiSettingsStore.withPrefix(CodbiSettingsStore.SYSTEM_MANDANT_ID, PER_USER_PREFIX)
+        } else {
+          emptyMap()
+        }
+    val pluginRows = CodBiElementAccess.pluginPerUserForbiddenElements()
+    val usernames =
+        (tenantRows.keys.map { it.removePrefix(PER_USER_PREFIX) } +
+                systemRows.keys.map { it.removePrefix(PER_USER_PREFIX) } +
+                pluginRows.keys)
+            .filter { it.isNotBlank() && !it.equals(NON_SYNC_SUFFIX, ignoreCase = true) }
+            .distinct()
+            .sorted()
+
+    fun field(labelKey: String, name: String, value: String, hidden: Boolean = false): String =
+        buildString {
+          append("<div class=\"field\"><label>")
+              .append(escapeHtml(localize(labelKey, locale)))
+              .append("<input type=\"")
+              .append(if (hidden) "hidden" else "text")
+              .append("\" name=\"")
+              .append(escapeHtml(name))
+              .append("\" value=\"")
+              .append(escapeHtml(value))
+              .append("\"></label></div>")
+        }
+
+    return buildString {
+      append("<div class=\"section anim-row\"><h2 class=\"section-title\">")
+          .append(escapeHtml(localize("codbi.ai.formAssistant.forbiddenUsers.title", locale)))
+          .append("</h2></div>")
+      append("<p class=\"hint\">")
+          .append(escapeHtml(localize("codbi.ai.formAssistant.forbiddenUsers.hint", locale)))
+          .append("</p>")
+
+      // Add-user form.
+      append("<form method=\"post\" action=\"")
+          .append(escapeHtml(SERVLET_URL))
+          .append("\" class=\"user-row\">")
+      if (embedded) append("<input type=\"hidden\" name=\"embed\" value=\"1\">")
+      append(field("codbi.ai.formAssistant.forbiddenUsers.username", "username", ""))
+      append(field("codbi.ai.formAssistant.forbiddenUsers.elements", "elements", ""))
+      append("<button type=\"submit\" name=\"action\" value=\"saveforbiddenuser\" class=\"save\">")
+          .append(escapeHtml(localize("codbi.ai.formAssistant.forbiddenUsers.add", locale)))
+          .append("</button></form>")
+
+      if (usernames.isEmpty()) {
+        append("<p class=\"hint\">")
+            .append(escapeHtml(localize("codbi.ai.formAssistant.forbiddenUsers.empty", locale)))
+            .append("</p>")
+      } else {
+        for (name in usernames) {
+          val key = PER_USER_PREFIX + name
+          val hasTenantRow = tenantRows.containsKey(key)
+          val hasSystemRow = systemRows.containsKey(key)
+          val value =
+              when {
+                hasTenantRow -> tenantRows[key].orEmpty()
+                hasSystemRow -> systemRows[key].orEmpty()
+                else -> pluginRows[name].orEmpty()
+              }
+          val sourceKey =
+              when {
+                hasTenantRow -> "codbi.ai.formAssistant.forbiddenUsers.source.config"
+                hasSystemRow -> "codbi.ai.formAssistant.forbiddenUsers.source.system"
+                else -> "codbi.ai.formAssistant.forbiddenUsers.source.plugin"
+              }
+          append("<form method=\"post\" action=\"")
+              .append(escapeHtml(SERVLET_URL))
+              .append("\" class=\"user-row\">")
+          if (embedded) append("<input type=\"hidden\" name=\"embed\" value=\"1\">")
+          append(field("codbi.ai.formAssistant.forbiddenUsers.username", "username", name, true))
+          append("<div class=\"user-name\">")
+              .append(escapeHtml(name))
+              .append("<span class=\"badge\">")
+              .append(escapeHtml(localize(sourceKey, locale)))
+              .append("</span></div>")
+          append(field("codbi.ai.formAssistant.forbiddenUsers.elements", "elements", value))
+          append("<button type=\"submit\" name=\"action\" value=\"saveforbiddenuser\" class=\"save\">")
+              .append(escapeHtml(localize("codbi.ai.formAssistant.forbiddenUsers.save", locale)))
+              .append("</button>")
+          if (hasTenantRow) {
+            append(
+                    "<button type=\"submit\" name=\"action\" value=\"deleteforbiddenuser\" class=\"danger\">")
+                .append(
+                    escapeHtml(localize("codbi.ai.formAssistant.forbiddenUsers.delete", locale)))
+                .append("</button>")
+          }
+          append("</form>")
+        }
+      }
+    }
   }
 
   private fun StringBuilder.section(title: String) {
@@ -331,6 +553,33 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
     append("</select>")
   }
 
+  /** Model choices for the auxiliary-model dropdowns (standard/thinking + enabled specialists). */
+  private fun auxModelOptions(mandantId: Long): List<Pair<String, String>> {
+    val models = runCatching { Standard.instance?.effectiveModels(mandantId) }.getOrNull().orEmpty()
+    if (models.isNotEmpty()) return models.map { it.id to "${it.label} (${it.id})" }
+    val fallback = mutableListOf<Pair<String, String>>()
+    fallback += "standard" to "Standard (standard)"
+    for (p in AiSystemConfigProvider.configuredSpecialists) {
+      val id =
+          if (p.external) "ext-specialist:${p.name.lowercase()}"
+          else "specialist:${p.name.lowercase()}"
+      fallback += id to "${p.name} ($id)"
+    }
+    return fallback
+  }
+
+  /** Normalizes a model id from the auxiliary-model dropdown (blank = inherit). */
+  private fun normalizeModelId(raw: String?): String? {
+    val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+      value.startsWith("ext-specialist:", ignoreCase = true) ->
+          "ext-specialist:" + value.substringAfter(':').trim().lowercase()
+      value.startsWith("specialist:", ignoreCase = true) ->
+          "specialist:" + value.substringAfter(':').trim().lowercase()
+      else -> value.lowercase()
+    }
+  }
+
   private fun redirectPage(
       params: IPluginServletActionParams,
       embedded: Boolean
@@ -371,6 +620,15 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
 
     private const val SERVLET_URL: String = "plugin?name=CodBi_AiFormAssistantConfig"
 
+    /** Reserved non-sync property/setting key. */
+    private const val NON_SYNC_KEY: String = "AI_FormAssistant_ForbiddenElements_NonSyncUsers"
+
+    /** Reserved suffix of [NON_SYNC_KEY]. */
+    private const val NON_SYNC_SUFFIX: String = "NonSyncUsers"
+
+    /** Prefix of the per-user forbidden-element properties/settings. */
+    private const val PER_USER_PREFIX: String = "AI_FormAssistant_ForbiddenElements_"
+
     /** Shared page styling (mirrors the other CodBi AI config pages). */
     private val STYLE: String =
         """
@@ -399,6 +657,13 @@ class AiFormAssistantConfigServletAction : IPluginServletAction {
         .codbi-config .hint { font-size:12px; color:#7b8794; margin-top:-4px; }
         .codbi-config .section { border-top:1px solid #e4e7eb; margin-top:24px; padding-top:16px; }
         .codbi-config .section-title { font-size:16px; font-weight:700; color:#1f2933; margin:0 0 4px; }
+        .codbi-config .user-row { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; border-top:1px solid #e4e7eb; padding:10px 0; }
+        .codbi-config .user-row .field { flex:1 1 220px; margin:0; }
+        .codbi-config .user-row .field label { margin:0 0 4px; }
+        .codbi-config .user-name { flex:1 1 150px; font-weight:700; display:flex; gap:8px; align-items:center; min-width:0; }
+        .codbi-config .badge { font-size:11px; padding:1px 8px; border-radius:10px; background:#e3f2fd; color:#1565c0; white-space:nowrap; }
+        .codbi-config .danger { background:#fff; color:#c0392b; border:2px solid #e74c3c; border-radius:6px; padding:8px 12px; font:inherit; cursor:pointer; }
+        .codbi-config .danger:hover { background:#fdecea; }
         .codbi-config .actions { margin-top:24px; }
         .codbi-config .save { background:#1976d2; color:#fff; border:0; border-radius:6px; padding:10px 22px; font-size:14px; cursor:pointer; }
         .codbi-config .save:hover { background:#1565c0; }

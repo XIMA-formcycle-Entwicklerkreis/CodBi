@@ -82,6 +82,11 @@ class CodBiBayVISAuskunftAnsprechpartnerverzeichnisAction : IPluginServletAction
   protected val lastContact = AtomicLong(System.currentTimeMillis())
   /** Guards refresh decisions to avoid concurrent update races. */
   private val cacheLock = Any()
+  /**
+   * Fingerprint of the BayVIS settings last applied to this instance. When it changes, the buffer is
+   * dropped so the new endpoint/credentials take effect immediately.
+   */
+  @Volatile private var settingsFingerprint: String? = null
 
   /**
    * Retrieves the contact directory from the BayVIS-API storing the result into the [buffer] and
@@ -143,12 +148,8 @@ class CodBiBayVISAuskunftAnsprechpartnerverzeichnisAction : IPluginServletAction
       configData: IPluginValidationData
   ): IPluginInitializeValidationResult? {
     // region Don't check if there is either no username or no password available.
-    username = configData.properties.getProperty("BayVIS_Benutzername")
-    password = configData.properties.getProperty("BayVIS_Passwort")
-
-    if (configData.properties.getProperty("BayVIS_UpdateCycle") != null) {
-      hrsTillUpdate = configData.properties.getProperty("BayVIS_UpdateCycle").toInt()
-    }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
 
     if (username == null || password == null) {
       return null
@@ -170,22 +171,35 @@ class CodBiBayVISAuskunftAnsprechpartnerverzeichnisAction : IPluginServletAction
   }
 
   /**
+   * Re-resolves the payload of **CodBi → Verzeichnisse → BayVIS** on every request, so a saved
+   * configuration applies without a plugin restart. The buffer is dropped whenever the endpoint or
+   * the credentials changed, which forces an immediate re-fetch with the new configuration.
+   */
+  private fun refreshSettings(mandantId: Long) {
+    val resolved =
+        BayVisSettings.resolve(
+            BayVisSettings.ENDPOINT_ANSPRECHPARTNERVERZEICHNIS,
+            BayVisSettings.DEFAULT_URL_ANSPRECHPARTNERVERZEICHNIS,
+            mandantId)
+    if (resolved.fingerprint == settingsFingerprint) return
+    settingsFingerprint = resolved.fingerprint
+    username = resolved.username
+    password = resolved.password
+    hrsTillUpdate = resolved.updateCycleHours
+    url = resolved.endpoint
+    synchronized(cacheLock) {
+      buffer = null
+      lastContact.set(0L)
+    }
+  }
+
+  /**
    * Sets the [username], [password] (also retrieving the contact directory into [buffer] using the
    * provided credentials) & optionally [url].
    */
   override fun initialize(configData: IPluginInitializeData) {
-    username = configData.properties.getProperty("BayVIS_Benutzername")
-    password = configData.properties.getProperty("BayVIS_Passwort")
-
-    if (configData.properties.getProperty("BayVIS_UpdateCycle") != null) {
-      hrsTillUpdate = configData.properties.getProperty("BayVIS_UpdateCycle").toInt()
-    }
-
-    val newURL: String? = configData.properties.getProperty("BayVIS_EP_Ansprechpartnerverzeichnis")
-
-    if (newURL !== null) {
-      url = newURL
-    }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
 
     BayVISAuskunftStartup.startupCheck("Ansprechpartnerverzeichnis", url, configData.client) {
       retrieveData().first
@@ -197,6 +211,7 @@ class CodBiBayVISAuskunftAnsprechpartnerverzeichnisAction : IPluginServletAction
    * of data and re-requesting after a certain amounts of hours.
    */
   public override fun execute(p0: IPluginServletActionParams): IPluginServletActionRetVal {
+    refreshSettings(BayVisSettings.resolveMandantId(p0))
     var needsFetch = false
     synchronized(cacheLock) {
       if (buffer == null ||

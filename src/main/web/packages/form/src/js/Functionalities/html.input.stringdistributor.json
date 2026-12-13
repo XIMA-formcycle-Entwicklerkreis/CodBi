@@ -1,0 +1,23 @@
+{
+  "Description": "/classes/Functionalities_html.input.stringdistributor.HTML_Input_StringDistributor.html#functionality",
+  "Summary": {
+    "en": "Splits the value of the tagged input and distributes the parts to other input fields.",
+    "de": "Teilt den Wert des markierten Eingabefelds auf und verteilt die Teile auf andere Eingabefelder.",
+    "it": "Suddivide il valore del campo di input contrassegnato e distribuisce le parti ad altri campi di input."
+  },
+  "Parameter": {
+    "Ranges": "CSV of 1-based character ranges (e.g. \"1-2,3-10\"). A single position (e.g. \"4\") selects one character; as the last range it means \"up to the end of the string\".",
+    "Targets": "CSV of CSS selectors of the input fields receiving the respective substring, positionally paired with Ranges."
+  },
+  "supportedFormelementtypes": "XTextField",
+  "parameters": {
+    "Ranges": {
+      "type": "string",
+      "default": "CSV of 1-based character ranges, e.g. \"1-2,3-10\". A single position (e.g. \"4\") selects one character; as the last range it means \"up to the end of the string\"."
+    },
+    "Targets": {
+      "type": "string",
+      "default": "CSV of CSS selectors of the input fields that receive the respective substring, positionally paired with Ranges."
+    }
+  }
+}

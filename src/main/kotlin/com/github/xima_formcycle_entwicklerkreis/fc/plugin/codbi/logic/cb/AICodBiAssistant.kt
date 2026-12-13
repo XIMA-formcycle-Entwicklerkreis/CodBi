@@ -159,15 +159,18 @@ class AICodBiAssistant : IPluginServletAction {
   private val auxModels = mutableMapOf<AuxRole, String>()
 
   /**
-   * The model id an auxiliary inference of [role] must run on: the configured override when it is
-   * present AND non-blank, otherwise [selected] (the run's `X-Model`) verbatim. This is a PURE
-   * identity whenever no `AI_Assistant_AuxModel*` property is set — the guarantee that the feature
-   * is inert until it is deliberately configured.
+   * The model id an auxiliary inference of [role] must run on. Precedence: the per-role row from the
+   * *Specialists* page, then the per-role plugin property `AI_Assistant_AuxModel_<role>`, then the
+   * global auxiliary model. When none is present [selected] (the run's `X-Model`) is used verbatim —
+   * this is a PURE identity while nothing is configured.
    */
   private fun auxModelFor(role: AuxRole, selected: String): String =
       routeAuxModel(
           selected,
-          auxModels[role] ?: AiSystemConfigProvider.auxModelFor(AiSystemConfigProvider.currentMandantId()))
+          AiSystemConfigProvider.auxModelForRole(
+              AiSystemConfigProvider.currentMandantId(), role.propertySuffix)
+              ?: auxModels[role]
+              ?: AiSystemConfigProvider.auxModelFor(AiSystemConfigProvider.currentMandantId()))
 
   /** Records one AI inference of the current run from already-resolved token counts. */
   private fun reportTrip(
@@ -455,20 +458,22 @@ class AICodBiAssistant : IPluginServletAction {
   override fun getName(): String = "CodBi_AICodBiAssistant"
 
   override fun execute(params: IPluginServletActionParams): IPluginServletActionRetVal {
-    // Apply per-user CodBi element visibility for the whole request so every prompt transmitted to
-    // the AI omits the elements hidden for the current user.
-    return CodBiElementAccess.runForUser(currentUsername(params)) {
-      // When the "Nicht installierte Elemente erstellen" feature is active, the frontend sends the
-      // checked widget / node / trigger lists; the request-scoped filter then strips every prompt
-      // section whose element is NOT in the checked list before it reaches the AI.
-      val allowedWidgets = parseAllowedElements(params, "allowedWidgets")
-      val allowedNodes = parseAllowedElements(params, "allowedNodes")
-      val allowedTriggers = parseAllowedElements(params, "allowedTriggers")
-      FormcycleElementFilter.runForRequest(allowedWidgets, allowedNodes, allowedTriggers) {
-        val action =
-            params.headerMap.entries.find { it.key.equals("X-Action", ignoreCase = true) }?.value
-        Standard.withMandantId(AiSystemConfigProvider.resolveMandantId(params))
-        try {
+    // The request mandant must be known BEFORE the per-user hidden set is resolved, because the
+    // NonSyncUsers / per-user forbidden-element settings are per mandant.
+    Standard.withMandantId(AiSystemConfigProvider.resolveMandantId(params))
+    try {
+      // Apply per-user CodBi element visibility for the whole request so every prompt transmitted to
+      // the AI omits the elements hidden for the current user.
+      return CodBiElementAccess.runForUser(currentUsername(params)) {
+        // When the "Nicht installierte Elemente erstellen" feature is active, the frontend sends the
+        // checked widget / node / trigger lists; the request-scoped filter then strips every prompt
+        // section whose element is NOT in the checked list before it reaches the AI.
+        val allowedWidgets = parseAllowedElements(params, "allowedWidgets")
+        val allowedNodes = parseAllowedElements(params, "allowedNodes")
+        val allowedTriggers = parseAllowedElements(params, "allowedTriggers")
+        FormcycleElementFilter.runForRequest(allowedWidgets, allowedNodes, allowedTriggers) {
+          val action =
+              params.headerMap.entries.find { it.key.equals("X-Action", ignoreCase = true) }?.value
           when (action) {
             "Models" -> handleModels(params)
             "Run" -> handleRun(params)
@@ -488,10 +493,10 @@ class AICodBiAssistant : IPluginServletAction {
             "SendMail" -> handleMailSend(params)
             else -> jsonResponse("""{"error":"Unknown action"}""")
           }
-        } finally {
-          Standard.clearMandantId()
         }
       }
+    } finally {
+      Standard.clearMandantId()
     }
   }
 
@@ -4229,6 +4234,12 @@ class AICodBiAssistant : IPluginServletAction {
     // an ack and the form was left UNCHANGED (the user saw a chat popup and no new elements).
     // forceExecute skips the chat classification altogether — including its inference.
     val forceExecute = params.requestParameters["forceExecute"]?.firstOrNull()?.toBoolean() ?: false
+    // System-generated post-run résumé (the client asks "summarise what you just did"). It is a
+    // QUESTION and must ALWAYS be answered, never executed as a change: a model may otherwise read
+    // "created elements / changes" as instructions and run a build pass, which then yields no
+    // summary at all. With this flag the answer-only path is forced regardless of classification.
+    val resumeRequest =
+        params.requestParameters["resumeRequest"]?.firstOrNull()?.toBoolean() ?: false
     // The chat history (previous turns) is ALSO fed to the clarification check and the form /
     // workflow execution prompts, so references like "apply options 1, 2, 5 and 7" resolve against
     // the numbered list the AI gave in the chat popup instead of being asked again.
@@ -4290,8 +4301,12 @@ class AICodBiAssistant : IPluginServletAction {
     // "Alles klar!" instead of building the form.
     if (!forceExecute &&
         chatAnswerResult != null &&
-        !chatAnswerResult.hasInstructions &&
+        (!chatAnswerResult.hasInstructions || resumeRequest) &&
         clarificationContext.isNullOrBlank()) {
+      if (resumeRequest && chatAnswerResult.hasInstructions) {
+        logger.info(
+            "[AICodBiAssistant] resumeRequest=true — forcing answer-only despite hasInstructions")
+      }
       val chatPrice = instance.priceForModel(modelId)
       val chatCost =
           chatPrice?.costFor(
@@ -7997,11 +8012,25 @@ class AICodBiAssistant : IPluginServletAction {
         // returned
         // malformed JSON. Falls back to the full reference only when this rerun carried no specific
         // IDs (pure blind reconsideration).
+        //
+        // EXCEPTION — DEGENERATE DETAILS LOOP: when the model is STILL re-requesting details (it
+        // already received the subset it keeps naming), re-sending only that subset is exactly what
+        // left the navigation bar / language switch / image / map unbuilt. Ship the FULL widget
+        // catalog so the final build attempt can create every element — this reacts to the MODEL's
+        // own output (it re-emitted a details request), never to a keyword scan of the user's
+        // request, which could be phrased in arbitrarily many ways.
+        val stillRequestingDetails = pass2IsJson && extractCodbiDetailsRequest(pass2Cleaned) != null
+        val finalWidgetIds =
+            if (stillRequestingDetails) {
+              logger.info(
+                  "[AICodBiAssistant] Forced final pass — model still requests details, delivering the full widget catalog")
+              (widgets + allWidgetsMarker).distinct()
+            } else widgets
         val finalSystemPrompt =
             loadCodbiApplyPrompt(
                 modelId,
                 requested,
-                widgets,
+                finalWidgetIds,
                 useCodbi,
                 useBuergerserviceNaming,
                 sectionKeepTags,
@@ -25552,6 +25581,7 @@ class AICodBiAssistant : IPluginServletAction {
 
   private fun normalizeFinalFormStructure(root: JsonObject, useNavigationPlugin: Boolean): Boolean {
     val headerFront = moveHeaderBeforePages(root)
+    val rehomedHeaderWidgets = rehomeNavAndLanguageSwitchToHeader(root)
     val reordered = movePagesBeforeFooter(root)
     val treeOrdered = reorderItemsByTreeOrder(root)
     val labeled = applyPageLabelsFromNavigator(root)
@@ -25560,6 +25590,7 @@ class AICodBiAssistant : IPluginServletAction {
     val navPages = resolveNavigationPageTargets(root, useNavigationPlugin)
     val optionIds = normalizeButtonActionOptionIds(root)
     return headerFront ||
+        rehomedHeaderWidgets ||
         reordered ||
         treeOrdered ||
         labeled ||
@@ -25729,6 +25760,96 @@ class AICodBiAssistant : IPluginServletAction {
     logger.info(
         "[AICodBiAssistant] Moved XHeader to the top of the form so it renders above the pages")
     return true
+  }
+
+  /**
+   * Safety net for the "navbar / language switch belong in the HEADER" rule: the model occasionally
+   * lists an XNavigationBar or XLanguageSwich element under the page/fieldset it built instead of
+   * the XHeader, so the widget renders in the page body (or not at all) even though it was created.
+   * This moves every such widget's name into the XHeader's `elements` array, removes it from every
+   * other container's `elements` array and (when present) points its `parentid` at the header.
+   * Returns true when anything changed.
+   */
+  private fun rehomeNavAndLanguageSwitchToHeader(root: JsonObject): Boolean {
+    val items = root.getAsJsonArray("items") ?: return false
+    val widgetClasses = setOf("XNavigationBar", "XLanguageSwich", "XLanguageSwitch")
+    val objects = items.mapNotNull { el -> if (el.isJsonObject) el.asJsonObject else null }
+    val header = objects.firstOrNull { it.get("className")?.asString == "XHeader" } ?: return false
+    val headerProps = header.getAsJsonObject("properties") ?: return false
+    val headerName = headerProps.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: return false
+    val widgetNames =
+        objects
+            .mapNotNull { widget ->
+              val cls = widget.get("className")?.takeIf { it.isJsonPrimitive }?.asString
+              if (cls == null || cls !in widgetClasses) null
+              else
+                  widget
+                      .getAsJsonObject("properties")
+                      ?.get("name")
+                      ?.takeIf { it.isJsonPrimitive }
+                      ?.asString
+            }
+            .toMutableSet()
+    if (widgetNames.isEmpty()) return false
+
+    var changed = false
+    // Remove the widget names from every NON-header container's elements array.
+    for (obj in objects) {
+      if (obj === header) continue
+      val props = obj.getAsJsonObject("properties") ?: continue
+      val elements = props.getAsJsonArray("elements") ?: continue
+      val kept = JsonArray()
+      var removed = false
+      for (ref in elements) {
+        val name = if (ref.isJsonPrimitive) ref.asString else null
+        if (name != null && name in widgetNames) {
+          removed = true
+        } else {
+          kept.add(ref)
+        }
+      }
+      if (removed) {
+        props.add("elements", kept)
+        changed = true
+      }
+    }
+
+    // Add the widget names to the header (once) and point their parentid at the header.
+    val headerElements =
+        headerProps.getAsJsonArray("elements")
+            ?: JsonArray().also { headerProps.add("elements", it) }
+    val present =
+        headerElements
+            .mapNotNull { ref -> if (ref.isJsonPrimitive) ref.asString else null }
+            .toMutableSet()
+    for (name in widgetNames) {
+      if (present.add(name)) {
+        headerElements.add(name)
+        changed = true
+      }
+    }
+    // parentid must reference the parent's `id` (xi-…), NEVER its name — a name-based parentid
+    // leaves the widget orphaned and Formcycle renders it nowhere (the earlier placement
+    // normalization already re-derived parentid from the elements array, and writing the name back
+    // here would undo that fix). When the header has no id, leave parentid untouched so the later
+    // placement/orphan repair re-derives it from the elements array.
+    val headerId = headerProps.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+    for (obj in objects) {
+      val props = obj.getAsJsonObject("properties") ?: continue
+      val name = props.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+      if (name !in widgetNames) continue
+      if (props.has("parentid") && headerId != null) {
+        props.addProperty("parentid", headerId)
+        changed = true
+      }
+    }
+    if (changed) {
+      logger.info(
+          "[AICodBiAssistant] Re-homed nav/language-switch widget(s) {} into XHeader '{}'",
+          widgetNames.joinToString(", "),
+          headerName)
+    }
+    return changed
   }
 
   /**
@@ -32054,13 +32175,16 @@ When NO configured specialist sensibly matches the user's request:
   }
 
   /**
-   * Spelling-normalizes a widget name key so the "XLanguageSwich" vs "XLanguageSwitch" discrepancy
-   * resolves: Formcycle's className (and the seeded section key
-   * `formcycle.widgets.xlanguage_swich`) uses the historic misspelling "Swich", while the model
-   * almost always asks for "Switch". Both spellings must map to the same section. All other widget
-   * names are returned unchanged.
+   * Normalizes a widget name for the spelling-tolerant template lookup so the "XLanguageSwich" vs
+   * "XLanguageswitch" discrepancy resolves: Formcycle's className (and the seeded section key
+   * `formcycle.widgets.xlanguage_swich`) uses the historic misspelling "Swich" AND an underscore
+   * before it, while the model almost always asks for "XLanguageswitch". Lower-casing and stripping
+   * every non-alphanumeric character makes `xlanguage_swich` and `XLanguageswitch` collapse to the
+   * same `xlanguageswich`, so the template is actually delivered (without this, the language-switch
+   * template was silently dropped and the widget could not be built). Only used for comparisons.
    */
-  private fun widgetSpellTolerant(s: String): String = s.replace("switch", "swich")
+  private fun widgetSpellTolerant(s: String): String =
+      s.lowercase().replace(Regex("[^a-z0-9]"), "").replace("switch", "swich")
 
   /**
    * Builds the formcycle widget details section for the pass-2 rerun. When [widgetIds] is
@@ -32091,6 +32215,32 @@ When NO configured specialist sensibly matches the user's request:
       // `need_codbi_details`. The XSpan designed-text/illustration rules therefore only reach the
       // build pass if the model actually requests XSpan (or the DesignedTextDetector forces it in).
       return buildWidgetNameIndex(em)
+    }
+    if (widgetIds.any { it.trim() == allWidgetsMarker }) {
+      // Degenerate details-loop recovery: deliver EVERY allowed widget template so the build pass
+      // can create any widget (navigation bar, language switch, image, map, captcha, ...). The
+      // allowed-set filter still applies ("Nicht installierte Elemente erstellen"), and XMirror
+      // (ships with this plugin) is always included.
+      val allSections = PromptLoader.loadSectionMap(em, "formcycle.widgets.")
+      val sb = StringBuilder("\nFORMCYCLE WIDGET DETAILS (ALL)\n")
+      val sent = ArrayList<String>()
+      for ((key, content) in allSections.toSortedMap()) {
+        val name = key.removePrefix("formcycle.widgets.")
+        if (name.isBlank()) continue
+        val isOwnMirror = name.equals("xmirror", ignoreCase = true)
+        if (!isOwnMirror && !FormcycleElementFilter.isWidgetAllowed(name)) continue
+        // Gate the SECTION-tagged sub-blocks of THIS widget (only `XSpan` has any today).
+        val gated = PromptSectionGate.applySectionGates(content, sectionKeepTags)
+        sb.append("\n## ").append(name).append("\n").append(gated).append("\n")
+        sent.add(name)
+      }
+      logger.info(
+          "[AICodBiAssistant] Pass-2 widget details: ALL requested ({} widgets, {} chars, designed-text rules included: {}, illustration checklist included: {})",
+          sent.size,
+          sb.length,
+          sb.contains("RICH / DESIGNED / INTERACTIVE TEXT"),
+          sb.contains("FORBIDDEN COMPOSITIONS"))
+      return sb.toString().trimEnd()
     }
     val all = PromptLoader.loadSectionMap(em, "formcycle.widgets.")
     val sb = StringBuilder("\nFORMCYCLE WIDGET DETAILS (requested)\n")
@@ -32161,6 +32311,15 @@ When NO configured specialist sensibly matches the user's request:
           // in the ~109 KB `formcycle.workflow_nodes` CLOB — a workflow-assistant-only reference
           // that must never enter a form-assistant prompt.
           PromptLoader.loadPrompt(em, "formcycle.widgets") ?: "")
+
+  /**
+   * Sentinel widget id for [buildWidgetDetailsSection]: when present in the requested widget list,
+   * the COMPLETE widget reference (every allowed widget template) is delivered instead of only the
+   * named subset. Used for degenerate details-loop recovery, where the model keeps re-requesting
+   * details it already received and re-sending only that subset is exactly what leaves widgets
+   * unbuilt (navigation bar / language switch / image / map / captcha, ...).
+   */
+  private val allWidgetsMarker = "*"
 
   // region Clarification
 

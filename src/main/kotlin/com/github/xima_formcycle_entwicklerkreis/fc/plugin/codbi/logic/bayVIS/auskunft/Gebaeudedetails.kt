@@ -48,6 +48,11 @@ class CodBiBayVISAuskunftGebaeudedetailsAction : IPluginServletAction {
   protected val buffer: MutableMap<String, String> = ConcurrentHashMap()
   /** Guards refresh decisions to avoid concurrent update races. */
   private val cacheLock = Any()
+  /**
+   * Fingerprint of the BayVIS settings last applied to this instance. When it changes, the buffer is
+   * dropped so the new endpoint/credentials take effect immediately.
+   */
+  @Volatile private var settingsFingerprint: String? = null
 
   /**
    * Percent-encodes a value for use as a URL path segment (spaces become %20, not '+'; other
@@ -119,12 +124,8 @@ class CodBiBayVISAuskunftGebaeudedetailsAction : IPluginServletAction {
       configData: IPluginValidationData
   ): IPluginInitializeValidationResult? {
     // #region Update
-    username = configData.properties.getProperty("BayVIS_Benutzername")
-    password = configData.properties.getProperty("BayVIS_Passwort")
-
-    if (configData.properties.getProperty("BayVIS_UpdateCycle") != null) {
-      hrsTillUpdate = configData.properties.getProperty("BayVIS_UpdateCycle").toInt()
-    }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
     // #endregion Update
     return null
   }
@@ -134,16 +135,33 @@ class CodBiBayVISAuskunftGebaeudedetailsAction : IPluginServletAction {
     return "CodBi_BayVIS_Auskunft_Gebaeudedetails"
   }
 
+  /**
+   * Re-resolves the payload of **CodBi → Verzeichnisse → BayVIS** on every request, so a saved
+   * configuration applies without a plugin restart. The buffer is dropped whenever the endpoint or
+   * the credentials changed, which forces an immediate re-fetch with the new configuration.
+   */
+  private fun refreshSettings(mandantId: Long) {
+    val resolved =
+        BayVisSettings.resolve(
+            BayVisSettings.ENDPOINT_GEBAEUDEDETAILS,
+            BayVisSettings.DEFAULT_URL_GEBAEUDEDETAILS,
+            mandantId)
+    if (resolved.fingerprint == settingsFingerprint) return
+    settingsFingerprint = resolved.fingerprint
+    username = resolved.username
+    password = resolved.password
+    hrsTillUpdate = resolved.updateCycleHours
+    url = resolved.endpoint
+    synchronized(cacheLock) {
+      buffer.clear()
+      lastContact.set(0L)
+    }
+  }
+
   /** Sets the [username],[password] & optionally [url]. */
   override fun initialize(configData: IPluginInitializeData) {
-    this.username = configData.properties.getProperty("BayVIS_Benutzername")
-    this.password = configData.properties.getProperty("BayVIS_Passwort")
-
-    val newURL: String? = configData.properties.getProperty("BayVIS_EP_Gebaeudedetails")
-
-    if (newURL !== null) {
-      this.url = newURL
-    }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
     // Never let a malformed endpoint abort the plugin start: a data fetch needs a building id, so
     // only the URL itself is validated here — a failure becomes a warning (log + FORMCYCLE
     // protocol entry) instead of an exception escaping into FC's plugin start.
@@ -158,6 +176,7 @@ class CodBiBayVISAuskunftGebaeudedetailsAction : IPluginServletAction {
    * the [hrsTillUpdate] have passed.
    */
   public override fun execute(p0: IPluginServletActionParams): IPluginServletActionRetVal {
+    refreshSettings(BayVisSettings.resolveMandantId(p0))
     val id =
         p0.headerMap["ID"] ?: return PluginServletActionRetVal(ServletResponse(EResponseType.HTML))
 

@@ -47,6 +47,11 @@ class CodBiBayVISAuskunftAnsprechpartnerdetailsAction : IPluginServletAction {
   private val buffer: MutableMap<String, String> = ConcurrentHashMap()
   /** Guards refresh decisions to avoid concurrent update races. */
   private val cacheLock = Any()
+  /**
+   * Fingerprint of the BayVIS settings last applied to this instance. When it changes, the cache is
+   * dropped so the new endpoint/credentials take effect immediately.
+   */
+  @Volatile private var settingsFingerprint: String? = null
 
   /**
    * Percent-encodes a value for use as a URL path segment (spaces become %20, not '+'; other
@@ -119,12 +124,8 @@ class CodBiBayVISAuskunftAnsprechpartnerdetailsAction : IPluginServletAction {
       configData: IPluginValidationData
   ): IPluginInitializeValidationResult? {
     // #region Update
-    username = configData.properties.getProperty("BayVIS_Benutzername")
-    password = configData.properties.getProperty("BayVIS_Passwort")
-
-    if (configData.properties.getProperty("BayVIS_UpdateCycle") != null) {
-      hrsTillUpdate = configData.properties.getProperty("BayVIS_UpdateCycle").toInt()
-    }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
     // #endregion Update
     // NEVER throw here: FC's PluginHelper turns an exception into "plugin invalid". A failed call
     // is recorded as a WARNING (server log + FORMCYCLE protocol entry) instead, and the result
@@ -142,16 +143,33 @@ class CodBiBayVISAuskunftAnsprechpartnerdetailsAction : IPluginServletAction {
     return "CodBi_BayVIS_Auskunft_Ansprechpartnerdetails"
   }
 
+  /**
+   * Re-resolves the payload of **CodBi → Verzeichnisse → BayVIS** on every request, so a saved
+   * configuration applies without a plugin restart. The buffer is dropped whenever the endpoint or
+   * the credentials changed, which forces an immediate re-fetch with the new configuration.
+   */
+  private fun refreshSettings(mandantId: Long) {
+    val resolved =
+        BayVisSettings.resolve(
+            BayVisSettings.ENDPOINT_ANSPRECHPARTNERDETAILS,
+            BayVisSettings.DEFAULT_URL_ANSPRECHPARTNERDETAILS,
+            mandantId)
+    if (resolved.fingerprint == settingsFingerprint) return
+    settingsFingerprint = resolved.fingerprint
+    username = resolved.username
+    password = resolved.password
+    hrsTillUpdate = resolved.updateCycleHours
+    url = resolved.endpoint
+    synchronized(cacheLock) {
+      buffer.clear()
+      lastContact.set(0L)
+    }
+  }
+
   /** Sets the [username],[password] & optionally [url]. */
   override fun initialize(configData: IPluginInitializeData) {
-    this.username = configData.properties.getProperty("BayVIS_Benutzername")
-    this.password = configData.properties.getProperty("BayVIS_Passwort")
-
-    val newURL: String? = configData.properties.getProperty("BayVIS_EP_Ansprechpartnerdetails")
-
-    if (newURL !== null) {
-      this.url = newURL
-    }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
     // Never let a failing prefetch abort the plugin start (see BayVISAuskunftStartup).
     BayVISAuskunftStartup.startupCheck("Ansprechpartnerdetails", url, configData.client) {
       for (key in buffer.keys) retrieveData(key).first
@@ -164,6 +182,7 @@ class CodBiBayVISAuskunftAnsprechpartnerdetailsAction : IPluginServletAction {
    * the [hrsTillUpdate] have passed.
    */
   public override fun execute(p0: IPluginServletActionParams): IPluginServletActionRetVal {
+    refreshSettings(BayVisSettings.resolveMandantId(p0))
     val id =
         p0.headerMap["ID"] ?: return PluginServletActionRetVal(ServletResponse(EResponseType.HTML))
 

@@ -1,6 +1,7 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.LocalAPIDoc
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiEntities
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.CodbiSettingsStore
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin.CodbiFormResourcesPlugin
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
@@ -28,8 +29,8 @@ import org.slf4j.LoggerFactory
  * data. Data is persisted to the database via [CodbiEntities].
  */
 class StructuredDataStoreAction : IPluginServletAction {
-  /** Stores a CSV of all usernames that're allowed to sync the API-Documentation. */
-  @Volatile private var syncUsers: List<String> = emptyList()
+  /** Deployment plugin property `APIDoc_UsersAllowedToSYNC` (lower-cased usernames). */
+  @Volatile private var propertySyncUsers: List<String> = emptyList()
   /** Stores the local API documentation. */
   private var documentation: String = ""
   /** Stores the retrieved functionality code. */
@@ -268,7 +269,7 @@ class StructuredDataStoreAction : IPluginServletAction {
       "UPDATE" -> {
         if (!isSyncAllowed(currentUser)) {
           servletResponse.value =
-              "{\"status\": \"error for ${params.user.userName}. Not in ${ syncUsers.toString()}\", \"message\": \"NOT ALLOWED TO SYNC.\"}"
+              "{\"status\": \"error for ${params.user.userName}. Not in ${effectiveSyncUsers()}\", \"message\": \"NOT ALLOWED TO SYNC.\"}"
           servletResponse.httpStatusCode = HttpURLConnection.HTTP_BAD_REQUEST
 
           return PluginServletActionRetVal(servletResponse)
@@ -373,15 +374,27 @@ class StructuredDataStoreAction : IPluginServletAction {
     return PluginServletActionRetVal(servletResponse)
   }
 
-  /** Normalizes and stores the allowed sync users list. */
+  /** Normalizes and stores the deployment plugin-property sync-user list. */
   private fun setSyncUsers(csv: String?) {
-    syncUsers =
+    propertySyncUsers =
         csv?.split(",")?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() } ?: emptyList()
+  }
+
+  /**
+   * The effective allowed sync users: the system-wide config-page row
+   * ([CodbiSettingsStore.APIDOC_SYNC_USERS_KEY]) when present, otherwise the deployment property.
+   */
+  private fun effectiveSyncUsers(): List<String> {
+    val csv =
+        CodbiSettingsStore.get(
+            CodbiSettingsStore.SYSTEM_MANDANT_ID, CodbiSettingsStore.APIDOC_SYNC_USERS_KEY)
+            ?: return propertySyncUsers
+    return csv.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
   }
 
   /** Checks whether the current user is allowed to sync. */
   private fun isSyncAllowed(userName: String?): Boolean {
-    return userName != null && syncUsers.contains(userName)
+    return userName != null && effectiveSyncUsers().contains(userName)
   }
 
   /**

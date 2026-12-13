@@ -2,6 +2,7 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb
 
 import java.util.Properties
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -114,5 +115,43 @@ class AuxModelRoutingTest {
     assertEquals("specialist:mini", map[AICodBiAssistant.AuxRole.CLARIFY])
     assertEquals("specialist:mini", map[AICodBiAssistant.AuxRole.REPAIR])
     assertEquals("specialist:mini", map[AICodBiAssistant.AuxRole.TRANSLATE])
+  }
+
+  @Test
+  fun `auxModelForRole resolves the plugin-property default per role`() {
+    val props =
+        Properties().apply {
+          setProperty("AI_Assistant_AuxModel_classify", "specialist:tiny")
+          setProperty("AI_Assistant_AuxModel_translate", "thinking")
+        }
+    AiSystemConfigProvider.apply(props)
+    try {
+      assertEquals(
+          "specialist:tiny", AiSystemConfigProvider.auxModelForRole(0L, "classify"))
+      assertEquals("thinking", AiSystemConfigProvider.auxModelForRole(0L, "translate"))
+      assertNull(AiSystemConfigProvider.auxModelForRole(0L, "repair"))
+      assertNull(AiSystemConfigProvider.auxModelForRole(0L, "unknown"))
+    } finally {
+      AiSystemConfigProvider.reset()
+    }
+  }
+
+  @Test
+  fun `plugin specialists expose their per-specialist reasoning property`() {
+    val props =
+        Properties().apply {
+          setProperty("AI_LLAMA_STD_EXT_SPECIALIST_Cerebras", "https://example.invalid/v1")
+          setProperty("AI_Assistant_ReasoningEffort_Cerebras", "high")
+        }
+    AiSystemConfigProvider.apply(props)
+    try {
+      val specialist =
+          AiSystemConfigProvider.configuredSpecialists.firstOrNull { it.name == "Cerebras" }
+      assertEquals("high", specialist?.reasoningEffort)
+      assertEquals(
+          "high", AiSystemConfigProvider.specialistReasoningEffortFor(0L, "cerebras"))
+    } finally {
+      AiSystemConfigProvider.reset()
+    }
   }
 }

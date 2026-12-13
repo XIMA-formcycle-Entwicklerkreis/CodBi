@@ -34,6 +34,12 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_WIDGET_DARK_CSS_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_BRANCH
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_BRANCH_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_REPO_URL
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_REPO_URL_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_TOKEN
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_TOKEN_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_LABELS
@@ -221,6 +227,24 @@ internal class CodbiFormProperties(private val properties: XFormProperties) {
   /** The standard configurations to use. */
   val standards
     get(): String = stringProperty(DESIGNER_PROPERTY_STANDARDS, DESIGNER_PROPERTY_STANDARDS_DEFAULT)
+
+  /**
+   * The Forgejo/Gitea (or GitHub/GitLab-compatible) repository URL the form's designer JS/CSS and
+   * file-management files are pulled from. Empty = repository sync not configured for this form.
+   */
+  val gitRepoUrl
+    get(): String = stringProperty(DESIGNER_PROPERTY_GIT_REPO_URL, DESIGNER_PROPERTY_GIT_REPO_URL_DEFAULT)
+
+  /** The repository branch the backend pulls from (defaults to `main`). */
+  val gitBranch
+    get(): String = stringProperty(DESIGNER_PROPERTY_GIT_BRANCH, DESIGNER_PROPERTY_GIT_BRANCH_DEFAULT)
+
+  /**
+   * API access token for private repositories. Persisted in the form definition exactly like
+   * [guardSecret]; an empty value means "unauthenticated access" (public repositories only).
+   */
+  val gitToken
+    get(): String = stringProperty(DESIGNER_PROPERTY_GIT_TOKEN, DESIGNER_PROPERTY_GIT_TOKEN_DEFAULT)
 
   /**
    * Gets a boolean value at the given key from the form properties, falling back to the default if

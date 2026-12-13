@@ -34,6 +34,14 @@ class CodbiAiFormAssistantSettings(
     @Column(name = "reasoning_effort") var reasoningEffort: String? = null,
     /** Auxiliary-inference model id (`AI_Assistant_AuxModel`). */
     @Column(name = "aux_model") var auxModel: String? = null,
+    /** Per-role auxiliary model for intent classification (`AI_Assistant_AuxModel_classify`). */
+    @Column(name = "aux_model_classify") var auxModelClassify: String? = null,
+    /** Per-role auxiliary model for the clarification check (`AI_Assistant_AuxModel_clarify`). */
+    @Column(name = "aux_model_clarify") var auxModelClarify: String? = null,
+    /** Per-role auxiliary model for the identity-repair round (`AI_Assistant_AuxModel_repair`). */
+    @Column(name = "aux_model_repair") var auxModelRepair: String? = null,
+    /** Per-role auxiliary model for the translation passes (`AI_Assistant_AuxModel_translate`). */
+    @Column(name = "aux_model_translate") var auxModelTranslate: String? = null,
     /** Cache-friendly prompt assembly (`AI_Assistant_PromptCaching`: false/true/auto). */
     @Column(name = "prompt_caching") var promptCaching: String? = null,
     /** Workflow existing-structure character cap (`AI_Workflow_ExistingStructureCap`, default `4096`). */
@@ -60,6 +68,10 @@ class CodbiAiFormAssistantSettings(
             maxFormReruns = maxFormReruns,
             reasoningEffort = reasoningEffort,
             auxModel = auxModel,
+            auxModelClassify = auxModelClassify,
+            auxModelClarify = auxModelClarify,
+            auxModelRepair = auxModelRepair,
+            auxModelTranslate = auxModelTranslate,
             promptCaching = promptCaching,
             workflowExistingStructureCap = workflowExistingStructureCap,
             workflowExistingStructurePreview = workflowExistingStructurePreview,

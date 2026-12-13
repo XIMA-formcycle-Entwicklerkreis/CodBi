@@ -77,4 +77,18 @@
             <dropColumn tableName="codbi_ai_specialist" columnName="mandant_id"/>
         </rollback>
     </changeSet>
+
+    <changeSet id="codbi-ai-specialists-3" author="codbi">
+        <comment>
+            Add the per-specialist reasoning budget. It stores the page override of the deployment
+            property AI_Assistant_ReasoningEffort_XXX (low / medium / high). NULL means
+            "inherit" - the plugin property, then the global per-mandant/plugin value applies.
+        </comment>
+        <addColumn tableName="codbi_ai_specialist">
+            <column name="reasoning_effort" type="VARCHAR(32)"/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_ai_specialist" columnName="reasoning_effort"/>
+        </rollback>
+    </changeSet>
 </databaseChangeLog>

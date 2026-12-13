@@ -26,6 +26,7 @@ import {
   GuardSectionDividerEditorType,
 } from "./GuardSectionDividerEditor.js";
 import { MultiSelectType } from "./MultiSelect.js";
+import { CodbiGitSyncEditor, CodbiGitSyncType } from "./CodbiGitSyncEditor.js";
 import { i18n } from "./i18n.js";
 /** Defines whether the CodBi is enabled or not (for usage in {@link registerCustomFormProperties }).*/
 const WhenCodBiEnabled: IPropertyDependencyDescriptor<
@@ -66,6 +67,13 @@ export function registerCustomFormProperties(): void {
     registerCustomEditor(GuardSectionDividerEditorType, GuardSectionDividerEditor);
   } catch (x) {
     console.error("[CodBi] Failed to register the Guardian styling editors", x);
+  }
+  // The repository-sync editor: renders the repo-URL input plus the "check status" / "pull" actions
+  // and the up-to-date badge (see CodbiGitSyncEditor.ts).
+  try {
+    registerCustomEditor(CodbiGitSyncType, CodbiGitSyncEditor);
+  } catch (x) {
+    console.error("[CodBi] Failed to register the repository-sync editor", x);
   }
   ensureGuardCssEditorStyle();
   ensureGuardGroupEditorStyle();
@@ -291,6 +299,33 @@ export function registerCustomFormProperties(): void {
     cat: Constants["designer.category.codbi_panel"],
     property: Constants["designer.property.guard_honeypot_max"],
     label: i18n("designer.property.guard_honeypot_max"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // --- Repository sync (pull JS/CSS/XML/HTML from a Forgejo/Gitea repository) --------------------
+  registerCustomFormProperty({
+    editor: CodbiGitSyncType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.git_repo_url"],
+    label: i18n("designer.property.git_repo_url"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.git_branch"],
+    label: i18n("designer.property.git_branch"),
+    title: i18n("designer.property.git_branch.tooltip"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.git_token"],
+    label: i18n("designer.property.git_token"),
+    title: i18n("designer.property.git_token.tooltip"),
     availableIf: WhenCodBiEnabled,
     showCompanion: false,
   });

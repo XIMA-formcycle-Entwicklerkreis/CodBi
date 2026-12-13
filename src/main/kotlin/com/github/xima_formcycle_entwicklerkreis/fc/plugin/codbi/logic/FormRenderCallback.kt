@@ -1,5 +1,6 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic
 
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.LdapSettings
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianClientSupport
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianScopeResolver
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin.CodbiFormResourcesPlugin
@@ -161,6 +162,17 @@ internal object FormRenderCallback : IFormRenderPluginCallback {
     // use the Mirror without the CodBi code library being enabled). Guarded individually so a failure
     // here can never abort the form render callback.
     renderProcessor?.let { runCatching { it.insertHideMirrorCopiesScript() } }
+    // Tenant-specific LDAP overrides: when this mandant configured its own LDAP URLs on
+    // CodBi → Verzeichnisse → LDAP, override the (system/plugin) values served by LDAPSettings.js.
+    runCatching {
+      val clientId = runCatching { params?.formRenderConfig?.clientId }.getOrNull()
+      if (clientId != null && clientId > 0L && renderProcessor != null &&
+          LdapSettings.hasTenantOverride(clientId)) {
+        renderProcessor.insertLdapOverrideScript(
+            url = LdapSettings.effectiveUrl(clientId),
+            urlBackend = LdapSettings.effectiveUrlBackend(clientId))
+      }
+    }.onFailure { log.warn("[LDAP] per-mandant LDAP override injection failed: {}", it.message) }
     // Teach FORMCYCLE's client-side condition engine the mirrored elements: their ids are
     // namespaced and they are not part of the target form's item loop, so FORMCYCLE never registers
     // their hidden-if/readonly-if/required-if conditions on its own. Also needed regardless of the

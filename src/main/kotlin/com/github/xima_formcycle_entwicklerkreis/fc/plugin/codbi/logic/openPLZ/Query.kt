@@ -1,5 +1,6 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.openPLZ
 
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.CodbiSettingsStore
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin.CodbiFormResourcesPlugin
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeData
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeValidationResult
@@ -48,6 +49,17 @@ import org.slf4j.LoggerFactory
  *   **name**, **locality**, **searchTerm**).
  */
 class CodBiOpenPLZQueryAction : IPluginServletAction {
+
+  companion object {
+    /** Deployment plugin property `OpenPLZ_URL`, used as the inherited fallback. */
+    @Volatile @JvmStatic var pluginUrl: String = "https://openplzapi.org"
+
+    /** Deployment plugin property `OpenPLZ_Country`, used as the inherited fallback. */
+    @Volatile @JvmStatic var pluginCountry: String = "de"
+
+    /** Deployment plugin property `OpenPLZ_UpdateCycle`, used as the inherited fallback. */
+    @Volatile @JvmStatic var pluginUpdateCycle: Int = 18
+  }
   /**
    * Stores the amount of hours that have to pass since a request to the OpenPLZ-API was made in
    * order to perform a re-request on request.
@@ -117,15 +129,7 @@ class CodBiOpenPLZQueryAction : IPluginServletAction {
   override fun validateConfigurationData(
       configData: IPluginValidationData
   ): IPluginInitializeValidationResult? {
-    if (configData.properties.getProperty("OpenPLZ_UpdateCycle") != null)
-        hrsTillUpdate = configData.properties.getProperty("OpenPLZ_UpdateCycle").toInt()
-    if (configData.properties.getProperty("OpenPLZ_URL") != null)
-        url = configData.properties.getProperty("OpenPLZ_URL")
-    else url = "https://openplzapi.org"
-    if (configData.properties.getProperty("OpenPLZ_Country") != null)
-        country = configData.properties.getProperty("OpenPLZ_Country")
-    else country = "de"
-
+    applyDeploymentProperties(configData.properties)
     return null
   }
 
@@ -139,14 +143,40 @@ class CodBiOpenPLZQueryAction : IPluginServletAction {
    * provided credentials) & optionally [url].
    */
   override fun initialize(configData: IPluginInitializeData) {
-    if (configData.properties.getProperty("OpenPLZ_UpdateCycle") != null)
-        hrsTillUpdate = configData.properties.getProperty("OpenPLZ_UpdateCycle").toInt()
-    if (configData.properties.getProperty("OpenPLZ_URL") != null)
-        url = configData.properties.getProperty("OpenPLZ_URL")
-    else url = "https://openplzapi.org"
-    if (configData.properties.getProperty("OpenPLZ_Country") != null)
-        country = configData.properties.getProperty("OpenPLZ_Country")
-    else country = "de"
+    applyDeploymentProperties(configData.properties)
+  }
+
+  /** Reads the deployment plugin properties into the inherited fallback snapshot. */
+  private fun applyDeploymentProperties(properties: java.util.Properties) {
+    pluginUpdateCycle =
+        properties.getProperty("OpenPLZ_UpdateCycle")?.toIntOrNull() ?: 18
+    pluginUrl =
+        properties.getProperty("OpenPLZ_URL")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "https://openplzapi.org"
+    pluginCountry =
+        properties.getProperty("OpenPLZ_Country")?.trim()?.takeIf { it.isNotEmpty() } ?: "de"
+    hrsTillUpdate = pluginUpdateCycle
+    url = pluginUrl
+    country = pluginCountry
+  }
+
+  /**
+   * Applies the system-wide config-page overrides (CodBi > Directories > OpenPLZ) for the current
+   * request. A missing row inherits the deployment plugin property. A changed URL clears the buffer
+   * so stale responses from the previous endpoint are not served.
+   */
+  private fun applyConfiguredSettings() {
+    val newUrl =
+        CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, "OpenPLZ_URL") ?: pluginUrl
+    if (newUrl != url) buffer.clear()
+    url = newUrl
+    country =
+        CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, "OpenPLZ_Country")
+            ?: pluginCountry
+    hrsTillUpdate =
+        CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, "OpenPLZ_UpdateCycle")
+            ?.toIntOrNull()
+            ?: pluginUpdateCycle
   }
 
   /**
@@ -154,6 +184,7 @@ class CodBiOpenPLZQueryAction : IPluginServletAction {
    * of data and re-requesting after a certain amounts of hours.
    */
   public override fun execute(p0: IPluginServletActionParams): IPluginServletActionRetVal {
+    applyConfiguredSettings()
     synchronized(cacheLock) {
       if (buffer.size > 100) {
         val firstKey = buffer.keys.firstOrNull()

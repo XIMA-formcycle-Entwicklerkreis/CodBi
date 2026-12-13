@@ -139,7 +139,14 @@ abstract class AI : CodBi(), IPluginServletAction {
      * NEVER be asked for; when this is false the `URL` parameter is a value only the user can give.
      */
     @JvmStatic
-    fun isLdapUrlConfigured(): Boolean = !ldapUrl.isNullOrBlank() || !ldapUrlBackend.isNullOrBlank()
+    fun isLdapUrlConfigured(): Boolean {
+      if (!ldapUrl.isNullOrBlank() || !ldapUrlBackend.isNullOrBlank()) return true
+      // The CodBi > LDAP config page stores the URLs per mandant (and system-wide); a stored row
+      // counts as configured just like the deployment plugin property. Resolve against the current
+      // request mandant so a tenant override is honoured while the AI decides whether the LDAP URL
+      // parameter may be omitted.
+      return LdapSettings.isConfiguredFor(AiSystemConfigProvider.currentMandantId())
+    }
 
     /**
      * Whether the local Whisper speech-to-text module is **enabled** on this installation at the

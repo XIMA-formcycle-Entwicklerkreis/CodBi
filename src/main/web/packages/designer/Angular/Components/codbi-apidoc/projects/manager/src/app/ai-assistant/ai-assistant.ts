@@ -596,6 +596,8 @@ interface ClarificationTurn {
 interface ChatRunOptions {
   chatMode: boolean;
   chatHistory: Array<{ user: string; assistant: string }>;
+  /** System-generated post-run résumé: the backend must ALWAYS answer it, never "execute" it. */
+  resumeRequest?: boolean;
 }
 
 /** One changed attribute of a form element / workflow element. */
@@ -965,6 +967,10 @@ export class AiAssistant implements OnInit, OnDestroy {
   /** When true (default), the AI generates a résumé explaining what it just did after every
    *  inference and presents it in the chat popup, where the user can place follow-up prompts. */
   resumeEnabled = true;
+  /** Before/after item diff captured right before the AI form is applied. It is handed to the AI as
+   *  CONTEXT for the post-run résumé request so the model can write a natural-language summary even
+   *  when the form was previously empty (where there are no "changes", only creations). */
+  private pendingResumeContext: string | null = null;
   /** Whether the element-picker dialog is open. */
   elementSettingsVisible = false;
   /** True while the element catalog (widgets/nodes/triggers + availability) is being loaded. */
@@ -8496,6 +8502,16 @@ export class AiAssistant implements OnInit, OnDestroy {
     // The user bubble pairs with the assistant's résumé reply (the backend history pairing relies on
     // user → assistant turns). The user didn't type anything — this is a system-generated reminder.
     const request = this.resumeRequestText();
+    // Give the AI the concrete before/after diff as context so it can write a natural-language
+    // summary. Without it the AI only sees the CURRENT form and cannot tell what was just created
+    // vs. changed — a freshly populated (previously empty) form has no "changes", which is exactly
+    // why the résumé stayed empty. The diff context is data for the AI, not the résumé itself.
+    const context = this.pendingResumeContext;
+    this.pendingResumeContext = null;
+    const requestForAi =
+      context != null && context.trim().length > 0
+        ? `${request}\n\nWHAT JUST CHANGED (facts for your summary — rephrase into prose, do NOT copy them):\n${context}`
+        : request;
     this.chatMessages.push({ role: "user", text: request });
     this.chatVisible = true;
     this.chatLoading = true;
@@ -8503,21 +8519,118 @@ export class AiAssistant implements OnInit, OnDestroy {
     this.scrollChatToBottom();
     this.cdr.markForCheck();
     const history = this.chatHistoryPayload();
-    this.runPhase2(request, modelId, "both", [], { chatMode: true, chatHistory: history });
+    this.runPhase2(requestForAi, modelId, "both", [], {
+      chatMode: true,
+      chatHistory: history,
+      resumeRequest: true,
+    });
   }
 
-  /** Localized user-facing request that asks the AI to résumé what it just did. */
+  /** Localized user-facing request that asks the AI to résumé what it just did.
+   *  It must cover BOTH changes to existing elements AND elements created from scratch: a freshly
+   *  populated (previously empty) form has no "changes", so a request that only asks for changes
+   *  leaves the résumé empty. */
   private resumeRequestText(): string {
     switch (this.uiLang) {
       case "de":
-        return "Fasse bitte kurz zusammen, was du gerade am Formular geändert hast.";
+        return "Beschreibe in natürlicher Sprache und in vollständigen Sätzen (KEINE Aufzählung, KEINE Liste, KEINE Tabelle — wiederhole die unten genannten Fakten NICHT wörtlich), was du gerade am Formular gemacht hast. Fasse die neu erstellten Elemente und die Änderungen verständlich in ein paar Fließtext-Sätzen zusammen (auch wenn das Formular zuvor leer war).";
       case "it":
-        return "Riassumi brevemente ciò che hai appena modificato nel modulo.";
+        return "Descrivi in linguaggio naturale e frasi complete (NESSUN elenco puntato, NESSUNA lista, NESSUNA tabella — non ripetere alla lettera i fatti qui sotto) cosa hai appena fatto nel modulo: riassumi gli elementi creati e le modifiche in poche frasi di testo scorrevole (anche se il modulo era vuoto).";
       case "nl":
-        return "Vat kort samen wat je zojuist in het formulier hebt gewijzigd.";
+        return "Beschrijf in natuurlijke taal en volledige zinnen (GEEN opsomming, GEEN lijst, GEEN tabel — herhaal de onderstaande feiten NIET letterlijk) wat je zojuist in het formulier hebt gedaan: vat de nieuw aangemaakte elementen en wijzigingen samen in een paar lopende zinnen (ook als het formulier eerst leeg was).";
       default:
-        return "Please briefly summarise what you just changed in the form.";
+        return "Describe in natural language and complete sentences (NO bullet list, NO list, NO table — do NOT repeat the facts below verbatim) what you just did in the form: summarise the newly created elements and the changes in a few flowing sentences (also when the form was empty before).";
     }
+  }
+
+  /** Builds a concise before/after item diff used as CONTEXT for the AI's post-run résumé request.
+   *  It lists the created/changed/removed elements so the model can phrase a natural-language summary
+   *  (the model itself writes the résumé — this string is only the facts it summarises). */
+  private buildResumeContext(
+    oldItems: Array<Record<string, unknown>>,
+    newItems: Array<Record<string, unknown>>,
+  ): string {
+    const propsOf = (item: Record<string, unknown>): Record<string, unknown> =>
+      (item["properties"] as Record<string, unknown> | undefined) ?? {};
+    const labelOf = (item: Record<string, unknown>): string => {
+      const p = propsOf(item);
+      return String(p["label"] ?? p["name"] ?? "");
+    };
+    // Recursively flatten containers (XPage/XFieldSet/XContainer) so nested widgets are counted too.
+    const flatten = (items: Array<Record<string, unknown>>, out: Array<Record<string, unknown>>): void => {
+      for (const item of items) {
+        out.push(item);
+        const nested = propsOf(item)["elements"];
+        if (Array.isArray(nested)) {
+          flatten(nested as Array<Record<string, unknown>>, out);
+        }
+      }
+    };
+    const oldFlat: Array<Record<string, unknown>> = [];
+    const newFlat: Array<Record<string, unknown>> = [];
+    flatten(oldItems, oldFlat);
+    flatten(newItems, newFlat);
+    const keyOf = (item: Record<string, unknown>): string => {
+      const cls = String(item["className"] ?? "");
+      const name = String(propsOf(item)["name"] ?? "");
+      // A name may repeat across sibling containers; disambiguate via className so
+      // cross-container moves/renames don't alias into false "changed" entries.
+      return name ? `${cls}:${name}` : cls;
+    };
+    const oldByKey = new Map<string, Record<string, unknown>>();
+    for (const item of oldFlat) {
+      oldByKey.set(keyOf(item), item);
+    }
+    const created: string[] = [];
+    const changed: string[] = [];
+    const seen = new Set<string>();
+    for (const item of newFlat) {
+      const key = keyOf(item);
+      seen.add(key);
+      const cls = String(item["className"] ?? "");
+      const label = labelOf(item);
+      const old = oldByKey.get(key);
+      if (!old) {
+        created.push(label ? `${cls} „${label}“` : cls);
+      } else if (JSON.stringify(old) !== JSON.stringify(item)) {
+        changed.push(label ? `${cls} „${label}“` : cls);
+      }
+    }
+    const removed: string[] = [];
+    for (const [key, item] of oldByKey) {
+      if (!seen.has(key)) {
+        const cls = String(item["className"] ?? "");
+        const label = labelOf(item);
+        removed.push(label ? `${cls} „${label}“` : cls);
+      }
+    }
+    const de = this.uiLang === "de";
+    const lines: string[] = [];
+    if (created.length) {
+      lines.push(
+        de
+          ? `**Neu erstellt (${created.length}):** ${created.join(", ")}`
+          : `**Created (${created.length}):** ${created.join(", ")}`,
+      );
+    }
+    if (changed.length) {
+      lines.push(
+        de
+          ? `**Geändert (${changed.length}):** ${changed.join(", ")}`
+          : `**Changed (${changed.length}):** ${changed.join(", ")}`,
+      );
+    }
+    if (removed.length) {
+      lines.push(
+        de
+          ? `**Entfernt (${removed.length}):** ${removed.join(", ")}`
+          : `**Removed (${removed.length}):** ${removed.join(", ")}`,
+      );
+    }
+    if (!lines.length) {
+      return de ? "Das Formular wurde ohne Änderungen übernommen." : "The form was applied without changes.";
+    }
+    return lines.join("\n");
   }
 
   /** Persists the chat conversation so the chat popup re-opens after a workflow-triggered reload.
@@ -10964,6 +11077,11 @@ export class AiAssistant implements OnInit, OnDestroy {
       data["chatMode"] = "true";
       data["chatHistory"] = JSON.stringify(chatOptions.chatHistory ?? []);
     }
+    // The system-generated post-run résumé must ALWAYS be answered (never treated as a change
+    // instruction); the backend forces the answer-only path for this flag.
+    if (chatOptions?.resumeRequest) {
+      data["resumeRequest"] = "true";
+    }
     // Send the accumulated clarifying questions/answers so the AI keeps the full conversation.
     if (this.clarificationHistory.length > 0) {
       data["clarificationHistory"] = JSON.stringify(this.clarificationHistory);
@@ -11267,6 +11385,22 @@ export class AiAssistant implements OnInit, OnDestroy {
             // codbi-prop-standards as part of the form from the start, avoiding any
             // post-load patching race where formI18n gets overwritten before publish().
             const formJsonToLoad = p2["formJson"] as Record<string, unknown>;
+            // Résumé context: diff the CURRENT (pre-apply) form against the AI result now, BEFORE
+            // loadPersistJson replaces it. The diff is handed to the AI as the factual basis for its
+            // post-run natural-language summary (the assistant bubble is emitted after publish).
+            try {
+              const rawPersist = designer.getPersist?.() as unknown;
+              const wrapper = rawPersist as Record<string, unknown> | undefined;
+              const parsedOld =
+                wrapper != null && typeof wrapper["persist"] === "string"
+                  ? (JSON.parse(wrapper["persist"] as string) as Record<string, unknown>)
+                  : wrapper;
+              const oldItems = (parsedOld?.["items"] as Array<Record<string, unknown>> | undefined) ?? [];
+              const newItems = (formJsonToLoad["items"] as Array<Record<string, unknown>> | undefined) ?? [];
+              this.pendingResumeContext = this.buildResumeContext(oldItems, newItems);
+            } catch {
+              this.pendingResumeContext = null;
+            }
             if (typeof p2["standards"] === "string") {
               const lang: string = d["getFormEditLanguage"] ? (d["getFormEditLanguage"] as () => string)() : "default";
               const existingI18n =

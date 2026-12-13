@@ -30,6 +30,9 @@ object AiSystemConfigProvider {
   /** Plugin property prefix shared with [Standard] (`AI_LLAMA_STD_*`). */
   private const val PROP_PREFIX: String = "AI_LLAMA_STD"
 
+  /** Prefix of the per-specialist reasoning-budget property (`AI_Assistant_ReasoningEffort_<name>`). */
+  private const val REASONING_EFFORT_PREFIX: String = "AI_Assistant_ReasoningEffort_"
+
   /**
    * A specialist configured through the deployment plugin properties, as surfaced to the
    * *CodBi → AI → Specialists* page. Plugin-property specialists are shown read-only there (their
@@ -55,6 +58,8 @@ object AiSystemConfigProvider {
       val maxTokens: Int? = null,
       val apiKey: String? = null,
       val extraParams: String? = null,
+      /** Plugin-property reasoning budget for this specialist, or `null` when unset. */
+      val reasoningEffort: String? = null,
       val currency: String? = null,
       val pricePerMInput: Double? = null,
       val pricePerMOutput: Double? = null,
@@ -102,6 +107,10 @@ object AiSystemConfigProvider {
       val maxFormReruns: Int = 2,
       val reasoningEffort: String? = null,
       val auxModel: String? = null,
+      val auxModelClassify: String? = null,
+      val auxModelClarify: String? = null,
+      val auxModelRepair: String? = null,
+      val auxModelTranslate: String? = null,
       val promptCaching: String = "false",
       val workflowExistingStructureCap: Int = 4096,
       val workflowExistingStructurePreview: Int = 128,
@@ -294,6 +303,54 @@ object AiSystemConfigProvider {
           { AiFormAssistantSettingsStore.find(AiFormAssistantSettingsStore.SYSTEM_ROW_ID) },
           { it.auxModel },
           defaults.auxModel)
+
+  /**
+   * Effective per-role auxiliary-model id for [mandantId]. [role] is one of `classify`, `clarify`,
+   * `repair`, `translate`; any other value yields `null`.
+   */
+  fun auxModelForRole(mandantId: Long, role: String): String? =
+      when (role.trim().lowercase()) {
+        "classify" ->
+            effective(
+                mandantId,
+                { AiFormAssistantSettingsStore.find(mandantId) },
+                { AiFormAssistantSettingsStore.find(AiFormAssistantSettingsStore.SYSTEM_ROW_ID) },
+                { it.auxModelClassify },
+                defaults.auxModelClassify)
+        "clarify" ->
+            effective(
+                mandantId,
+                { AiFormAssistantSettingsStore.find(mandantId) },
+                { AiFormAssistantSettingsStore.find(AiFormAssistantSettingsStore.SYSTEM_ROW_ID) },
+                { it.auxModelClarify },
+                defaults.auxModelClarify)
+        "repair" ->
+            effective(
+                mandantId,
+                { AiFormAssistantSettingsStore.find(mandantId) },
+                { AiFormAssistantSettingsStore.find(AiFormAssistantSettingsStore.SYSTEM_ROW_ID) },
+                { it.auxModelRepair },
+                defaults.auxModelRepair)
+        "translate" ->
+            effective(
+                mandantId,
+                { AiFormAssistantSettingsStore.find(mandantId) },
+                { AiFormAssistantSettingsStore.find(AiFormAssistantSettingsStore.SYSTEM_ROW_ID) },
+                { it.auxModelTranslate },
+                defaults.auxModelTranslate)
+        else -> null
+      }
+
+  /**
+   * Effective reasoning budget for one specialist: the config-page row (mandant > system) wins,
+   * then the plugin property `AI_Assistant_ReasoningEffort_<name>`. `null` means inherit the global
+   * value (see [reasoningEffortFor]).
+   */
+  fun specialistReasoningEffortFor(mandantId: Long, specialistName: String): String? =
+      AiSpecialistsStore.reasoningEffortFor(mandantId, specialistName)
+          ?: configuredSpecialists.firstOrNull {
+            it.name.equals(specialistName, ignoreCase = true)
+          }?.reasoningEffort
 
   /** Effective cache-friendly prompt-assembly mode for [mandantId]. */
   fun promptCachingFor(mandantId: Long): String =
@@ -571,6 +628,10 @@ object AiSystemConfigProvider {
         maxFormReruns = int("AI_FormAssistant_MaxFormReruns", 2),
         reasoningEffort = str("AI_Assistant_ReasoningEffort"),
         auxModel = str("AI_Assistant_AuxModel"),
+        auxModelClassify = str("AI_Assistant_AuxModel_classify"),
+        auxModelClarify = str("AI_Assistant_AuxModel_clarify"),
+        auxModelRepair = str("AI_Assistant_AuxModel_repair"),
+        auxModelTranslate = str("AI_Assistant_AuxModel_translate"),
         promptCaching = str("AI_Assistant_PromptCaching")?.lowercase() ?: "false",
         workflowExistingStructureCap = int("AI_Workflow_ExistingStructureCap", 4096),
         workflowExistingStructurePreview = int("AI_Workflow_ExistingStructurePreview", 128),
@@ -600,6 +661,14 @@ object AiSystemConfigProvider {
    */
   private fun parsePropertySpecialists(properties: Properties): List<PropertySpecialist> {
     val result = mutableListOf<PropertySpecialist>()
+
+    /** The optional per-specialist reasoning budget (only low/medium/high are valid). */
+    fun reasoningFor(name: String): String? =
+        properties
+            .getProperty("$REASONING_EFFORT_PREFIX$name")
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it in setOf("low", "medium", "high") }
 
     // region Local GGUF specialists
     val localPrefix = "${PROP_PREFIX}_SPECIALIST_"
@@ -631,6 +700,7 @@ object AiSystemConfigProvider {
                       .getProperty("$localMmprojPrefix$name")
                       ?.trim()
                       ?.takeIf { it.isNotEmpty() },
+              reasoningEffort = reasoningFor(name),
               currency =
                   properties
                       .getProperty("$localCurrencyPrefix$name")
@@ -708,6 +778,7 @@ object AiSystemConfigProvider {
                       .getProperty("$extExtraParamsPrefix$name")
                       ?.trim()
                       ?.takeIf { it.isNotEmpty() },
+              reasoningEffort = reasoningFor(name),
               currency =
                   properties
                       .getProperty("$extCurrencyPrefix$name")

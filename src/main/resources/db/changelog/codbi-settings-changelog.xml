@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.8.xsd">
+
+    <!--
+      NOTE: Formcycle's Liquibase validates this file against a strict schema that only allows the
+      standard changeSet children (comment, createTable, addColumn, rollback, ...). Do NOT add
+      preConditions or validCheckSum elements here — they abort the whole plugin migration.
+
+      Generic per-mandant key/value store for CodBi settings that are lists rather than a single
+      fixed column. The setting_key is the original plugin property name, which keeps precedence
+      readable and lets the runtime fall back to the deployment property when no row exists:
+      - APIDoc_UsersAllowedToSYNC                          (mandant_id = 0, system-wide)
+      - AI_FormAssistant_ForbiddenElements_NonSyncUsers    (per mandant)
+      - AI_FormAssistant_ForbiddenElements_<username>      (per mandant, one row per user)
+    -->
+    <changeSet id="codbi-settings-1" author="codbi">
+        <comment>
+            Create the generic CodBi setting table. A row present with an empty value explicitly
+            overrides the plugin property with "empty"; a missing row means "inherit".
+        </comment>
+        <createTable tableName="codbi_setting">
+            <column name="mandant_id" type="BIGINT" defaultValueNumeric="0">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="setting_key" type="VARCHAR(191)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="setting_value" type="CLOB"/>
+            <column name="updated_at" type="TIMESTAMP" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <rollback>
+            <dropTable tableName="codbi_setting"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

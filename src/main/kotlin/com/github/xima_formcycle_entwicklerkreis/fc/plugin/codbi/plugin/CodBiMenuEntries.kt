@@ -1,9 +1,15 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.ApiDocSyncUsersServletAction
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiMatomoConfigServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.LdapConfigServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.OpenPlzConfigServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.BayVisConfigServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.HolidaysConfigServletAction
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSpecialistsServletAction
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigServletAction
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.gitsync.CodbiGitDashboardServletAction
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianConfigServletAction
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianHoneypotServletAction
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeData
@@ -97,7 +103,71 @@ class CodBiMenuEntries : IPluginMenuEntries, IPluginPortal {
           iconOnly = false,
           targetType = EPluginMenuTargetType.PARENT,
           targetUrl = "",
-          children = listOf(guardianFolder(), aiFolder(), trackingFolder()))
+          children =
+              listOf(
+                  systemLeaf(),
+                  directoriesFolder(),
+                  guardianFolder(),
+                  aiFolder(),
+                  trackingFolder(),
+                  codeFolder()))
+
+  /**
+   * The "System" leaf, a direct child of the "CodBi" root. It edits deployment-wide settings such as
+   * the API-documentation sync-user list. Being a direct child is what registers its portal endpoint.
+   */
+  private fun systemLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.system",
+          icon = "fa-users-cog",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = ApiDocSyncUsersServletAction.PAGE_TARGET_URL)
+
+  /**
+   * The "Directories" folder holding the LDAP, OpenPLZ, BayVIS and Feiertage config leaves. It
+   * carries the same PORTAL target as its leaves so FORMCYCLE registers the endpoint (the leaves
+   * only add URL fragments for tab selection, which are never sent to the server).
+   */
+  private fun directoriesFolder(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.directories",
+          icon = "fa-sitemap",
+          iconOnly = false,
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = LdapConfigServletAction.PAGE_TARGET_URL,
+          children = listOf(ldapLeaf(), openPlzLeaf(), bayvisLeaf(), holidaysLeaf()))
+
+  /** The "LDAP" leaf, editing the installation-wide LDAP query URLs. */
+  private fun ldapLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.ldap",
+          icon = "fa-address-book",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = LdapConfigServletAction.PAGE_TARGET_URL + "#ldap")
+
+  /** The "OpenPLZ" leaf, editing the installation-wide OpenPLZ settings. */
+  private fun openPlzLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.openplz",
+          icon = "fa-map-location-dot",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = OpenPlzConfigServletAction.PAGE_TARGET_URL + "#openplz")
+
+  /** The "BayVIS" leaf, editing the installation-wide BayVIS credentials, cache and endpoints. */
+  private fun bayvisLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.bayvis",
+          icon = "fa-landmark",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = BayVisConfigServletAction.PAGE_TARGET_URL + "#bayvis")
+
+  /** The "Feiertage" leaf, editing the holiday-API endpoint (system-wide or per mandant). */
+  private fun holidaysLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.holidays",
+          icon = "fa-calendar-days",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = HolidaysConfigServletAction.PAGE_TARGET_URL + "#holidays")
 
   /**
    * The "Guardian" folder item holding the "Friendly Captcha" config leaf.
@@ -198,6 +268,28 @@ class CodBiMenuEntries : IPluginMenuEntries, IPluginPortal {
           targetType = EPluginMenuTargetType.PORTAL,
           targetUrl = AiMatomoConfigServletAction.PAGE_TARGET_URL,
           children = listOf(trackingMatomoLeaf()))
+
+  /**
+   * The "Code" config category folder, a sibling of "System"/"Directories"/"Guardian"/"AI"/"Tracking".
+   * Holds the "Git" dashboard leaf. Like the other folders it carries the same PORTAL target as its
+   * leaf so FORMCYCLE registers the web endpoint for the third-level leaf URL.
+   */
+  private fun codeFolder(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.code",
+          icon = "fa-code",
+          iconOnly = false,
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = CodbiGitDashboardServletAction.PAGE_TARGET_URL,
+          children = listOf(gitLeaf()))
+
+  /** The "Git" leaf opening the repository-sync dashboard (`Codbi → Code → Git`). */
+  private fun gitLeaf(): IPluginMenuEntry =
+      MenuEntry(
+          textKey = "codbi.menu.git",
+          icon = "fa-code-branch",
+          targetType = EPluginMenuTargetType.PORTAL,
+          targetUrl = CodbiGitDashboardServletAction.PAGE_TARGET_URL)
 
   /** The "Frontend" leaf. */
   private fun aiFrontendLeaf(): IPluginMenuEntry =

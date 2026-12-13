@@ -1,6 +1,7 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin
 
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.CodbiSettingsStore
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiEntities
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.Resource
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigProvider
@@ -43,6 +44,37 @@ import java.util.zip.ZipEntry
 class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
   internal companion object {
     @Volatile var formResources: Map<String, IPluginFormResourceDescriptor> = emptyMap()
+
+    /** Deployment plugin property `LDAP_URL` (frontend-domain LDAP query), used as fallback. */
+    @Volatile var propertyLdapUrl: String = ""
+
+    /** Deployment plugin property `LDAP_URL_BACKEND` (backend-domain LDAP query), used as fallback. */
+    @Volatile var propertyLdapUrlBackend: String = ""
+
+    /**
+     * Deployment plugin property `CodBi_EP_FeiertageDEAction` (holiday-API endpoint), used as the
+     * fallback below the system/tenant rows of **CodBi → Verzeichnisse → Feiertage**.
+     */
+    @Volatile var propertyHolidaysUrl: String = ""
+
+    /**
+     * Deployment plugin properties prefixed with [GLOBAL_VARIABLE_PREFIX], keyed by the part after
+     * the prefix. Exposed to the frontend as `window.codbiSettings.gv`. Rows added on
+     * **CodBi → System → Global variables** override these values.
+     */
+    @Volatile var propertyGlobalVariables: Map<String, String> = emptyMap()
+
+    /** Prefix of the global-variable plugin properties / `codbi_setting` rows. */
+    const val GLOBAL_VARIABLE_PREFIX: String = "GV_"
+
+    /** Setting / plugin-property key that globally disables the CodBi loading animation. */
+    const val DISABLE_LOADER_KEY: String = "DISABLE_LOADER"
+
+    /**
+     * Deployment plugin property `DISABLE_LOADER`, used as the fallback below the system-wide row of
+     * **CodBi → System → Ladeanimation**.
+     */
+    @Volatile var propertyDisableLoader: String = ""
     private val LOG: Logger = Logger.getLogger(CodbiFormResourcesPlugin::class.java.name)
     /** Diagnostic logger (slf4j, so it lands in the same CodBi log config as the rest of the plugin). */
     private val diagLog = LoggerFactory.getLogger(CodbiFormResourcesPlugin::class.java)
@@ -130,25 +162,31 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
     val gvProperties =
         buildMap<String, String> {
           initData?.properties?.stringPropertyNames()?.forEach { key ->
-            if (key.startsWith("GV_") && key.length > 3) {
+            if (key.startsWith(GLOBAL_VARIABLE_PREFIX) &&
+                key.length > GLOBAL_VARIABLE_PREFIX.length) {
               val value = initData.properties.getProperty(key)?.trim() ?: ""
-              put(key.substring(3), value)
+              put(key.substring(GLOBAL_VARIABLE_PREFIX.length), value)
             }
           }
         }
+    propertyGlobalVariables = gvProperties
+    propertyLdapUrl = initData?.properties?.getProperty("LDAP_URL")?.trim().orEmpty()
+    propertyLdapUrlBackend =
+        initData?.properties?.getProperty("LDAP_URL_BACKEND")?.trim().orEmpty()
+    propertyHolidaysUrl =
+        initData?.properties?.getProperty("CodBi_EP_FeiertageDEAction")?.trim().orEmpty()
+    propertyDisableLoader =
+        initData?.properties?.getProperty(DISABLE_LOADER_KEY)?.trim().orEmpty()
     val dynamicResources =
         mapOf(
                 "LDAPSettings.js" to
-                    createLDAPJsDescriptor(
-                        initData?.properties?.getProperty("LDAP_URL") ?: "",
-                        initData?.properties?.getProperty("LDAP_URL_BACKEND") ?: ""),
+                    createLDAPJsDescriptor(propertyLdapUrl, propertyLdapUrlBackend),
                 "MatomoSettings.js" to
                     createMatomoJsDescriptor(
                         initData?.properties?.getProperty("Matomo_SiteID") ?: "",
                         initData?.properties?.getProperty("Matomo_URL") ?: ""),
                 "GVSettings.js" to createGVJsDescriptor(gvProperties),
-                "LoaderSettings.js" to
-                    createLoaderJsDescriptor(initData?.properties?.getProperty("DISABLE_LOADER")),
+                "LoaderSettings.js" to createLoaderJsDescriptor(propertyDisableLoader),
                 formResourceDescriptor("codbi.js", RESOURCE_PATH_CODBI_SCRIPT, version),
                 formResourceDescriptor("codbi.css", RESOURCE_PATH_CODBI_CSS, version),
                 formResourceDescriptor(
@@ -273,9 +311,32 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
 
     // 2. Generate the dynamic resource descriptor for the Matomo settings variable
     val matomoSettingsDescriptor = createMatomoJsDescriptor(matomoSiteId, matomoUrl)
+
+    // LDAP settings are read fresh on every form-resources resolution so a change on the new
+    // CodBi > LDAP page applies without a plugin restart. A config-page row (even an empty one)
+    // overrides the deployment plugin property; a missing row inherits it.
+    val ldapUrl =
+        CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, "LDAP_URL") ?: propertyLdapUrl
+    val ldapUrlBackend =
+        CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, "LDAP_URL_BACKEND")
+            ?: propertyLdapUrlBackend
+    // Global variables are resolved fresh on every form-resources request as well, so variables
+    // added on CodBi > System apply without a restart. A stored GV_ row overrides the plugin
+    // property of the same name; a missing row inherits it.
+    val globalVariables = LinkedHashMap(propertyGlobalVariables)
+    for ((key, value) in
+        CodbiSettingsStore.withPrefix(CodbiSettingsStore.SYSTEM_MANDANT_ID, GLOBAL_VARIABLE_PREFIX)) {
+      val name = key.removePrefix(GLOBAL_VARIABLE_PREFIX)
+      if (name.isNotEmpty()) globalVariables[name] = value.orEmpty()
+    }
+
     return formResources +
-        ("MatomoSetting.js" to
-            matomoSettingsDescriptor /*createSiteIdJsDescriptor(params?.javaClass?.getResource("Matomo_SiteID").toString(),params?.javaClass?.getResource("Matomo_URL").toString())*/)
+        mapOf(
+            "LDAPSettings.js" to createLDAPJsDescriptor(ldapUrl, ldapUrlBackend),
+            "GVSettings.js" to createGVJsDescriptor(globalVariables),
+            "LoaderSettings.js" to createLoaderJsDescriptor(effectiveLoaderProperty()),
+            "MatomoSetting.js" to
+                matomoSettingsDescriptor /*createSiteIdJsDescriptor(params?.javaClass?.getResource("Matomo_SiteID").toString(),params?.javaClass?.getResource("Matomo_URL").toString())*/)
   }
 
   /**
@@ -485,6 +546,16 @@ class CodbiFormResourcesPlugin : IPluginFormResources, IFCRemoteSyncPlugin {
         .resource(resource)
         .includeInForm(true)
         .build()
+  }
+
+  /**
+   * Effective `DISABLE_LOADER` value: the system-wide row written by **CodBi → System → Ladeanimation**
+   * wins over the deployment plugin property. Read fresh on every form-resources request so the
+   * switch applies without a restart.
+   */
+  private fun effectiveLoaderProperty(): String? {
+    val stored = CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, DISABLE_LOADER_KEY)
+    return if (!stored.isNullOrBlank()) stored else propertyDisableLoader
   }
 
   /**

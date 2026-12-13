@@ -1,5 +1,8 @@
 package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.holidays
 
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.bayVIS.auskunft.BayVisSettings
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.HolidaysSettings
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.plugin.CodbiFormResourcesPlugin
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeData
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginInitializeValidationResult
 import de.xima.fc.interfaces.plugin.lifecycle.IPluginValidationData
@@ -114,9 +117,9 @@ class FeiertageDEAction : IPluginServletAction {
       configData: IPluginValidationData
   ): IPluginInitializeValidationResult? {
     // #region Update
-    if (configData.properties.getProperty("BayVIS_UpdateCycle") != null) {
-      hrsTillUpdate = configData.properties.getProperty("BayVIS_UpdateCycle").toInt()
-    }
+    BayVisSettings.remember(configData.properties)
+    applyUpdateCycle(0L)
+    applyEndpoint(0L)
     // #endregion Update
     for (key in buffer.keys) {
       retrieveData(key.years, key.states, key.augsburg, key.katholic)
@@ -130,13 +133,37 @@ class FeiertageDEAction : IPluginServletAction {
     return "CodBi_Holidays_FeiertageDE"
   }
 
+  /**
+   * Re-reads the update cycle shared with BayVIS on every request, so a change on
+   * **CodBi → Verzeichnisse → BayVIS** applies without a plugin restart.
+   */
+  private fun applyUpdateCycle(mandantId: Long) {
+    hrsTillUpdate = BayVisSettings.updateCycleHours(mandantId)
+  }
+
+  /**
+   * Re-reads the holiday-API endpoint resolved for [mandantId] (tenant → system → plugin →
+   * default). A changed URL clears the buffer so no response from the previous endpoint is served.
+   */
+  private fun applyEndpoint(mandantId: Long) {
+    val newUrl = HolidaysSettings.effectiveUrl(mandantId)
+    if (newUrl == url) return
+    url = newUrl
+    synchronized(cacheLock) { buffer.clear() }
+  }
+
   /** Sets the optional [url]. */
   override fun initialize(configData: IPluginInitializeData) {
-    val newURL: String? = configData.properties.getProperty("CodBi_EP_FeiertageDEAction")
-
-    if (newURL !== null) {
-      this.url = newURL
+    // Keep the plugin-property snapshot available to the config page. The form-resources plugin
+    // normally records it at start-up too; this is the defensive fallback for init ordering.
+    val configured = configData.properties.getProperty("CodBi_EP_FeiertageDEAction")?.trim()
+    if (!configured.isNullOrEmpty() && CodbiFormResourcesPlugin.propertyHolidaysUrl.isEmpty()) {
+      CodbiFormResourcesPlugin.propertyHolidaysUrl = configured
     }
+
+    BayVisSettings.remember(configData.properties)
+    applyUpdateCycle(0L)
+    applyEndpoint(0L)
   }
 
   /**
@@ -144,6 +171,9 @@ class FeiertageDEAction : IPluginServletAction {
    * have passed.
    */
   public override fun execute(p0: IPluginServletActionParams): IPluginServletActionRetVal {
+    val mandantId = HolidaysSettings.resolveMandantId(p0)
+    applyUpdateCycle(mandantId)
+    applyEndpoint(mandantId)
     val request =
         HolidaysRequest(
             p0.headerMap["years"]!!,

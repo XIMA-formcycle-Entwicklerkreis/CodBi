@@ -14,9 +14,9 @@ import javax.persistence.Table
  * Specialists can come from two sources:
  * - the **deployment plugin properties** (`AI_LLAMA_STD_SPECIALIST_XXX` /
  *   `AI_LLAMA_STD_EXT_SPECIALIST_XXX`), cached by [AiSystemConfigProvider]; those are shown
- *   read-only (their properties belong to the plugin options) and only their **enabled** state can be
- *   toggled here — such a toggle is persisted as a row with [origin] = [ORIGIN_PLUGIN] that carries
- *   nothing but the switch;
+ *   read-only (their properties belong to the plugin options) and only their **enabled** state and
+ *   the **reasoning-effort override** can be changed here — persisted as a row with
+ *   [origin] = [ORIGIN_PLUGIN] that carries no model definition;
  * - the **system config page** itself: rows created/edited on the page. They carry all properties
  *   and are fully editable (origin = [ORIGIN_CONFIG]).
  *
@@ -72,6 +72,12 @@ class CodbiAiSpecialist(
     @Column(name = "extra_params") var extraParams: String? = null,
     // endregion
     // region Common properties
+    /**
+     * Per-specialist reasoning budget (`AI_Assistant_ReasoningEffort_<name>`): `low`, `medium` or
+     * `high`. `null` means inherit (plugin property, then the global per-mandant/plugin value).
+     * Only external, reasoning-capable providers evaluate it.
+     */
+    @Column(name = "reasoning_effort") var reasoningEffort: String? = null,
     /** ISO 4217 currency code of this specialist's prices (optional). */
     @Column(name = "price_currency") var currency: String? = null,
     /** Price per 1,000,000 input tokens (optional). */

@@ -56,6 +56,10 @@ class AiSpecialistsServletAction : IPluginServletAction {
           save(params)
           redirectPage(params, embedded)
         }
+        "savereasoning" -> {
+          saveReasoning(params)
+          redirectPage(params, embedded)
+        }
         "toggle" -> {
           toggle(params)
           redirectPage(params, embedded)
@@ -130,6 +134,8 @@ class AiSpecialistsServletAction : IPluginServletAction {
     row.model = param("model")?.trim()?.takeIf { it.isNotEmpty() }
     row.maxTokens = param("maxTokens")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
     row.extraParams = param("extraParams")?.trim()?.takeIf { it.isNotEmpty() }
+    // Per-specialist reasoning budget (AI_Assistant_ReasoningEffort_<name>); empty = inherit.
+    row.reasoningEffort = normalizeReasoningEffort(param("reasoningEffort"))
     row.currency = param("currency")?.trim()?.takeIf { it.isNotEmpty() }
     row.pricePerMInput =
         param("pricePerMInput")?.trim()?.toDoubleOrNull()?.takeIf { it >= 0.0 }
@@ -146,13 +152,50 @@ class AiSpecialistsServletAction : IPluginServletAction {
     }
     AiSpecialistsStore.persist(row)
     logger.info(
-        "[CodBi] Specialist saved (mandant {}): name='{}' (was '{}'), enabled={}, url={}, model='{}'",
+        "[CodBi] Specialist saved (mandant {}): name='{}' (was '{}'), enabled={}, url={}, " +
+            "model='{}', reasoningEffort={}",
         mandantId,
         row.name,
         originalName,
         row.enabled,
         if (row.url.isNullOrBlank()) "<blank>" else row.url,
-        row.model)
+        row.model,
+        row.reasoningEffort ?: "inherit")
+    refreshRuntimeSpecialists()
+  }
+
+  /**
+   * Saves ONLY the reasoning-effort override of a listed specialist. Used for plugin-property
+   * specialists, whose definition stays read-only: the row persists the override, the model
+   * definition still comes from the plugin options.
+   */
+  private fun saveReasoning(params: IPluginServletActionParams) {
+    val requestParams = params.requestParameters
+    val name = requestedSpecialistName(params).orEmpty()
+    if (name.isEmpty()) return
+    val mandantId = AiSystemConfigProvider.resolveMandantId(params)
+    val existing = AiSpecialistsStore.find(mandantId, name)
+    val value = normalizeReasoningEffort(requestParams["reasoningEffort"]?.firstOrNull())
+    if (existing == null && value == null) return
+    val row =
+        existing
+            ?: CodbiAiSpecialist(
+                mandantId = mandantId,
+                name = name,
+                origin = CodbiAiSpecialist.ORIGIN_PLUGIN,
+                external =
+                    AiSystemConfigProvider.configuredSpecialists
+                        .firstOrNull { it.name.equals(name, ignoreCase = true) }
+                        ?.external
+                        ?: true)
+    row.reasoningEffort = value
+    row.updatedAt = Date()
+    AiSpecialistsStore.persist(row)
+    logger.info(
+        "[CodBi] Specialist reasoning effort saved (mandant {}): name='{}', reasoningEffort={}",
+        mandantId,
+        row.name,
+        value ?: "inherit")
     refreshRuntimeSpecialists()
   }
 
@@ -329,7 +372,7 @@ class AiSpecialistsServletAction : IPluginServletAction {
         if (view.editable) {
           renderEditForm(locale, embedded, view)
         } else {
-          renderReadonlyBody(view, locale)
+          renderReadonlyBody(view, locale, embedded)
         }
 
     return buildString {
@@ -443,7 +486,17 @@ class AiSpecialistsServletAction : IPluginServletAction {
               "codbi.ai.specialists.field.extraParams",
               "extraParams",
               specialist?.extraParams.orEmpty()))
+      append(
+          selectField(
+              locale,
+              "codbi.ai.specialists.field.reasoningEffort",
+              "reasoningEffort",
+              specialist?.reasoningEffort.orEmpty(),
+              reasoningOptions(locale)))
       append("</div>")
+      append("<p class=\"hint\">")
+          .append(escapeHtml(localize("codbi.ai.specialists.field.reasoningEffort.hint", locale)))
+          .append("</p>")
 
       // Common pricing properties.
       append("<div class=\"grid\">")
@@ -500,7 +553,11 @@ class AiSpecialistsServletAction : IPluginServletAction {
   }
 
   /** Renders the read-only body of a plugin-property specialist. */
-  private fun renderReadonlyBody(view: AiSpecialistsStore.View, locale: Locale): String =
+  private fun renderReadonlyBody(
+      view: AiSpecialistsStore.View,
+      locale: Locale,
+      embedded: Boolean
+  ): String =
       buildString {
         append("<p class=\"hint\">")
             .append(escapeHtml(localize("codbi.ai.specialists.plugin.readonly", locale)))
@@ -526,6 +583,11 @@ class AiSpecialistsServletAction : IPluginServletAction {
           append(readonlyField(locale, "codbi.ai.specialists.field.modelUrl", view.url))
           append(readonlyField(locale, "codbi.ai.specialists.field.mmprojUrl", view.mmprojUrl))
         }
+        append(
+            readonlyField(
+                locale,
+                "codbi.ai.specialists.field.reasoningEffort",
+                view.reasoningEffort ?: view.propertyReasoningEffort))
         append(readonlyField(locale, "codbi.ai.specialists.field.currency", view.currency))
         append(
             readonlyField(
@@ -543,6 +605,30 @@ class AiSpecialistsServletAction : IPluginServletAction {
                 "codbi.ai.specialists.field.pricePerMCachedInput",
                 numberValue(view.pricePerMCachedInput)))
         append("</div>")
+
+        // The model definition stays read-only; only the reasoning override can be persisted.
+        append("<form method=\"post\" action=\"")
+            .append(escapeHtml(SERVLET_URL))
+            .append("\" class=\"spec-reasoning-form\">")
+        append("<input type=\"hidden\" name=\"action\" value=\"savereasoning\">")
+        append("<input type=\"hidden\" name=\"specName\" value=\"")
+            .append(escapeHtml(view.name))
+            .append("\">")
+        if (embedded) append("<input type=\"hidden\" name=\"embed\" value=\"1\">")
+        append(
+            selectField(
+                locale,
+                "codbi.ai.specialists.field.reasoningEffortOverride",
+                "reasoningEffort",
+                view.reasoningEffort.orEmpty(),
+                reasoningOptions(locale)))
+        append("<p class=\"hint\">")
+            .append(escapeHtml(localize("codbi.ai.specialists.plugin.reasoning.hint", locale)))
+            .append("</p>")
+        append("<div class=\"actions\"><button type=\"submit\" class=\"save\">")
+            .append(escapeHtml(localize("codbi.ai.specialists.save", locale)))
+            .append("</button></div>")
+        append("</form>")
       }
 
   private fun textField(
@@ -570,6 +656,40 @@ class AiSpecialistsServletAction : IPluginServletAction {
           .append("></label></div>")
     }
   }
+
+  /** A labelled `<select>`; [options] are (value, label) pairs. */
+  private fun selectField(
+      locale: Locale,
+      labelKey: String,
+      name: String,
+      selected: String,
+      options: List<Pair<String, String>>,
+  ): String =
+      buildString {
+        append("<div class=\"field\"><label>")
+            .append(escapeHtml(localize(labelKey, locale)))
+            .append("<select name=\"").append(escapeHtml(name)).append("\">")
+        for ((value, label) in options) {
+          append("<option value=\"")
+              .append(escapeHtml(value))
+              .append("\"")
+          if (value == selected) append(" selected")
+          append(">").append(escapeHtml(label)).append("</option>")
+        }
+        append("</select></label></div>")
+      }
+
+  /** The selectable reasoning budgets, with the empty value meaning "inherit". */
+  private fun reasoningOptions(locale: Locale): List<Pair<String, String>> =
+      listOf(
+          "" to localize("codbi.ai.specialists.reasoning.inherit", locale),
+          "low" to "low",
+          "medium" to "medium",
+          "high" to "high")
+
+  /** Only low/medium/high are valid reasoning budgets; blank/anything else means inherit. */
+  private fun normalizeReasoningEffort(raw: String?): String? =
+      raw?.trim()?.lowercase()?.takeIf { it in setOf("low", "medium", "high") }
 
   private fun readonlyField(locale: Locale, labelKey: String, value: String?): String =
       buildString {
@@ -670,7 +790,7 @@ class AiSpecialistsServletAction : IPluginServletAction {
         @media (prefers-reduced-motion: reduce) { .codbi-config .anim-row, .codbi-config .brand-title, .codbi-config .brand img { animation:none; opacity:1; transform:none; } }
         .codbi-config label { display:block; font-weight:600; margin:0 0 4px; }
         .codbi-config .check label { display:inline; font-weight:600; margin:0; }
-        .codbi-config input[type=text], .codbi-config input[type=number] { width:100%; box-sizing:border-box; padding:8px 10px; border:2px solid darkorange; border-radius:6px; font:inherit; }
+        .codbi-config input[type=text], .codbi-config input[type=number], .codbi-config select { width:100%; box-sizing:border-box; padding:8px 10px; border:2px solid darkorange; border-radius:6px; font:inherit; background:#fff; }
         .codbi-config input[type=checkbox] { appearance:none; -webkit-appearance:none; width:18px; height:18px; margin:0 6px 0 0; border:2px solid darkorange; border-radius:4px; background:#fff; vertical-align:middle; cursor:pointer; }
         .codbi-config input[type=checkbox]:checked { background:darkorange; box-shadow:inset 0 0 0 3px #fff; }
         .codbi-config .hint { font-size:12px; color:#7b8794; margin:4px 0 10px; }

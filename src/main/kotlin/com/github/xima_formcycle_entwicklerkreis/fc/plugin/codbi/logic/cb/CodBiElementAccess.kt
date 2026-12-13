@@ -59,14 +59,14 @@ internal object CodBiElementAccess {
    */
   private data class HiddenSet(val ids: Set<String>, val names: Set<String>)
 
-  /** Users allowed to sync the API-Documentation (lower-cased). */
-  @Volatile private var syncUsers: Set<String> = emptySet()
+  /** Deployment property `APIDoc_UsersAllowedToSYNC` (CSV), used when no DB row exists. */
+  @Volatile private var pluginSyncUsersCsv: String? = null
 
-  /** Elements hidden for users NOT in [syncUsers]. */
-  @Volatile private var nonSyncHiddenElements: Set<HiddenElement> = emptySet()
+  /** Deployment property `AI_FormAssistant_ForbiddenElements_NonSyncUsers` (CSV). */
+  @Volatile private var pluginNonSyncCsv: String? = null
 
-  /** Lower-cased username → elements hidden for that user. */
-  @Volatile private var perUserHiddenElements: Map<String, Set<HiddenElement>> = emptyMap()
+  /** Deployment properties `AI_FormAssistant_ForbiddenElements_<username>` (lower-cased user → CSV). */
+  @Volatile private var pluginPerUserCsv: Map<String, String> = emptyMap()
 
   /** Thread-local carrying the hidden set of the current request's user. */
   private val hiddenForRequest = ThreadLocal<HiddenSet?>()
@@ -78,24 +78,77 @@ internal object CodBiElementAccess {
    * @param properties The plugin configuration properties.
    */
   fun initialize(properties: java.util.Properties) {
-    syncUsers = parseCsv(properties.getProperty(SYNC_USERS_PROPERTY)).map { it.lowercase() }.toSet()
-    nonSyncHiddenElements = parseHidden(properties.getProperty(NON_SYNC_FORBIDDEN_PROPERTY))
-    val perUser = HashMap<String, Set<HiddenElement>>()
+    pluginSyncUsersCsv = properties.getProperty(SYNC_USERS_PROPERTY)
+    pluginNonSyncCsv = properties.getProperty(NON_SYNC_FORBIDDEN_PROPERTY)
+    val perUser = HashMap<String, String>()
     properties.stringPropertyNames().forEach { key ->
       if (key.startsWith(PER_USER_FORBIDDEN_PREFIX)) {
         val suffix = key.removePrefix(PER_USER_FORBIDDEN_PREFIX).trim()
         // "NonSyncUsers" is the reserved non-sync property, not a user name.
         if (suffix.isNotEmpty() && !suffix.equals(NON_SYNC_SUFFIX, ignoreCase = true)) {
-          perUser[suffix.lowercase()] = parseHidden(properties.getProperty(key))
+          perUser[suffix.lowercase()] = properties.getProperty(key) ?: ""
         }
       }
     }
-    perUserHiddenElements = perUser
+    pluginPerUserCsv = perUser
     logger.info(
-        "[CodBiElementAccess] Configured — syncUsers={}, nonSyncHiddenElements={}, perUserHiddenElements={}",
-        syncUsers.size,
-        nonSyncHiddenElements.size,
-        perUserHiddenElements.size)
+        "[CodBiElementAccess] Configured — plugin syncUsers={}, nonSyncEntries={}, perUserEntries={}",
+        parseCsv(pluginSyncUsersCsv).size,
+        parseCsv(pluginNonSyncCsv).size,
+        pluginPerUserCsv.size)
+  }
+
+  /** The deployment `APIDoc_UsersAllowedToSYNC` CSV, or `null` when the property is unset. */
+  fun pluginSyncUsersCsv(): String? = pluginSyncUsersCsv
+
+  /** The deployment `AI_FormAssistant_ForbiddenElements_NonSyncUsers` CSV, or `null`. */
+  fun pluginNonSyncForbiddenElements(): String? = pluginNonSyncCsv
+
+  /** The deployment per-user `AI_FormAssistant_ForbiddenElements_<username>` CSVs. */
+  fun pluginPerUserForbiddenElements(): Map<String, String> = pluginPerUserCsv
+
+  /**
+   * The effective sync-user CSV: the system-wide [`CodbiSettingsStore.APIDOC_SYNC_USERS_KEY`] row
+   * when present (even when empty), otherwise the deployment plugin property.
+   */
+  fun effectiveSyncUsersCsv(): String? =
+      CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, SYNC_USERS_PROPERTY)
+          ?: pluginSyncUsersCsv
+
+  /**
+   * The effective `NonSyncUsers` CSV for [mandantId]: the per-mandant setting row when present
+   * (even when empty), otherwise the deployment plugin property.
+   */
+  fun effectiveNonSyncCsv(mandantId: Long): String? {
+    CodbiSettingsStore.get(mandantId, NON_SYNC_FORBIDDEN_PROPERTY)?.let {
+      return it
+    }
+    if (mandantId > 0L) {
+      CodbiSettingsStore.get(CodbiSettingsStore.SYSTEM_MANDANT_ID, NON_SYNC_FORBIDDEN_PROPERTY)
+          ?.let {
+            return it
+          }
+    }
+    return pluginNonSyncCsv
+  }
+
+  /**
+   * The effective per-user forbidden-element CSVs for [mandantId]: plugin-property users, then the
+   * system-wide settings row (`mandant 0`), then the mandant row — each level overrides the previous
+   * one (a row with an empty value clears that user's list at that level).
+   */
+  fun effectivePerUserForbiddenElements(mandantId: Long): Map<String, String> {
+    val result = LinkedHashMap(pluginPerUserCsv)
+    fun apply(ownerMandantId: Long) {
+      for ((key, value) in CodbiSettingsStore.withPrefix(ownerMandantId, PER_USER_FORBIDDEN_PREFIX)) {
+        val suffix = key.removePrefix(PER_USER_FORBIDDEN_PREFIX).trim()
+        if (suffix.isEmpty() || suffix.equals(NON_SYNC_SUFFIX, ignoreCase = true)) continue
+        result[suffix.lowercase()] = value ?: ""
+      }
+    }
+    if (mandantId > 0L) apply(CodbiSettingsStore.SYSTEM_MANDANT_ID)
+    apply(mandantId)
+    return result
   }
 
   /**
@@ -300,7 +353,9 @@ internal object CodBiElementAccess {
    */
   fun isSyncUser(username: String?): Boolean {
     val normalizedUsername = username?.trim()?.lowercase() ?: return false
-    return normalizedUsername.isNotEmpty() && normalizedUsername in syncUsers
+    if (normalizedUsername.isEmpty()) return false
+    val syncUsers = parseCsv(effectiveSyncUsersCsv()).map { it.lowercase() }.toSet()
+    return normalizedUsername in syncUsers
   }
 
   /** Computes the per-request hidden set for [username]. */
@@ -313,15 +368,19 @@ internal object CodBiElementAccess {
         if (e.name.isNotEmpty()) names.add(e.name)
       }
     }
+    val mandantId = AiSystemConfigProvider.currentMandantId()
     val normalizedUsername = username?.trim()?.lowercase()
+    val syncUsers = parseCsv(effectiveSyncUsersCsv()).map { it.lowercase() }.toSet()
     // Elements configured via AI_FormAssistant_ForbiddenElements_NonSyncUsers are hidden for every
     // user that is NOT allowed to sync the API-Documentation.
     if (normalizedUsername == null || normalizedUsername !in syncUsers) {
-      add(nonSyncHiddenElements)
+      add(parseHidden(effectiveNonSyncCsv(mandantId)))
     }
     // Elements configured via AI_FormAssistant_ForbiddenElements_<username> are hidden only for
     // that exact user.
-    perUserHiddenElements[normalizedUsername]?.let { add(it) }
+    effectivePerUserForbiddenElements(mandantId)[normalizedUsername]?.let {
+      add(parseHidden(it))
+    }
     return HiddenSet(ids, names)
   }
 

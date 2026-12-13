@@ -96,20 +96,31 @@ export interface IParameterValueEditorOptions {
 export const PARAM_ATTRIBUTE = "data-codbi-param";
 /** The attribute carrying the functionality a parameter value input belongs to. */
 export const FUNC_ATTRIBUTE = "data-codbi-func";
+/**
+ * The optional attribute selecting which shortcut hints a value field's tooltip shows (`|`-separated
+ * i18n keys). Absent = both shortcuts (ALT+X / ALT+E); the EP builder sets just `altX` because
+ * ALT+E has no meaning inside its own popup.
+ */
+export const VALUE_HINTS_ATTRIBUTE = "data-codbi-value-hints";
+
+/** The two shortcut hints a value tooltip shows by default. */
+const DEFAULT_VALUE_HINTS = ["designer.widget.functionality.altX", "designer.widget.functionality.altE"];
 
 /**
  * Turns a (possibly empty) value into the native tooltip of a parameter input field.
  *
  * The tooltip carries the WHOLE value (the input itself only shows its visible part) plus the hints
- * for the two keyboard shortcuts the field supports.
+ * for the keyboard shortcuts the field supports.
  *
- * @param name  The parameter's name (the tooltip's caption).
- * @param value The complete parameter value.
+ * @param name      The parameter's name (the tooltip's caption).
+ * @param value     The complete parameter value.
+ * @param hintKeys  The i18n keys of the shortcut hints to append (defaults to ALT+X / ALT+E).
  * @returns The tooltip text.
  */
-export function valueFieldTitle(name: string, value: string): string {
+export function valueFieldTitle(name: string, value: string, hintKeys?: string[]): string {
   const text = String(value ?? "");
-  const hints = [i18n("designer.widget.functionality.altX"), i18n("designer.widget.functionality.altE")];
+  const keys = hintKeys && hintKeys.length > 0 ? hintKeys : DEFAULT_VALUE_HINTS;
+  const hints = keys.map((key) => i18n(key));
 
   return [`${text === "" ? name : `${name}: ${text}`}`, ...hints].join("\n");
 }
@@ -378,6 +389,19 @@ function parameterValueInputs(scope: HTMLElement): HTMLInputElement[] {
   }
 }
 
+/** Reads the tooltip hint keys an input requested via {@link VALUE_HINTS_ATTRIBUTE } (optional). */
+function hintKeysFor(input: HTMLInputElement): string[] | undefined {
+  const raw = input.getAttribute(VALUE_HINTS_ATTRIBUTE);
+  if (!raw) {
+    return undefined;
+  }
+  const keys = raw
+    .split("|")
+    .map((key) => key.trim())
+    .filter(Boolean);
+  return keys.length > 0 ? keys : undefined;
+}
+
 /**
  * Adapts one tagged parameter input to the {@link IParameterValueField} contract.
  *
@@ -389,6 +413,7 @@ function parameterValueInputs(scope: HTMLElement): HTMLInputElement[] {
  */
 function fieldForInput(input: HTMLInputElement): IParameterValueField {
   const name = input.dataset.codbiParam ?? "";
+  const hintKeys = hintKeysFor(input);
 
   return {
     functionality: input.dataset.codbiFunc ?? "",
@@ -396,7 +421,7 @@ function fieldForInput(input: HTMLInputElement): IParameterValueField {
     read: () => input.value,
     write: (value: string) => {
       input.value = value;
-      input.title = valueFieldTitle(name, value);
+      input.title = valueFieldTitle(name, value, hintKeys);
       input.dispatchEvent(new Event("change", { bubbles: true }));
     },
     focus: () => {

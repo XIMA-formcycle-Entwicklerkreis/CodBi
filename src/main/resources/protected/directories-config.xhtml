@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+  xmlns:h="http://xmlns.jcp.org/jsf/html"
+  xmlns:f="http://xmlns.jcp.org/jsf/core"
+  xmlns:ui="http://xmlns.jcp.org/jsf/facelets"
+  template="portal-layout.xhtml">
+
+  <!--
+    Backend page for the CodBi **Directories** category (LDAP, OpenPLZ, BayVIS and Feiertage).
+
+    FORMCYCLE registers a plugin menu PORTAL target only for the plugin's top-level entries and their
+    direct children, so exactly ONE portal page per menu folder is routable — here
+    `protected/directories-config.xhtml`, registered by the "Directories" folder entry. Both module
+    leaves therefore point at this page and switch between the two configuration servlets with a tab
+    bar (the last used tab is remembered in `localStorage`; the URL hash takes precedence).
+
+    The forms themselves are served by LdapConfigServletAction, OpenPlzConfigServletAction,
+    BayVisConfigServletAction and HolidaysConfigServletAction and embedded in iframes (`embed=1` =
+    chromeless variant).
+  -->
+  <ui:define name="portal-content">
+    <style>
+      .codbi-module-tabs { display:flex; gap:4px; padding:0 4px; border-bottom:1px solid #d9e2ec; margin-bottom:8px; }
+      .codbi-module-tabs button {
+        border:0; border-bottom:2px solid transparent; background:transparent; cursor:pointer;
+        font:600 14px system-ui,-apple-system,'Segoe UI',sans-serif; color:#52606d; padding:10px 16px;
+      }
+      .codbi-module-tabs button:hover { color:#1976d2; }
+      .codbi-module-tabs button.active { color:#1976d2; border-bottom-color:#1976d2; }
+      .codbi-tab-frame {
+        display:block; width:100%; height:calc(100vh - 152px); min-height:640px;
+        border:0; background:transparent;
+      }
+    </style>
+
+    <div class="codbi-module-tabs" role="tablist">
+      <button type="button" data-tab="ldap" class="active" role="tab">LDAP</button>
+      <button type="button" data-tab="openplz" role="tab">OpenPLZ</button>
+      <button type="button" data-tab="bayvis" role="tab">BayVIS</button>
+      <button type="button" data-tab="holidays" role="tab">Feiertage</button>
+    </div>
+
+    <iframe
+      id="codbiLdapConfigFrame"
+      class="codbi-tab-frame"
+      data-tab="ldap"
+      src="#{request.contextPath}/plugin?name=CodBi_LDAP&amp;embed=1"
+      title="CodBi / Directories / LDAP">
+    </iframe>
+
+    <iframe
+      id="codbiOpenPlzConfigFrame"
+      class="codbi-tab-frame"
+      data-tab="openplz"
+      style="display:none;"
+      src="#{request.contextPath}/plugin?name=CodBi_OpenPLZConfig&amp;embed=1"
+      title="CodBi / Directories / OpenPLZ">
+    </iframe>
+
+    <iframe
+      id="codbiBayVisConfigFrame"
+      class="codbi-tab-frame"
+      data-tab="bayvis"
+      style="display:none;"
+      title="CodBi / Directories / BayVIS">
+    </iframe>
+
+    <iframe
+      id="codbiHolidaysConfigFrame"
+      class="codbi-tab-frame"
+      data-tab="holidays"
+      style="display:none;"
+      title="CodBi / Directories / Feiertage">
+    </iframe>
+
+    <script type="text/javascript">
+      //<![CDATA[
+      (function () {
+        var storageKey = 'codbi.directories.tab';
+        var tabs = ['ldap', 'openplz', 'bayvis', 'holidays'];
+        var frames = document.querySelectorAll('iframe[data-tab]');
+        var buttons = document.querySelectorAll('.codbi-module-tabs button[data-tab]');
+
+        // The BayVIS and Feiertage frames reuse the server-rendered plugin URL of the LDAP frame,
+        // so the context path and the "&embed=1" flag never have to be escaped in the markup.
+        var ldapFrame = document.getElementById('codbiLdapConfigFrame');
+        var ldapSrc = ldapFrame ? (ldapFrame.getAttribute('src') || '') : '';
+
+        function pluginSrc(actionName) {
+          return ldapSrc ? ldapSrc.replace('name=CodBi_LDAP', 'name=' + actionName) : '';
+        }
+
+        var bayvisFrame = document.getElementById('codbiBayVisConfigFrame');
+        if (bayvisFrame && ldapSrc) {
+          bayvisFrame.setAttribute('src', pluginSrc('CodBi_BayVISConfig'));
+        }
+
+        var holidaysFrame = document.getElementById('codbiHolidaysConfigFrame');
+        if (holidaysFrame && ldapSrc) {
+          holidaysFrame.setAttribute('src', pluginSrc('CodBi_HolidaysConfig'));
+        }
+
+        function show(tab) {
+          if (tabs.indexOf(tab) < 0) { tab = 'ldap'; }
+          for (var i = 0; i < frames.length; i++) {
+            frames[i].style.display =
+              frames[i].getAttribute('data-tab') === tab ? 'block' : 'none';
+          }
+          for (var j = 0; j < buttons.length; j++) {
+            if (buttons[j].getAttribute('data-tab') === tab) {
+              buttons[j].className = 'active';
+            } else {
+              buttons[j].className = '';
+            }
+          }
+          try { window.localStorage.setItem(storageKey, tab); } catch (e) { /* private mode */ }
+        }
+
+        for (var k = 0; k < buttons.length; k++) {
+          buttons[k].onclick = function () { show(this.getAttribute('data-tab')); };
+        }
+
+        function tabFromHash() {
+          var hash = (window.location.hash || '').replace('#', '').split('?')[0];
+          return tabs.indexOf(hash) >= 0 ? hash : null;
+        }
+
+        window.addEventListener('hashchange', function () {
+          var tab = tabFromHash();
+          if (tab) { show(tab); }
+        });
+
+        var initial = tabFromHash();
+        if (!initial) {
+          initial = 'ldap';
+          try {
+            var saved = window.localStorage.getItem(storageKey);
+            if (tabs.indexOf(saved) >= 0) { initial = saved; }
+          } catch (e) { /* private mode */ }
+        }
+        show(initial);
+      })();
+      //]]>
+    </script>
+  </ui:define>
+
+</ui:composition>

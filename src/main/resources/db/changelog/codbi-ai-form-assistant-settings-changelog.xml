@@ -69,4 +69,24 @@
             <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="log_sensitive_elements_empty"/>
         </rollback>
     </changeSet>
+
+    <changeSet id="codbi-ai-form-assistant-settings-4" author="codbi">
+        <comment>
+            Add the per-role auxiliary-model overrides (AI_Assistant_AuxModel_ROLE for
+            classify / clarify / repair / translate). NULL means "inherit": the plugin property for
+            the role, then the global aux_model / AI_Assistant_AuxModel, then the selected model.
+        </comment>
+        <addColumn tableName="codbi_ai_form_assistant_settings">
+            <column name="aux_model_classify" type="VARCHAR(255)"/>
+            <column name="aux_model_clarify" type="VARCHAR(255)"/>
+            <column name="aux_model_repair" type="VARCHAR(255)"/>
+            <column name="aux_model_translate" type="VARCHAR(255)"/>
+        </addColumn>
+        <rollback>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="aux_model_translate"/>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="aux_model_repair"/>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="aux_model_clarify"/>
+            <dropColumn tableName="codbi_ai_form_assistant_settings" columnName="aux_model_classify"/>
+        </rollback>
+    </changeSet>
 </databaseChangeLog>

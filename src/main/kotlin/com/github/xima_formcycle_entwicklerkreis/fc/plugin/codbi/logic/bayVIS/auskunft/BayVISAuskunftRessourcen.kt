@@ -172,6 +172,12 @@ class CodBiBayVISAuskunftRessourcenAction : IPluginServletAction {
   /** Guards cache reads/writes/evictions to keep the non-thread-safe LRU consistent. */
   private val cacheLock = Any()
 
+  /**
+   * Fingerprint of the BayVIS settings last applied to this instance. When it changes, the cache is
+   * dropped so the new endpoint/credentials take effect immediately.
+   */
+  @Volatile private var settingsFingerprint: String? = null
+
   /** One cached resource response: the payload a form reads and when it was last fetched. */
   private class CacheEntry(val payload: String, val fetchedAt: Long)
 
@@ -353,14 +359,8 @@ class CodBiBayVISAuskunftRessourcenAction : IPluginServletAction {
   override fun validateConfigurationData(
       configData: IPluginValidationData
   ): IPluginInitializeValidationResult? {
-    username = configData.properties.getProperty("BayVIS_Benutzername")
-    password = configData.properties.getProperty("BayVIS_Passwort")
-
-    if (configData.properties.getProperty("BayVIS_UpdateCycle") != null) {
-      hrsTillUpdate = configData.properties.getProperty("BayVIS_UpdateCycle").toInt()
-    }
-
-    configData.properties.getProperty(CACHE_SIZE_PROPERTY)?.let { maxCacheEntries = it.toInt() }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
 
     return null
   }
@@ -368,22 +368,29 @@ class CodBiBayVISAuskunftRessourcenAction : IPluginServletAction {
   /** Returns "CodBi_BayVIS_Auskunft_Ressourcen" */
   override fun getName(): String = NAME
 
+  /**
+   * Re-resolves the payload of **CodBi → Verzeichnisse → BayVIS** on every request, so a saved
+   * configuration applies without a plugin restart. The cache is dropped whenever the endpoint, the
+   * credentials or the cache ceiling changed, which forces an immediate re-fetch.
+   */
+  private fun refreshSettings(mandantId: Long) {
+    val resolved =
+        BayVisSettings.resolve(
+            BayVisSettings.ENDPOINT_RESSOURCEN, BayVisSettings.DEFAULT_URL_RESSOURCEN, mandantId)
+    if (resolved.fingerprint == settingsFingerprint) return
+    settingsFingerprint = resolved.fingerprint
+    username = resolved.username
+    password = resolved.password
+    hrsTillUpdate = resolved.updateCycleHours
+    maxCacheEntries = resolved.cacheSize
+    baseUrl = resolved.endpoint
+    synchronized(cacheLock) { cache.clear() }
+  }
+
   /** Sets the [username], [password], [maxCacheEntries] & optionally [baseUrl]. */
   override fun initialize(configData: IPluginInitializeData) {
-    this.username = configData.properties.getProperty("BayVIS_Benutzername")
-    this.password = configData.properties.getProperty("BayVIS_Passwort")
-
-    if (configData.properties.getProperty("BayVIS_UpdateCycle") != null) {
-      hrsTillUpdate = configData.properties.getProperty("BayVIS_UpdateCycle").toInt()
-    }
-
-    configData.properties.getProperty(CACHE_SIZE_PROPERTY)?.let { maxCacheEntries = it.toInt() }
-
-    val newURL: String? = configData.properties.getProperty("BayVIS_EP_Ressourcen")
-
-    if (!newURL.isNullOrBlank()) {
-      this.baseUrl = newURL
-    }
+    BayVisSettings.remember(configData.properties)
+    refreshSettings(0L)
     // Never let a malformed endpoint abort the plugin start (see BayVISAuskunftStartup). Only the
     // URL itself is validated here; the actual collection pre-fetch (when credentials are present)
     // happens below via prefetchCollections — both are failure-tolerant and can never abort ignite.
@@ -446,6 +453,7 @@ class CodBiBayVISAuskunftRessourcenAction : IPluginServletAction {
    * LRU [cache] or the [hrsTillUpdate] have passed since it was last fetched.
    */
   public override fun execute(p0: IPluginServletActionParams): IPluginServletActionRetVal {
+    refreshSettings(BayVisSettings.resolveMandantId(p0))
     val service = p0.headerMap["Service"]?.trim().orEmpty()
 
     if (service.isEmpty() || !RESOURCES.containsKey(service)) {

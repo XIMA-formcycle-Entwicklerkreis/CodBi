@@ -133,6 +133,30 @@ internal class FormRenderProcessor {
   }
 
   /**
+   * Injects an inline script that replaces `window.codbiSettings.LDAP` with a tenant's effective
+   * LDAP URLs. The base `LDAPSettings.js` (served by [CodbiFormResourcesPlugin]) carries the
+   * system/plugin values; this script runs later in the same document and overrides them, so a
+   * mandant that configured its own LDAP URLs on **CodBi → Verzeichnisse → LDAP** resolves them
+   * without any other tenant seeing them.
+   */
+  fun insertLdapOverrideScript(url: String?, urlBackend: String?) {
+    if (url.isNullOrBlank() && urlBackend.isNullOrBlank()) return
+    val code =
+        StringBuilder(
+            "window.codbiSettings = window.codbiSettings || {};" +
+                " window.codbiSettings.LDAP = window.codbiSettings.LDAP || {};")
+    if (!url.isNullOrBlank()) {
+      code.append(" window.codbiSettings.LDAP.URL = ").append(jsLiteral(url)).append(";")
+    }
+    if (!urlBackend.isNullOrBlank()) {
+      code.append(" window.codbiSettings.LDAP.URL_BACKEND = ")
+          .append(jsLiteral(urlBackend))
+          .append(";")
+    }
+    appendChild(form, createScriptInline("codbi-ldap-override", code.toString()))
+  }
+
+  /**
    * Inserts an inline script that removes the Mirror widget's persisted "registration" copies from
    * the published form.
    *

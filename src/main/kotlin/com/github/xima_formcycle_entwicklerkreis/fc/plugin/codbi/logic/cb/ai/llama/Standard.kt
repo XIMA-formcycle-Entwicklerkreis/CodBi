@@ -1307,21 +1307,34 @@ class Standard : LLAMA() {
       }
 
   /**
-   * The reasoning budget configured for [modelId] (per-specialist property first, then the global),
-   * or `null` when neither is set (the provider default applies). Ignores any per-request override
-   * — this is the value the assistant dialog shows as the effective default for the selected model.
+   * The reasoning budget configured for [modelId] — the per-specialist value from the *Specialists*
+   * page (mandant > system), then the plugin property `AI_Assistant_ReasoningEffort_<name>`, then
+   * the global value. `null` when none is set (the provider default applies). Ignores any
+   * per-request override — this is the value the assistant dialog shows as the effective default for
+   * the selected model.
    */
-  internal fun configuredReasoningEffort(modelId: String): String? =
-      specialistNameForReasoning(modelId)?.let { specialistReasoningEffort[it] }
-          ?: AiSystemConfigProvider.reasoningEffortFor(AiSystemConfigProvider.currentMandantId())
+  internal fun configuredReasoningEffort(modelId: String): String? {
+    val mandantId = AiSystemConfigProvider.currentMandantId()
+    val specialistName = specialistNameForReasoning(modelId)
+    if (specialistName != null) {
+      AiSystemConfigProvider.specialistReasoningEffortFor(mandantId, specialistName)?.let {
+        return it
+      }
+      specialistReasoningEffort[specialistName]?.let {
+        return it
+      }
+    }
+    return AiSystemConfigProvider.reasoningEffortFor(mandantId)
+  }
 
   /**
    * Resolves the reasoning budget for a form-assist call to [modelId], applying the precedence
    * (highest first):
    * 1. the per-REQUEST selection (the assistant dialog's dropdown, set via
    *    [setRequestReasoningEffort]);
-   * 2. the per-specialist plugin property `AI_Assistant_ReasoningEffort_<specialistName>`;
-   * 3. the global plugin property `AI_Assistant_ReasoningEffort`;
+   * 2. the per-specialist row on the *Specialists* page, then the plugin property
+   *    `AI_Assistant_ReasoningEffort_<specialistName>`;
+   * 3. the global value (config page, then `AI_Assistant_ReasoningEffort`);
    * 4. `null` — send nothing and use the provider's own default.
    *
    * The result is handed to [ChatCompletionService.chatCompletion] as its per-call override. A

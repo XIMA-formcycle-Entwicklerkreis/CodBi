@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html class="no-js">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>needsPublishedDecision</title>
+    <link href="../../../images/logo-icon.svg" rel="icon" type="image/svg">
+    <script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js","js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+    if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+            document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+    } else {
+        const savedDarkMode = JSON.parse(storage)
+        if(savedDarkMode === true) {
+            document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+    }
+    </script>
+<script type="text/javascript" src="https://unpkg.com/kotlin-playground@1/dist/playground.min.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async="async"></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../styles/font-jb-sans-auto.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/clipboard.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer="defer"></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/symbol-parameters-wrapper_deferred.js" defer="defer"></script>
+</head>
+<body>
+    <div class="root">
+<nav class="navigation" id="navigation-wrapper">
+    <div class="navigation--inner">
+        <div class="navigation-title">
+            <button class="menu-toggle" id="menu-toggle" type="button">toggle menu</button>
+            <div class="library-name">
+                    <a class="library-name--link" href="../../../index.html">
+                            fc-plugin-codbi
+                    </a>
+            </div>
+            <div class="library-version">
+            </div>
+        </div>
+        <div class="filter-section" id="filter-section">
+                <button class="platform-tag platform-selector jvm-like" data-active="" data-filter="fc-plugin-codbi/JVM">JVM</button>
+        </div>
+    </div>
+    <div class="navigation-controls">
+        <button class="navigation-controls--btn navigation-controls--theme" id="theme-toggle-button" type="button">switch theme</button>
+        <div class="navigation-controls--btn navigation-controls--search" id="searchBar" role="button">search in API</div>
+    </div>
+</nav>
+        <div id="container">
+            <div class="sidebar" id="leftColumn">
+                <div class="sidebar--inner" id="sideMenu"></div>
+            </div>
+            <div id="main">
+<div class="main-content" data-page-type="member" id="content" pageIds="fc-plugin-codbi::com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard/GuardianSettings/needsPublishedDecision/#com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard.GuardianScopeResolver.GuardSwitch#kotlin.Boolean/PointingToDeclaration//967027945">
+  <div class="breadcrumbs"><a href="../../../index.html">fc-plugin-codbi</a><span class="delimiter">/</span><a href="../index.html">com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.guard</a><span class="delimiter">/</span><a href="index.html">GuardianSettings</a><span class="delimiter">/</span><span class="current">needsPublishedDecision</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>needs</span><wbr></wbr><span>Published</span><wbr></wbr><span><span>Decision</span></span></h1>
+  </div>
+  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable="fc-plugin-codbi/JVM"><div class="symbol monospace"><span class="token keyword">fun </span><a href="needs-published-decision.html"><span class="token function">needsPublishedDecision</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">guardSwitch<span class="token operator">: </span><a href="../-guardian-scope-resolver/-guard-switch/index.html">GuardianScopeResolver.GuardSwitch</a><span class="token punctuation">, </span></span><span class="parameter ">onMaster<span class="token operator">: </span><a href="https://kotlinlang.org/api/latest/jvm/stdlib/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/latest/jvm/stdlib/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><p class="paragraph">Se la <strong>decisione del widget</strong> per questo modulo deve essere delegata al servlet supportato da DB (<code class="lang-kotlin">CodBi_GuardianPublicConfig</code>), perché dipende dallo stato pubblicato del modulo, che non viene visualizzato la richiamata può risolvere.</p><p class="paragraph">La risposta è &quot;falsa&quot; in tre casi in cui non c'è nulla da chiedere:</p><ol><li><p class="paragraph">nessun modulo utilizza un ambito dipendente dalla pubblicazione (<code class="lang-kotlin">PUBLISHED_ONLY</code> / <code class="lang-kotlin">INTERNAL_ONLY</code>),</p></li><li><p class="paragraph">il modulo forza il modulo <code class="lang-kotlin">OFF</code>, oppure</p></li><li><p class="paragraph">il <strong>modulo captcha viene rimosso su questo server</strong> da &quot;non proteggere i moduli sul server principale&quot;.</p></li></ol><p class="paragraph">Il caso 3 è quello importante: la servlet viene eseguita dove risiede il database e risponde dal file <strong>configurato</strong> ambito, quindi risponderebbe &quot;sì, proteggi&quot; per una pagina lato master - e l'honeypot il proprio ambito <code class="lang-kotlin">PUBLISHED_ONLY</code> (che <i>non</i> viene ignorato) è sufficiente per attivare la delega. Quello ha prodotto un contenitore sul master la cui sfida è stata risolta all'invio del captcha switch ha esplicitamente escluso i moduli lato master.</p></div></div>
+</div>
+      <div class="footer">
+        <span class="go-to-top-icon"><a href="#content" id="go-to-top-link"></a></span><span>© 2026 Copyright</span><span
+                class="pull-right"><span>Generated by </span><a
+                href="https://github.com/Kotlin/dokka"><span>dokka</span><span class="padded-icon"></span></a></span>
+      </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

@@ -3,6 +3,7 @@ package com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.gitsync
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.localize
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.CodbiFormProperties
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.AiSystemConfigProvider
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.cb.CodbiSettingsStore
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.logic.mirror.MirrorFormAccess
 import de.xima.fc.form.common.models.XForm
 import de.xima.fc.interfaces.plugin.param.servlet.IPluginServletActionParams
@@ -38,11 +39,13 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
     val embedded = isEmbedded(params)
     val mandantId = AiSystemConfigProvider.resolveMandantId(params)
     val contextPath = runCatching { params.contextPath }.getOrNull().orEmpty()
+    val action = params.requestParameters["action"]?.firstOrNull()?.trim()?.lowercase().orEmpty()
     return try {
+      if (action == "save") return save(params, mandantId, embedded)
       val userContext =
           if (mandantId > 0L) MirrorFormAccess.userContextFor(backendUser(params))
           else MirrorFormAccess.systemContext()
-      val rows = buildRows(userContext)
+      val rows = buildRows(userContext, mandantId)
       renderPage(locale, embedded, mandantId, contextPath, rows)
     } catch (x: Exception) {
       logger.warn("[GitDashboard] failed: {}", x.message, x)
@@ -55,8 +58,29 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
     }
   }
 
+  /**
+   * `action=save` — persists the general (fallback) username/password for the current scope into the
+   * `codbi_setting` table, then redirects back. The password is stored server-side only and never
+   * returned to the UI.
+   */
+  private fun save(params: IPluginServletActionParams, mandantId: Long, embedded: Boolean):
+      IPluginServletActionRetVal {
+    val username = params.requestParameters["username"]?.firstOrNull()?.trim().orEmpty()
+    val password = params.requestParameters["password"]?.firstOrNull().orEmpty()
+    CodbiSettingsStore.put(mandantId, GitCredentials.KEY_USERNAME, username.ifBlank { null })
+    // A blank password field means "keep the stored password". Only overwrite it when a value is
+    // entered (the frontend hint explains this; the stored password is never echoed back).
+    if (password.isNotBlank()) {
+      CodbiSettingsStore.put(mandantId, GitCredentials.KEY_PASSWORD, password)
+    }
+    logger.info("[GitDashboard] saved general git credentials for mandantId={} usernameSet={} passwordChanged={}",
+        mandantId, username.isNotBlank(), password.isNotBlank())
+    return redirectPage(params, embedded)
+  }
+
   /** One dashboard row. */
   private data class Row(
+      val formId: Long,
       val formName: String,
       val repoUrl: String,
       val branch: String,
@@ -64,7 +88,7 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
       val headSha: String)
 
   /** Collects the rows for every form of [userContext] that is bound to a repository. */
-  private fun buildRows(userContext: Any?): List<Row> {
+  private fun buildRows(userContext: Any?, mandantId: Long): List<Row> {
     val rows = ArrayList<Row>()
     for (form in MirrorFormAccess.listForms(userContext)) {
       val json = MirrorFormAccess.loadFormJson(userContext, form.key) ?: continue
@@ -76,7 +100,7 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
               .getOrNull()
               ?: continue
       if (props.gitRepoUrl.isBlank()) continue
-      val result = GitSyncStatus.compute(userContext, form.key, props)
+      val result = GitSyncStatus.compute(userContext, form.key, props, mandantId)
       val status =
           when {
             !result.ok -> "error"
@@ -85,6 +109,7 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
           }
       rows.add(
           Row(
+              formId = form.id,
               formName = form.name,
               repoUrl = props.gitRepoUrl,
               branch = props.gitBranch.trim().ifBlank { "main" },
@@ -130,6 +155,8 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
       append("<p class=\"sub anim-row\" style=\"--i:1\">")
           .append(escapeHtml(localize("codbi.git.subtitle", locale))).append("</p>")
 
+      renderCredentialsSection(this, locale, mandantId, embedded)
+
       if (rows.isEmpty()) {
         append("<p class=\"empty\">").append(escapeHtml(localize("codbi.git.empty", locale))).append("</p>")
       } else {
@@ -141,8 +168,13 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
         append("<th>").append(escapeHtml(localize("codbi.git.table.status", locale))).append("</th>")
         append("</tr></thead><tbody>")
         for (row in rows) {
+          // The form name links to the form's designer view, opened in a new tab.
+          val designerUrl = "$contextPath/form-management/designer/" + row.formId
           append("<tr>")
-          append("<td>").append(escapeHtml(row.formName)).append("</td>")
+          append("<td><a href=\"").append(escapeHtml(designerUrl))
+              .append("\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"")
+              .append(escapeHtml(localize("codbi.git.table.open", locale)))
+              .append("\">").append(escapeHtml(row.formName)).append("</a></td>")
           append("<td class=\"mono\">").append(escapeHtml(row.repoUrl)).append("</td>")
           append("<td class=\"mono\">").append(escapeHtml(row.branch)).append("</td>")
           append("<td class=\"status status--").append(row.status).append("\">")
@@ -157,6 +189,71 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
 
     val response = ServletResponse(EResponseType.HTML, html)
     response.encoding = StandardCharsets.UTF_8.name()
+    return PluginServletActionRetVal(response)
+  }
+
+  /**
+   * Renders the **General credentials** (fallback) section: a form with a username and a password
+   * field that are used when a form's own `codbi-prop-git-username`/`-password` are empty.
+   *
+   * The stored password is never sent back to the browser — only a "set / not set" hint is shown.
+   */
+  private fun renderCredentialsSection(
+      out: StringBuilder,
+      locale: Locale,
+      mandantId: Long,
+      embedded: Boolean
+  ) {
+    val username = GitCredentials.effectiveUsername(mandantId)
+    val passwordSet = GitCredentials.hasPassword(mandantId)
+    val actionUrl = SERVLET_URL + (if (embedded) "&embed=1" else "")
+    out.append("<div class=\"credential anim-row\" style=\"--i:2\">")
+    out.append("<h2>").append(escapeHtml(localize("codbi.git.credentials.title", locale))).append("</h2>")
+    out.append("<p class=\"credential-hint\">")
+        .append(escapeHtml(localize("codbi.git.credentials.hint", locale)))
+        .append("</p>")
+    out.append("<form method=\"post\" action=\"").append(escapeHtml(actionUrl)).append("\" autocomplete=\"off\">")
+    out.append("<input type=\"hidden\" name=\"action\" value=\"save\">")
+    if (embedded) out.append("<input type=\"hidden\" name=\"embed\" value=\"1\">")
+    out.append("<div class=\"credential-fields\">")
+    out.append("<div class=\"credential-field\">")
+    out.append("<label for=\"codbiGitUsername\">")
+        .append(escapeHtml(localize("codbi.git.credentials.username", locale)))
+        .append("</label>")
+    out.append("<input id=\"codbiGitUsername\" name=\"username\" type=\"text\" value=\"")
+        .append(escapeHtml(username))
+        .append("\" autocomplete=\"username\" spellcheck=\"false\">")
+    out.append("</div>")
+    out.append("<div class=\"credential-field\">")
+    out.append("<label for=\"codbiGitPassword\">")
+        .append(escapeHtml(localize("codbi.git.credentials.password", locale)))
+        .append("</label>")
+    out.append("<input id=\"codbiGitPassword\" name=\"password\" type=\"password\" placeholder=\"")
+        .append(escapeHtml(if (passwordSet) localize("codbi.git.credentials.passwordSet", locale)
+             else localize("codbi.git.credentials.passwordEmpty", locale)))
+        .append("\" autocomplete=\"new-password\">")
+    out.append("</div>")
+    out.append("<div class=\"credential-actions\">")
+    out.append("<button type=\"submit\" class=\"save\">")
+        .append(escapeHtml(localize("codbi.git.credentials.save", locale)))
+        .append("</button>")
+    out.append("</div>")
+    out.append("</div>")
+    out.append("<p class=\"credential-hint small\">")
+        .append(escapeHtml(localize("codbi.git.credentials.fallback", locale)))
+        .append("</p>")
+    out.append("</form></div>")
+  }
+
+  /** Redirects back to the dashboard (used after a successful save). */
+  private fun redirectPage(params: IPluginServletActionParams, embedded: Boolean):
+      IPluginServletActionRetVal {
+    val contextPath = runCatching { params.contextPath }.getOrNull().orEmpty()
+    val location =
+        contextPath + "/" + SERVLET_URL + if (embedded) "&embed=1" else ""
+    val response = ServletResponse(EResponseType.HTML, "")
+    response.httpStatusCode = 302
+    response.addHttpHeader("Location", location)
     return PluginServletActionRetVal(response)
   }
 
@@ -219,11 +316,24 @@ class CodbiGitDashboardServletAction : IPluginServletAction {
         .codbi-config th { text-align:left; background:#f6f8fa; border-bottom:1px solid #e4e7eb; padding:8px 10px; font-weight:600; white-space:nowrap; }
         .codbi-config td { border-bottom:1px solid #eef1f4; padding:8px 10px; vertical-align:top; }
         .codbi-config tr:last-child td { border-bottom:0; }
+        .codbi-config table a { color:#b26a00; font-weight:600; text-decoration:none; }
+        .codbi-config table a:hover { text-decoration:underline; }
         .codbi-config .mono { font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace; font-size:12px; word-break:break-all; }
         .codbi-config .status { font-weight:700; white-space:nowrap; }
         .codbi-config .status--up_to_date { color:#1a7f37; }
         .codbi-config .status--behind { color:#b26a00; }
         .codbi-config .status--error { color:#c62828; }
+        .codbi-config .credential { margin:0 0 28px; padding:18px 20px; border:1px solid #e4e7eb; border-radius:8px; background:#fbfcfe; }
+        .codbi-config .credential h2 { font-size:16px; font-weight:700; color:#1f2933; margin:0 0 4px; }
+        .codbi-config .credential-hint { font-size:12px; color:#7b8794; margin:0 0 8px; }
+        .codbi-config .credential-hint.small { margin:10px 0 0; }
+        .codbi-config .credential label { display:block; font-weight:600; margin:0 0 4px; }
+        .codbi-config .credential input[type=text], .codbi-config .credential input[type=password] { width:100%; box-sizing:border-box; padding:8px 10px; border:2px solid darkorange; border-radius:6px; font:inherit; }
+        .codbi-config .credential-fields { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px; margin-top:12px; }
+        .codbi-config .credential-field { flex:1 1 200px; min-width:160px; }
+        .codbi-config .credential-actions { flex:0 0 auto; padding-bottom:2px; }
+        .codbi-config .credential .save { background:#1976d2; color:#fff; border:0; border-radius:6px; padding:10px 22px; font:inherit; cursor:pointer; white-space:nowrap; }
+        .codbi-config .credential .save:hover { background:#1565c0; }
         html::-webkit-scrollbar, body::-webkit-scrollbar { width:10px; height:10px; }
         html::-webkit-scrollbar-thumb, body::-webkit-scrollbar-thumb { background:darkorange; border-radius:5px; }
         html::-webkit-scrollbar-track, body::-webkit-scrollbar-track { background:#f0f0f0; }

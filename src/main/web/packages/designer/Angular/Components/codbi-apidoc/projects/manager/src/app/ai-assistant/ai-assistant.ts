@@ -3608,6 +3608,16 @@ export class AiAssistant implements OnInit, OnDestroy {
 
   // #region Lifecycle
   ngOnInit(): void {
+    // Global bridge so the plain designer scripts (e.g. the GitSync editor) can reuse the same
+    // "designer is reloading" overlay the assistant shows.
+    (
+      window as unknown as {
+        CodbiReloadOverlay?: { show: (message?: string) => void; hide: () => void };
+      }
+    ).CodbiReloadOverlay = {
+      show: (message?: string) => AiAssistant.showReloadOverlay(message),
+      hide: () => AiAssistant.hideReloadOverlay(),
+    };
     // Restore the persisted CodBi on/off switch state.
     try {
       const saved = localStorage.getItem(this.USE_CODBI_KEY);
@@ -10801,7 +10811,7 @@ export class AiAssistant implements OnInit, OnDestroy {
    *
    * @param message - Optional custom loading message. When omitted, the localized reload text is used.
    */
-  private static showReloadOverlay(message?: string): void {
+  static showReloadOverlay(message?: string): void {
     try {
       if (document.getElementById("codbi-reload-overlay") !== null) {
         // Already visible — refresh the message so the second request wins (idempotent callers).
@@ -10998,7 +11008,7 @@ export class AiAssistant implements OnInit, OnDestroy {
    * is being fetched) instead of right before a page reload. The banner fades out, is removed from the
    * DOM and swept from the cache; calling it when no banner is visible is a safe no-op.
    */
-  private static hideReloadOverlay(): void {
+  static hideReloadOverlay(): void {
     const overlay = document.getElementById("codbi-reload-overlay");
     if (!overlay) return;
     // Fade out first so the removal is animated, then detach once the transition finished.

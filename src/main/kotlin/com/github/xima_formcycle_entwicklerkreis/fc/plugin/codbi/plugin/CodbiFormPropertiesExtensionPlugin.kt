@@ -32,6 +32,16 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SITEKEY
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GUARD_SITEKEY_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_BRANCH
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_BRANCH_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_PASSWORD
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_PASSWORD_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_REPO_URL
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_REPO_URL_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_TOKEN
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_TOKEN_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_USERNAME
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_USERNAME_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_LABELS
@@ -94,6 +104,17 @@ class CodbiFormPropertiesExtensionPlugin : IPluginFormPropertiesExtension, IFCRe
           XItemPropertyDesc(DESIGNER_PROPERTY_STANDARDS, DESIGNER_PROPERTY_STANDARDS_DEFAULT),
           XItemPropertyDesc(
               DESIGNER_PROPERTY_CONFIG_TEMPLATE, DESIGNER_PROPERTY_CONFIG_TEMPLATE_DEFAULT),
+          // Repository-sync configuration (the designer's "Repository Sync" panel persists these).
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GIT_REPO_URL, DESIGNER_PROPERTY_GIT_REPO_URL_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GIT_BRANCH, DESIGNER_PROPERTY_GIT_BRANCH_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GIT_TOKEN, DESIGNER_PROPERTY_GIT_TOKEN_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GIT_USERNAME, DESIGNER_PROPERTY_GIT_USERNAME_DEFAULT),
+          XItemPropertyDesc(
+              DESIGNER_PROPERTY_GIT_PASSWORD, DESIGNER_PROPERTY_GIT_PASSWORD_DEFAULT),
           XItemPropertyDesc(DESIGNER_PROPERTY_GUARD_SWITCH, DESIGNER_PROPERTY_GUARD_SWITCH_DEFAULT),
           XItemPropertyDesc(
               DESIGNER_PROPERTY_GUARD_SITEKEY, DESIGNER_PROPERTY_GUARD_SITEKEY_DEFAULT),

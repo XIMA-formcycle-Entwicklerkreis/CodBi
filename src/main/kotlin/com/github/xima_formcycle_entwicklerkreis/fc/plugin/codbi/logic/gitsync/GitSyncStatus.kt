@@ -27,6 +27,10 @@ internal object GitSyncStatus {
       val error: String = "",
       val upToDate: Boolean = false,
       val headSha: String = "",
+      /** ISO-8601 timestamp of the head commit on the repository (may be empty when unavailable). */
+      val headDate: String = "",
+      /** ISO-8601 timestamp of the form's latest version (last change; empty when unavailable). */
+      val formDate: String = "",
       val branch: String = "",
       val files: List<FileStatus> = emptyList(),
       /** Form file-management entries that no longer exist in the repository (removed on pull). */
@@ -39,13 +43,29 @@ internal object GitSyncStatus {
    * @param formKey the `project-<id>` key of the form (may be `null`; the content reads then return
    *   empty values and every repo file reports as `missing`).
    */
-  fun compute(userContext: Any?, formKey: String?, props: CodbiFormProperties): Result {
+  fun compute(
+      userContext: Any?,
+      formKey: String?,
+      props: CodbiFormProperties,
+      mandantId: Long = 0L,
+      ref: String? = null,
+  ): Result {
     val repo = GitSync.parseRepo(props.gitRepoUrl)
     if (repo == null) return Result(false, error = "Invalid repository URL")
     val branch = props.gitBranch.trim().ifBlank { "main" }
-    val repoFiles = GitSync.listFiles(repo, branch, props.gitToken.trim())
+    // Per-form credentials take precedence; blank per-form values fall back to the general
+    // credentials configured under CodBi > Code > Git.
+    val perForm = GitSync.Auth(props.gitUsername.trim(), props.gitPassword.trim())
+    val auth = if (perForm.active) perForm else GitCredentials.effectiveAuth(mandantId)
+    val repoFiles =
+        if (ref.isNullOrBlank()) GitSync.listFiles(repo, branch, props.gitToken.trim(), auth)
+        else GitSync.listFilesAt(repo, ref, props.gitToken.trim(), auth)
     if (repoFiles.isEmpty()) return Result(false, error = "Repository not reachable or empty")
-    val headSha = GitSync.headSha(repo, branch, props.gitToken.trim()).orEmpty()
+    val headSha = ref?.takeIf { it.isNotBlank() } ?: GitSync.headSha(repo, branch, props.gitToken.trim(), auth).orEmpty()
+    val headDate =
+        if (ref.isNullOrBlank()) GitSync.headCommitDate(repo, branch, props.gitToken.trim(), auth).orEmpty()
+        else ""
+    val formDate = FormGitContent.formVersionDate(userContext, formKey)
     val repoByPath = repoFiles.associateBy { it.path }
 
     val cssSha = GitSync.sha256(FormGitContent.readDesignerCss(userContext, formKey))
@@ -77,18 +97,24 @@ internal object GitSyncStatus {
 
     val filesDir = GIT_MAP_FILES_DIR
     val handled = HashSet<String>()
+    // Repo files map to form file-management NAMES either as `Form/files/<name>` or as a direct
+    // `Form/<name>` child (everything except designer.css / designer.js).
     for (repoFile in repoFiles) {
-      if (!repoFile.path.startsWith(filesDir)) continue
-      val name = repoFile.path.removePrefix(filesDir)
-      if (name.isEmpty()) continue
-      addStatus(repoFile.path, formFiles[name])
-      handled.add(repoFile.path)
+      val path = repoFile.path
+      val name =
+          when {
+            path.startsWith(filesDir) -> path.removePrefix(filesDir).takeIf { it.isNotEmpty() }
+            path.startsWith("Form/") && path != GIT_MAP_DESIGNER_CSS && path != GIT_MAP_DESIGNER_JS ->
+                path.removePrefix("Form/").takeIf { it.isNotEmpty() && !it.contains("/") }
+            else -> null
+          } ?: continue
+      addStatus(path, formFiles[name])
+      handled.add(name)
     }
     // Form files that no longer exist in the repo are reported as `not_in_repo` AND listed as stale.
     for ((name, sha) in formFiles) {
-      val path = filesDir + name
-      if (handled.add(path)) {
-        addStatus(path, sha)
+      if (handled.add(name)) {
+        addStatus(filesDir + name, sha)
         stale.add(name)
       }
     }
@@ -97,6 +123,8 @@ internal object GitSyncStatus {
         ok = true,
         upToDate = upToDate,
         headSha = headSha,
+        headDate = headDate,
+        formDate = formDate,
         branch = branch,
         files = files,
         stale = stale)

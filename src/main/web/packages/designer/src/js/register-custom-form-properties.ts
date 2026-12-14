@@ -27,6 +27,11 @@ import {
 } from "./GuardSectionDividerEditor.js";
 import { MultiSelectType } from "./MultiSelect.js";
 import { CodbiGitSyncEditor, CodbiGitSyncType } from "./CodbiGitSyncEditor.js";
+import {
+  ensureGitGroupEditorStyle,
+  GitSyncGroupEditor,
+  GitSyncGroupEditorType,
+} from "./GitSyncGroupEditor.js";
 import { i18n } from "./i18n.js";
 /** Defines whether the CodBi is enabled or not (for usage in {@link registerCustomFormProperties }).*/
 const WhenCodBiEnabled: IPropertyDependencyDescriptor<
@@ -68,16 +73,19 @@ export function registerCustomFormProperties(): void {
   } catch (x) {
     console.error("[CodBi] Failed to register the Guardian styling editors", x);
   }
-  // The repository-sync editor: renders the repo-URL input plus the "check status" / "pull" actions
-  // and the up-to-date badge (see CodbiGitSyncEditor.ts).
+  // The repository-sync editors: the repo-URL input plus the "check status" / "pull" actions and the
+  // up-to-date badge (see CodbiGitSyncEditor.ts), and the foldable section header that groups the
+  // repo URL, branch, token and basic-auth rows together like the Guardian section (GitSyncGroupEditor).
   try {
     registerCustomEditor(CodbiGitSyncType, CodbiGitSyncEditor);
+    registerCustomEditor(GitSyncGroupEditorType, GitSyncGroupEditor);
   } catch (x) {
-    console.error("[CodBi] Failed to register the repository-sync editor", x);
+    console.error("[CodBi] Failed to register the repository-sync editors", x);
   }
   ensureGuardCssEditorStyle();
   ensureGuardGroupEditorStyle();
   ensureGuardSectionDividerStyle();
+  ensureGitGroupEditorStyle();
   // Whether the code library is enabled
   registerCustomFormProperty({
     editor: "CheckboxEditor",
@@ -303,6 +311,16 @@ export function registerCustomFormProperties(): void {
     showCompanion: false,
   });
   // --- Repository sync (pull JS/CSS/XML/HTML from a Forgejo/Gitea repository) --------------------
+  // Foldable section header (no persisted value). It must be registered IMMEDIATELY before the repo
+  // URL row so its row is the direct sibling above the five rows it folds (see GitSyncGroupEditor).
+  registerCustomFormProperty({
+    editor: GitSyncGroupEditorType,
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.git_section"],
+    label: i18n("designer.property.git_section"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
   registerCustomFormProperty({
     editor: CodbiGitSyncType,
     cat: Constants["designer.category.codbi_panel"],
@@ -326,6 +344,28 @@ export function registerCustomFormProperties(): void {
     property: Constants["designer.property.git_token"],
     label: i18n("designer.property.git_token"),
     title: i18n("designer.property.git_token.tooltip"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  // Optional HTTP basic-auth credentials for repositories that require a signed-in user (e.g. an
+  // internal Forgejo). Only used when BOTH a username AND a password are set; otherwise the token
+  // (or unauthenticated) access path is used. The password is persisted in the form definition like
+  // git_token / guard_secret and never returned to the UI.
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.git_username"],
+    label: i18n("designer.property.git_username"),
+    title: i18n("designer.property.git_username.tooltip"),
+    availableIf: WhenCodBiEnabled,
+    showCompanion: false,
+  });
+  registerCustomFormProperty({
+    editor: "TextEditor",
+    cat: Constants["designer.category.codbi_panel"],
+    property: Constants["designer.property.git_password"],
+    label: i18n("designer.property.git_password"),
+    title: i18n("designer.property.git_password.tooltip"),
     availableIf: WhenCodBiEnabled,
     showCompanion: false,
   });

@@ -36,10 +36,14 @@ import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_ENABLE_CODBI_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_BRANCH
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_BRANCH_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_PASSWORD
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_PASSWORD_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_REPO_URL
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_REPO_URL_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_TOKEN
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_TOKEN_DEFAULT
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_USERNAME
+import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_GIT_USERNAME_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_ELEMENTS_DEFAULT
 import com.github.xima_formcycle_entwicklerkreis.fc.plugin.codbi.model.Constants.DESIGNER_PROPERTY_MARK_LABELS
@@ -245,6 +249,17 @@ internal class CodbiFormProperties(private val properties: XFormProperties) {
    */
   val gitToken
     get(): String = stringProperty(DESIGNER_PROPERTY_GIT_TOKEN, DESIGNER_PROPERTY_GIT_TOKEN_DEFAULT)
+
+  /**
+   * Optional HTTP basic-auth user. When both [gitUsername] and [gitPassword] are set, the backend
+   * authenticates with `Authorization: Basic <base64(user:pass)>` instead of the token header.
+   */
+  val gitUsername
+    get(): String = stringProperty(DESIGNER_PROPERTY_GIT_USERNAME, DESIGNER_PROPERTY_GIT_USERNAME_DEFAULT)
+
+  /** Optional HTTP basic-auth password. Never sent back to the UI. */
+  val gitPassword
+    get(): String = stringProperty(DESIGNER_PROPERTY_GIT_PASSWORD, DESIGNER_PROPERTY_GIT_PASSWORD_DEFAULT)
 
   /**
    * Gets a boolean value at the given key from the form properties, falling back to the default if
